@@ -19,6 +19,8 @@ import ApplicationServices
 /// cancelled or redactions need review. Otherwise closing asks how to keep unsaved work.
 public final class StudioWindowController: NSWindowController, NSWindowDelegate {
     public struct Actions {
+        /// Call the review check after encoding, before delivering any result.
+        public typealias MakeGIF = @MainActor (URL, @escaping @MainActor () -> Bool, @escaping @Sendable (Double) -> Void) async throws -> Void
         /// Keeps the exported movie (a file in a temporary place) in place of the recording, the recording as it
         /// was made kept in the project, with the settings it was made with; returns the file that now holds
         /// the movie.
@@ -30,19 +32,19 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
         /// How far along an export is, from 0 to 1, or nil once it is done: shown in the menu bar while the
         /// window is gone.
         public var progress: (Double?) -> Void
-        /// Makes a GIF of a movie filmed from the project (a file it only reads) and keeps it as a capture of its own,
-        /// telling how far along it is, from 0 to 1; nil where no GIF can be made.
-        public var makeGIF: ((URL, @escaping @Sendable (Double) -> Void) async throws -> Void)?
+        /// Bind the source and destination when the person asks, before a
+        /// temporary movie has to be rendered for an edited project.
+        public var prepareGIF: (@MainActor () -> MakeGIF?)?
 
         public init(
             keep: @escaping (StudioExporter.Movie, StudioProject) throws -> URL, copy: @escaping (URL) -> Void, save: @escaping (URL) -> URL?,
-            progress: @escaping (Double?) -> Void, makeGIF: ((URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil
+            progress: @escaping (Double?) -> Void, prepareGIF: (@MainActor () -> MakeGIF?)? = nil
         ) {
             self.keep = keep
             self.copy = copy
             self.save = save
             self.progress = progress
-            self.makeGIF = makeGIF
+            self.prepareGIF = prepareGIF
         }
     }
 
@@ -62,6 +64,8 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
 
     public var onClose: (() -> Void)?
     public var onDiscard: (() -> Void)?
+    /// A later retry can finish the project, but cannot re-arm automatic sharing.
+    public var onExportFailed: (() -> Void)?
     public var onSaved: ((URL, Bool) -> Void)?
     /// A result-aware copy action for hosts that can report a failed clipboard write.
     public var copyRecording: ((URL) -> Bool)?
@@ -433,6 +437,7 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
                 return true
             } catch {
                 try? FileManager.default.removeItem(at: temporary)
+                onExportFailed?()
                 if !(error is CancellationError), !Task.isCancelled { fail(error) }
                 return false
             }
@@ -440,14 +445,21 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
     }
 
     /// Whether Make GIF can be offered.
-    var canMakeGIF: Bool { actions.makeGIF != nil }
+    var canMakeGIF: Bool { actions.prepareGIF != nil }
 
     /// Makes a GIF of the movie as the project is now: from the movie in the history when it was made from the project
     /// as it is, else from one exported for the GIF alone, which the history never sees and which goes once the GIF is
     /// made. The project and the movie in the history stay as they are. Closing the window stops it.
     func makeGIF() {
-        guard makingGIF == nil, exporting == nil, exportingPackage == nil, let makeGIF = actions.makeGIF, canOutputMovie() else { return }
+        guard makingGIF == nil, exporting == nil, exportingPackage == nil, canOutputMovie(),
+              let makeGIF = actions.prepareGIF?() else { return }
         let project = studio.project
+        let revision = studio.editRevision
+        let stillReviewed: @MainActor () -> Bool = { [weak self] in
+            guard let self, !didClose, !Task.isCancelled, studio.editRevision == revision,
+                  !StudioFiles.hasPendingExport(in: studio.folder) else { return false }
+            return studio.project.canDeliverMovie(exportedProject: project)
+        }
         let current = studio.hasUnexportedChanges ? nil : exported
         makingGIF = Task {
             model.makesGIF = true
@@ -464,8 +476,8 @@ public final class StudioWindowController: NSWindowController, NSWindowDelegate 
                     progress: { fraction in Task { @MainActor in self.showGIFProgress(fraction) } },
                     { movie, progress in
                         try Task.checkCancellation()
-                        guard self.studio.project.canDeliverMovie(exportedProject: project) else { throw StudioRedactionReviewRequired() }
-                        try await makeGIF(movie, progress)
+                        guard stillReviewed() else { throw CancellationError() }
+                        try await makeGIF(movie, stillReviewed, progress)
                     }
                 )
                 try Task.checkCancellation()
@@ -1242,6 +1254,8 @@ final class StudioWindowModel {
     private(set) var removedPauses: Int?
     enum CopyFeedback { case copied, failed }
     private(set) var copyFeedback: CopyFeedback?
+    private(set) var splitFeedback: String?
+    @ObservationIgnored private var splitReset: Task<Void, Never>?
     var saved = false
     @ObservationIgnored private var copiedReset: Task<Void, Never>?
     @ObservationIgnored private var savedReset: Task<Void, Never>?
@@ -1268,6 +1282,16 @@ final class StudioWindowModel {
     func showCopyFeedback(_ feedback: CopyFeedback) {
         copyFeedback = feedback
         copiedReset = resetFeedback(replacing: copiedReset) { [weak self] in self?.copyFeedback = nil }
+    }
+
+    func showSplitFeedback(_ reason: String?) {
+        splitFeedback = reason
+        splitReset?.cancel()
+        guard reason != nil else { return }
+        splitReset = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.splitFeedback = nil
+        }
     }
 
     func flashSaved() {

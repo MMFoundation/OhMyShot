@@ -3,6 +3,10 @@ import OMSCore
 import OMSDesign
 
 extension OverlayView {
+    static var contrastHelp: String {
+        String(localized: "Pick a second color to compare. Click, Option-click, or press Return or C to use it. Press Escape to return to the color card.", bundle: .module)
+    }
+
     static var liveTranslationHelp: String {
         String(localized: "Drag over the text to watch. Press Space to choose a window or F to translate this display. Escape cancels.", bundle: .module)
     }
@@ -46,6 +50,9 @@ extension OverlayView {
     /// corner is set, and a box being drawn in Measure list their own few; Escape comes last.
     var shortcutRows: [ShortcutPanel.Row] {
         if isKeyboardFraming { return keyboardFramingRows }
+        if purpose == .measure, measure?.isFindingEdges == true {
+            return [ShortcutPanel.Row(key: KeyCap.optionReturn, label: String(localized: "Keep as drawn", bundle: .module)), .cancel]
+        }
         if purpose == .measure, isDraggingMeasureBox {
             return [ShortcutPanel.Row(key: KeyCap.option, label: String(localized: "Hold to keep as drawn", bundle: .module)), cancelBoxRow]
         }
@@ -59,6 +66,9 @@ extension OverlayView {
             // D steps through the delays outside All-In-One, where it is the Self-Timer's own letter; the digits pick one.
             let key = isAllInOne ? "1–\(selfTimerBar.availableDelays.count)" : "D"
             rows.append(ShortcutPanel.Row(key: key, label: String(localized: "Change the delay", bundle: .module)))
+        }
+        if selectsContrastColor {
+            return rows + [.explainKeys, ShortcutPanel.Row(key: KeyCap.escape, label: String(localized: "Back to color card", bundle: .module))]
         }
         let escape = adjustmentState == .none
             ? ShortcutPanel.Row.cancel
@@ -108,6 +118,12 @@ extension OverlayView {
     private var areaRows: [ShortcutPanel.Row] {
         if adjustsHighlight { return highlightRows }
         return switch purpose {
+        case .color where selectsContrastColor:
+            [
+                ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Compare this color", bundle: .module)),
+                ShortcutPanel.Row(key: KeyCap.tab, label: String(localized: "Switch format", bundle: .module)),
+                Self.movePixelRow,
+            ]
         case .color:
             [
                 ShortcutPanel.Row(key: KeyCap.returnKey, label: Self.copyColor),
@@ -273,6 +289,8 @@ extension OverlayView {
         case .annotate: String(localized: "Drag over an area to mark it up. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
         case .screenshot where isAllInOne: String(localized: "Drag to select an area. In Auto, you can also click a window. Press W to choose a window, F to capture the whole screen, E to mark up, O to copy text, T to translate, S for a scrolling capture, R to record, D for a self-timer, I to pick a color, or M to measure. Press Escape to cancel.", bundle: .module)
         case .screenshot: String(localized: "Drag to capture an area. The arrow keys move the corner a pixel, ten with Shift. Hold Shift to keep its shape. Press Space to capture a window instead. Press Escape to cancel.", bundle: .module)
+        case .color where selectsContrastColor:
+            Sentences.joined(Self.contrastHelp, String(localized: "Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift.", bundle: .module))
         case .color: String(localized: "Click or press Return to copy the color under the crosshair; with Option, see it in every notation. Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift. Press Escape to cancel.", bundle: .module)
         case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement, Return copies it and closes, F captures the screen with the measurement on it, and Tab switches between points and pixels. T cycles edge tolerance; plus and minus adjust it. The arrow keys move a pixel. Press Escape to cancel.", bundle: .module)
         case .record where snapsToElements: String(localized: "Drag over an area to record it, or click to record what is highlighted. Clicking the desktop records the whole screen. Press Space to choose a window instead. Press Escape to cancel.", bundle: .module)
@@ -432,6 +450,7 @@ extension OverlayView {
             }
             return String(localized: "Tab Cycle · ⇧ Click Multi-select", bundle: .module)
         }
+        if selectsContrastColor { return listsKeys ? nil : String(localized: "Pick a comparison color · Esc Back", bundle: .module) }
         if purpose == .color { return listsKeys ? nil : String(localized: "⌥ Click for details · Tab Format", bundle: .module) }
         if selectsLiveTranslation, selection.rect == nil { return Self.liveTranslationHelp }
         guard selection.rect == nil, let name = purpose.hintName else { return nil }

@@ -6,6 +6,36 @@ import Testing
 @testable import OMSStudioUI
 
 struct StudioTimelineInteractionTests {
+    @Test func editsPreserveDetailAndFitKeepsFollowingTheWholeMovie() {
+        var viewport = StudioTimelineViewport(duration: 600)
+        viewport.fit(198...202)
+        let initial = viewport
+        let x = viewport.position(of: 201, width: 640)
+        for duration in [599.0, 475, 474.6, 475, 599, 600] {
+            viewport.updateDuration(duration, playhead: 201)
+            #expect(abs(viewport.span - initial.span) < 1e-8)
+            #expect(abs(viewport.position(of: 201, width: 640) - x) < 1e-6)
+        }
+        viewport.fit(595...600)
+        viewport.updateDuration(585, playhead: 585)
+        #expect(viewport.end == 585 && !viewport.isFit)
+        viewport.updateDuration(0.7, playhead: 0.7)
+        #expect(viewport.isFit && viewport.start == 0 && viewport.end == 0.7)
+        viewport.fit()
+        viewport.updateDuration(601, playhead: 1)
+        #expect(viewport.isFit && viewport.end == 601)
+    }
+
+    @Test func conversionToMovieTimeAndUndoKeepTheRulerPosition() {
+        var viewport = StudioTimelineViewport(duration: 600)
+        viewport.fit(198...202)
+        let x = viewport.position(of: 201, width: 640)
+        viewport.updateDuration(498, playhead: 99, previousPlayhead: 201)
+        #expect(abs(viewport.position(of: 99, width: 640) - x) < 0.000_001)
+        viewport.updateDuration(600, playhead: 201, previousPlayhead: 99)
+        #expect(abs(viewport.position(of: 201, width: 640) - x) < 0.000_001)
+    }
+
     @Test func zoomKeepsThePlayheadAnchoredAndDoesNotChangeRecordingTime() {
         var viewport = StudioTimelineViewport(duration: 3_600)
         let before = viewport.position(of: 1_200, width: 800)

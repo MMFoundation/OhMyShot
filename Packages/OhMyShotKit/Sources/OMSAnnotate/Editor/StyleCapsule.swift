@@ -41,6 +41,12 @@ final class StyleCapsule: NSView {
     private var savedColorsObserver: NSObjectProtocol?
     /// The keys the chips' tags name, as Settings › Shortcuts has them.
     var shortcuts: EditorShortcuts = .shared
+    var reservedBackgroundKey: EditorKey?
+
+    private func displayedKey(for action: EditorShortcut) -> EditorKey? {
+        let key = shortcuts.key(for: action)
+        return key == reservedBackgroundKey ? nil : key
+    }
     /// The editor's keys changed in Settings, once this capsule is bound to a canvas.
     private var shortcutsObserver: NSObjectProtocol?
 
@@ -292,8 +298,8 @@ final class StyleCapsule: NSView {
         isPickingCanvasColor = canvas.isPickingColor
         let mixed = session.hasMixedSelection
         let kind = session.currentKind
-        let showsSuggestions = !mixed && (session.tool == .redact || kind == .redact)
-        let showsReading = !mixed && (kind == .redact || kind == session.tool)
+        let showsSuggestions = session.offersRedactionSuggestions
+        let showsReading = !mixed && (showsSuggestions || kind == session.tool)
         let current = session.currentSettings
         show(
             kind: kind, settings: current, hasSelection: !session.selection.isEmpty,
@@ -309,7 +315,7 @@ final class StyleCapsule: NSView {
     /// Whether Redact All's count is out of date for `session`: the capsule is shown again for it, not for
     /// every frame of a drag.
     func countsStaleSuggestions(of session: AnnotationSession) -> Bool {
-        (session.tool == .redact || session.currentKind == .redact) && session.openRedactionSuggestions.count != suggestions
+        session.offersRedactionSuggestions && session.openRedactionSuggestions.count != suggestions
     }
 
     /// Shows the background's fills, its adjustments, and its presets. Rebuilt only when what the chips
@@ -318,7 +324,7 @@ final class StyleCapsule: NSView {
         if kind == .background, background == state {
             // Keep Adjust anchored while a slider moves or Settings remaps the eyedropper.
             if let backgroundEyedropper {
-                let name = Self.pickColorName(key: shortcuts.key(for: .pickColor))
+                let name = Self.pickColorName(key: displayedKey(for: .pickColor))
                 if backgroundEyedropper.toolTip != name {
                     backgroundEyedropper.setAccessibilityLabel(name)
                     backgroundEyedropper.toolTip = name
@@ -400,7 +406,7 @@ final class StyleCapsule: NSView {
         }
         var ownChips = keptChips + [customColorChip()] + saveColorChip()
         if onPickCanvasColor != nil {
-            let label = Self.pickColorName(key: shortcuts.key(for: .pickColor))
+            let label = Self.pickColorName(key: displayedKey(for: .pickColor))
             let eyedropper = symbolChip("eyedropper", name: label, selected: isPickingCanvasColor) { [weak self] in
                 self?.onPickCanvasColor?()
             }
@@ -639,7 +645,7 @@ final class StyleCapsule: NSView {
         let text = !isMixedSelection && kind == .text
         let highlighter = !isMixedSelection && kind == .highlighter
         let nearest = Self.nearest(text ? settings.fontSize : settings.lineWidth, in: sizes)
-        let keys = Self.sizeKeys(smaller: shortcuts.key(for: .smaller), larger: shortcuts.key(for: .larger)).map { "\n" + $0 } ?? ""
+        let keys = Self.sizeKeys(smaller: displayedKey(for: .smaller), larger: displayedKey(for: .larger)).map { "\n" + $0 } ?? ""
         return sizes.enumerated().map { index, size in
             let image = text ? Self.glyph("A", size: 9 + CGFloat(index) * 3) : Self.sizeDot(diameter: 4 + CGFloat(index) * 3)
             let chip = CapsuleChip(image: image) { [weak self] in
@@ -942,7 +948,7 @@ final class StyleCapsule: NSView {
             })
         }
         if onPickCanvasColor != nil {
-            let label = Self.pickColorName(key: shortcuts.key(for: .pickColor))
+            let label = Self.pickColorName(key: displayedKey(for: .pickColor))
             let chip = symbolChip("eyedropper", name: label, selected: state.isPickingColor) { [weak self] in
                 self?.onPickCanvasColor?()
             }

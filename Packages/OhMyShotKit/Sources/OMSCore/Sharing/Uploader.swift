@@ -65,7 +65,8 @@ public final class Uploader: Sendable {
     @concurrent
     func upload(
         fileAt fileURL: URL, to destination: UploadDestination, originalName: String? = nil,
-        progress: (@Sendable (Double) -> Void)? = nil, multipartSource: MultipartSource, isProbe: Bool = false
+        progress: (@Sendable (Double) -> Void)? = nil, multipartSource: MultipartSource, isProbe: Bool = false,
+        ifCurrent: (@MainActor () -> Bool)? = nil
     ) async throws -> UploadResult {
         let lease = resources.acquire(.upload)
         defer { lease.end() }
@@ -91,7 +92,8 @@ public final class Uploader: Sendable {
                 result = try await uploadToWebDAV(fileURL, name: name, directory: directory, destination: destination,
                                                   settings: settings, transport: transport, isProbe: isProbe)
             case .customHTTP(let settings):
-                result = try await uploadWithCustomHTTP(fileURL, name: name, destination: destination, settings: settings, transport: transport, isProbe: isProbe)
+                result = try await uploadWithCustomHTTP(fileURL, name: name, destination: destination, settings: settings,
+                                                        transport: transport, isProbe: isProbe, ifCurrent: ifCurrent)
             }
             Log.upload.notice("Upload to \(destination.kindName, privacy: .public) finished")
             return result

@@ -20,7 +20,7 @@ struct ModelPacksRow: View {
     #endif
 
     private var secondReadingActive: Bool {
-        guard case .installed = center.state(of: ModelPackCatalog.ppocrV6Small) else { return false }
+        guard center.availableVersion(of: ModelPackCatalog.ppocrV6Small) != nil else { return false }
         return settings.isModelPackEnabled(ModelPackCatalog.ppocrV6Small.id)
     }
 
@@ -42,6 +42,7 @@ struct ModelPacksRow: View {
                         ModelPackRow(
                             pack: pack,
                             state: center.state(of: pack),
+                            availableVersion: center.availableVersion(of: pack),
                             needsRepair: center.needsRepair(pack),
                             isEnabled: Binding(
                                 get: { settings.isModelPackEnabled(pack.id) },
@@ -122,6 +123,7 @@ struct ModelPacksRow: View {
 private struct ModelPackRow: View {
     let pack: ModelPack
     let state: ModelPackCenter.State
+    let availableVersion: String?
     let needsRepair: Bool
     @Binding var isEnabled: Bool
     let download: () -> Void
@@ -141,6 +143,37 @@ private struct ModelPackRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // The installed model and the update have different lifetimes. Keep the version and
+            // switch together, on their own line even with a long translated download action.
+            if let version = availableVersion, version != pack.version {
+                HStack(spacing: 8) {
+                    Text("Installed version \(version)", bundle: .module)
+                        .font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    enableSwitch
+                }
+                Divider()
+            }
+            details
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var enableSwitch: some View {
+        Toggle(isOn: $isEnabled) {
+            Text("Enable \(pack.name)", bundle: .module)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .labelsHidden()
+        .help(isEnabled ? Text("Enabled", bundle: .module) : Text("Disabled", bundle: .module))
+    }
+
+    private var details: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 15))
@@ -182,7 +215,8 @@ private struct ModelPackRow: View {
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let reason {
                         Text(verbatim: reason)
                             .font(.caption)
@@ -196,9 +230,6 @@ private struct ModelPackRow: View {
             Spacer(minLength: 8)
             actions
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var actions: some View {
@@ -238,13 +269,7 @@ private struct ModelPackRow: View {
                 }
             }
         case .installed:
-            Toggle(isOn: $isEnabled) {
-                Text("Enable \(pack.name)", bundle: .module)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .labelsHidden()
-            .help(isEnabled ? Text("Enabled", bundle: .module) : Text("Disabled", bundle: .module))
+            enableSwitch
             SettingsMoreMenu {
                 Button(action: readLicense) { Text("License…", bundle: .module) }
                 Divider()

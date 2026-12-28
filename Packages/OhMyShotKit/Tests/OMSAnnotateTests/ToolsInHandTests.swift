@@ -316,4 +316,40 @@ struct ToolsInHandTests {
         preferences.keepsToolsInHand = false
         #expect(try chip(.arrow, in: rail).toolTip == "Arrow (A)\nDouble-click to keep it in hand.")
     }
+
+    @Test(arguments: [true, false])
+    func theToolsMenuAndSpokenHelpFollowTheLockAndRemappedKey(keeping: Bool) throws {
+        let prefs = preferences(keeping: keeping)
+        let editor = EditorContentView(session: try session(prefs))
+        let rail = try #require(editor.subviews.compactMap { $0 as? ToolRail }.first)
+        let inline = try annotator(prefs)
+        let shortcuts = EditorShortcuts(defaults: scratch.make())
+        shortcuts.setKey(EditorKey("j"), for: .rectangle)
+        let event = try key("\t", keyCode: 48, modifiers: .option)
+        let hosts: [(AnnotationToolbar, AnnotationCanvasView)] = [(rail, editor.canvas), (inline.toolbar, inline.canvas)]
+        for (host, canvas) in hosts {
+            host.shortcuts = shortcuts
+            canvas.shortcuts = shortcuts
+            let rectangle = try chip(.rectangle, in: host)
+            doubleClick(rectangle)
+            #expect(rectangle.toolTip == "Rectangle (J)\nLocked. Click to unlock.")
+            #expect(rectangle.accessibilityHelp() == rectangle.toolTip)
+            #expect(rectangle.accessibilityValue() as? String == "Locked")
+            var menu: NSMenu?
+            canvas.onToolsMenu = { [weak host] in menu = host?.menu(for: $0) }
+            canvas.keyDown(with: event)
+            let tools = try #require(menu)
+            let index = try #require(tools.items.firstIndex { $0.title == "Unlock Tool" })
+            tools.performActionForItem(at: index)
+            #expect(!canvas.session.isToolLocked)
+            #expect(rectangle.toolTip == "Rectangle (J)\nDouble-click to keep it in hand.")
+            canvas.keyDown(with: event)
+            let lockMenu = try #require(menu)
+            let lock = try #require(lockMenu.items.firstIndex { $0.title == "Lock Tool" })
+            lockMenu.performActionForItem(at: lock)
+            #expect(canvas.session.isToolLocked)
+            #expect(rectangle.accessibilityCustomActions()?.first?.name == "Unlock Tool")
+        }
+        withExtendedLifetime((inline, editor)) {}
+    }
 }

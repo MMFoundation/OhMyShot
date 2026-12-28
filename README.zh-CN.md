@@ -50,10 +50,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Docs/assets/capture-launcher-dark.png">
-    <img src="Docs/assets/capture-launcher-light.png" width="420" alt="OhMyShot 的截图启动器：每种截图方式和每个工具各是一块磁贴，并标出各自的快捷键">
+    <img src="Docs/assets/capture-launcher-light.png" width="420" alt="截图启动器上方是八张截取卡片，下方是两列工具，每个操作都有独立的快捷键按钮">
   </picture>
   <br>
-  <sub>单击菜单栏图标，即可打开截图启动器。</sub>
+  <sub>单击菜单栏图标即可截图、打开工具或直接查看截图历史。</sub>
 </p>
 
 <a id="why-ohmyshot"></a>
@@ -241,6 +241,12 @@ Development 团队（免费的个人团队即可）。
 
 「设置 › 通用 › 保留截图」默认为「1 周」。选择「永久」后，截图和录屏会一直保留，直到你手动删除或缩短保留时间。
 「截图历史」窗口底部会显示磁盘占用。
+
+关闭截图历史和快速访问后，如果手动截图未能复制且没有其他副本，OhMyShot 会在内存中暂存已渲染的图片，并显示「重新复制」和「存储为…」两个选项，不打断当前操作。你也可以从「未存储的截图…」找回图片。单独使用「仅拷贝，不存历史」时不会保留恢复副本。
+
+OhMyShot 不会自动上传新手引导中的练习截图，拷贝和存储仍按你的设置执行。
+
+录制中断或从草稿恢复的片段会留在本机，方便你先检查。缩放或跟随鼠标的效果渲染失败时，可以在 Studio 中重试，也可以存储原片。如果无法确认旧录屏是否按原设置完成，基于它制作的 GIF 也会留在本机。检查后仍可手动选择「上传」。
 
 打开旧版 OhMyShot 前，请先退出应用并备份 `~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`。
 0.12.2 及更早版本会把「永久」当成「1 周」，启动时可能会永久删除超过一周的截图和录屏。

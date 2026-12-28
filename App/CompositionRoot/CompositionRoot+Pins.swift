@@ -25,13 +25,19 @@ extension CompositionRoot {
             copy: { pin in Task { _ = await copy(pin) } },
             save: { [weak self] pin in
                 guard let self, case .image(_, let scale) = pin.content else { return }
-                if let entry = unchangedCapture(of: pin) {
-                    Task { _ = self.savedOrSaidWhy(await self.files.saveScreenshot(fileAt: self.history.fileURL(for: entry), entry: entry, asks: true)) }
-                } else {
-                    Task {
+                let input = unchangedCapture(of: pin).map { HistorySaveBatch.Input($0, in: history) }
+                let done = beginCaptureWrite(input?.entry.id)
+                let output = profile(of: pin)?.output ?? files.output
+                Task {
+                    defer { done() }
+                    if let input, input.isCurrent(in: history) {
+                        let entry = input.entry
+                        let result = await files.saveScreenshot(fileAt: history.fileURL(for: entry), entry: entry, asks: true, output: output)
+                        finishPinSave(result, source: input)
+                    } else {
                         guard let picture = await self.ownPicture(of: pin) else { return }
-                        _ = self.savedOrSaidWhy(await self.files.saveScreenshot(.init(picture), scale: Double(scale), asks: true,
-                                                                                output: self.profile(of: pin)?.output))
+                        let result = await files.saveScreenshot(.init(picture), scale: Double(scale), asks: true, output: output)
+                        finishPinSave(result, source: nil)
                     }
                 }
             },
@@ -191,9 +197,26 @@ extension CompositionRoot {
 
     private func savePinAs(_ pin: PinController.Pin) {
         guard case .image(_, let scale) = pin.content else { return }
+        let input = unchangedCapture(of: pin).map { HistorySaveBatch.Input($0, in: history) }
+        let done = beginCaptureWrite(input?.entry.id)
+        let output = profile(of: pin)?.output ?? files.output
+        let original: URL? = if case .capture(let id) = pin.origin, let source = history.item(id: id) {
+            history.fileURL(for: source)
+        } else { nil }
         Task {
+            defer { done() }
             guard let picture = await ownPicture(of: pin) else { return }
-            _ = savedOrSaidWhy(await files.saveScreenshotAs(.init(picture), scale: Double(scale), output: profile(of: pin)?.output))
+            let result = await files.saveScreenshotAs(.init(picture), scale: Double(scale), output: output, protecting: original)
+            finishPinSave(result, source: input)
         }
+    }
+
+    private func finishPinSave(_ outcome: SaveOutcome, source: HistorySaveBatch.Input?) {
+        guard let url = savedOrSaidWhy(outcome) else { return }
+        if let source, source.isCurrent(in: history) {
+            // An export from a pin belongs to the user. Trashing a card must not delete it.
+            quickAccess.markSaved(source.entry.id, at: url, byCard: false)
+        }
+        files.recovery.showSaved(url)
     }
 }

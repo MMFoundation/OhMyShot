@@ -19,6 +19,7 @@ public final class UploadDestinationStore {
     @ObservationIgnored public let secrets: any SecretStore
     @ObservationIgnored private var pendingMigrations: [UUID: UploadDestination] = [:]
     @ObservationIgnored private var originalForRecovery: Any?
+    @ObservationIgnored private var removedIDs: Set<UUID> = []
 
     private enum Key {
         static let destinations = "uploadDestinations"
@@ -99,20 +100,32 @@ public final class UploadDestinationStore {
     /// - Throws: If validation, encoding or a secret write fails, the destination is not saved.
     public func save(_ destination: UploadDestination, secrets values: [String: String] = [:]) throws {
         let clean = Self.separatingQuery(in: destination)
-        let destination = clean.destination
+        var destination = clean.destination
         let embedded = pendingMigrations[destination.id].map(Self.separatingQuery)?.secrets ?? [:]
         let values = embedded.merging(clean.secrets) { _, edited in edited }.merging(values) { _, typed in typed }
         try validate(destination, secrets: values)
         var updated = destinations
         if let index = updated.firstIndex(where: { $0.id == destination.id }) {
+            let previous = updated[index]
+            destination.requestRevision = previous.requestRevision
+            if case .customHTTP = destination.configuration {
+                let fields = Set(destination.secretFields)
+                if fields != Set(previous.secretFields) || values.contains(where: { field, value in
+                    fields.contains(field) && secrets.secret(field, of: destination.id) != value
+                }) {
+                    destination.requestRevision = UUID()
+                }
+            }
             updated[index] = destination
         } else {
+            if removedIDs.contains(destination.id) { destination.requestRevision = UUID() }
             updated.append(destination)
         }
         let data = try encoded(updated, replacing: destination.id)
         try updateSecrets(values, of: destination)
         let first = destinations.isEmpty
         destinations = updated
+        removedIDs.remove(destination.id)
         if first { defaultDestinationID = destination.id }
         pendingMigrations[destination.id] = nil
         persist(data)
@@ -179,6 +192,7 @@ public final class UploadDestinationStore {
         if labIDs.contains(id) { labIDs.remove(id) }
         #endif
         destinations.removeAll { $0.id == id }
+        removedIDs.insert(id)
         if defaultDestinationID == id { defaultDestinationID = destinations.first?.id }
         pendingMigrations[id] = nil
         persist()

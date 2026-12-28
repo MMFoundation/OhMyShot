@@ -30,8 +30,9 @@ for option in "$@"; do
         --capture-routing) check=Scripts/tests/CaptureRoutingChecks.swift ;;
         --updates) check=Scripts/tests/UpdateFlowChecks.swift ;;
         --capture-settings) check=Scripts/tests/CaptureSettingsChecks.swift ;;
+        --interface) check=Scripts/tests/InterfaceChecks.swift ;;
         --no-build) buildFirst=false ;;
-        *) echo "Usage: $0 [--intel] [--live-production|--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings|--updates] [--no-build]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--intel] [--live-production|--recording|--files|--pdf-reading|--upload|--debug-capture|--debug-overlay|--debug-tools|--debug-scrolling|--text|--capture-routing|--capture-settings|--updates|--interface] [--no-build]" >&2; exit 2 ;;
     esac
 done
 if "$buildFirst"; then "$builder" Debug; fi
@@ -56,8 +57,45 @@ for bundle in "$products"/OhMyShotKit_*.bundle "$products"/OhMyShotRuntime_*.bun
     ln -s "$bundle" "$work/"
 done
 mkdir "$work/home"
+
+cleanup_interface_preferences() {
+    local domain=$1 plist=$2
+    /usr/bin/defaults delete "$domain" >/dev/null 2>&1 || true
+    # Some versions of cfprefsd leave a file with an empty dictionary.
+    if [[ -f "$plist" && ! -L "$plist" ]] && [[ "$(/usr/bin/plutil -convert json -o - "$plist" 2>/dev/null)" == '{}' ]]; then
+        rm -f "$plist"
+    fi
+}
+
+if [ "$check" = Scripts/tests/InterfaceChecks.swift ]; then
+    # Isolate defaults in every process, including the release shortcut assignments.
+    # Let both the app and package bundles resolve the same preferred language.
+    resources="$products/OhMyShot Dev.app/Contents/Resources"
+    for item in "$resources"/*.lproj "$resources/AppIcon.icns"; do
+        if [ -e "$item" ]; then ln -s "$item" "$work/"; fi
+    done
+    for language in en zh-Hans zh-Hant ja es fr; do
+        for appearance in light dark; do
+            home="$work/home/$language-$appearance"
+            mkdir "$home"
+            # cfprefsd can still use the command-line tool's real preferences domain
+            # across disposable homes. Scope the executable and cleanup to this run.
+            (
+                domain="OMSInterface-$(/usr/bin/uuidgen)"
+                plist="$HOME/Library/Preferences/$domain.plist"
+                if [[ -e "$plist" || -L "$plist" ]] || /usr/bin/defaults read "$domain" >/dev/null 2>&1; then exit 1; fi
+                trap 'cleanup_interface_preferences "$domain" "$plist"' EXIT
+                ln "$work/check" "$work/$domain"
+                HOME="$home" CFFIXED_USER_HOME="$home" OMS_INTERFACE_APPEARANCE="$appearance" \
+                    "$work/$domain" -AppleLanguages "($language)"
+            )
+        done
+    done
+    exit 0
+fi
 if [ "$check" = Scripts/tests/UpdateFlowChecks.swift ]; then
     export OMS_TEST_ICON="$products/OhMyShot Dev.app/Contents/Resources/AppIcon.icns"
-    export OMS_TEST_SIGN_UPDATE="$(dirname "$build")/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+    OMS_TEST_SIGN_UPDATE="$(dirname "$build")/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+    export OMS_TEST_SIGN_UPDATE
 fi
 HOME="$work/home" CFFIXED_USER_HOME="$work/home" "$work/check"

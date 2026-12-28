@@ -58,6 +58,7 @@ struct OverlaySessionOverridesTests {
         overrides.fixedPixelSize = size
         let area = try #require(OverlayController.fixedArea(pixelSize: size, around: CGPoint(x: 100_160, y: 500), on: display))
         let kept = try #require(AreaFrame.fitted(area, in: display.frame, minimum: overrides.minimumAreaSide(on: display), pixelsPerPoint: display.pixelsPerPoint))
+        #expect(AreaFrame.fitted(kept, in: display.frame) == nil, "Use the preset's pixel minimum, not the ordinary 16 pt minimum")
         #expect((kept.width * display.pixelsPerPoint).rounded() == size.width)
         #expect((kept.height * display.pixelsPerPoint).rounded() == size.height)
     }

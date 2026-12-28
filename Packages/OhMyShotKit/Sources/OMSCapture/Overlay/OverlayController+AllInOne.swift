@@ -141,6 +141,7 @@ extension OverlayController {
         _ choice: AllInOneChoice, _ area: CGRect, on display: DisplayInfo,
         windowID: CGWindowID? = nil, targets explicitTargets: [WindowTarget]? = nil
     ) {
+        guard isActive else { return }
         let captureWindows = explicitTargets ?? allInOneCaptureWindows
         allInOneCaptureWindows = captureWindows
         let selectedID = windowID ?? (captureWindows.count == 1 ? captureWindows[0].id : nil)
@@ -155,8 +156,13 @@ extension OverlayController {
         }
         let frozen: CapturedFrame?
         switch choice {
+        case .screenshot, .copyAndClose, .copyWithoutHistory, .text, .translate:
+            if holdsStill, captureWindows.isEmpty {
+                return finishFrozenArea(area, on: [display]) { .allInOne(choice, area, display: display, frozen: $0) }
+            }
+            // A window chosen before a text action uses its isolated pixels, never a desktop crop.
+            frozen = holdsStill && choice != .text && choice != .translate ? frozenArea(area, on: [display]) : nil
         case .selfTimer: frozen = nil
-        case .text, .translate: frozen = holdsStill && captureWindows.isEmpty ? frozenArea(area, on: [display]) : nil
         default: frozen = holdsStill ? frozenArea(area, on: [display]) : nil
         }
         Log.capture.notice("All-In-One \(String(describing: choice), privacy: .public) on \(NSStringFromRect(area), privacy: .public)")

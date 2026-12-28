@@ -189,6 +189,7 @@ final class OverlayView: NSView {
     /// system crosshair, and a selection drawn like selected text.
     private(set) var purpose: OverlayController.Purpose = .screenshot
     private(set) var selectsLiveTranslation = false
+    private(set) var selectsContrastColor = false
     /// The notation picked colors are copied in, which the magnifier's reading shows while picking.
     private(set) var colorFormat: ColorFormat = .hex
     /// The ruler, while measuring.
@@ -232,7 +233,8 @@ final class OverlayView: NSView {
     /// (Customize Toolbar…); a mode left out keeps its letter.
     func reset(
         pointer globalPointer: CGPoint, mode: Mode, windows: [WindowTarget], showsToolbar: Bool, showsPointer: Bool = true,
-        purpose: OverlayController.Purpose = .screenshot, selectsLiveTranslation: Bool = false, colorFormat: ColorFormat = .hex,
+        purpose: OverlayController.Purpose = .screenshot, selectsLiveTranslation: Bool = false,
+        selectsContrastColor: Bool = false, colorFormat: ColorFormat = .hex,
         captureLoupeStyle: CaptureLoupeStyle = .magnified, captureLoupeSize: CaptureLoupeSize = .small, measureUnit: MeasureUnit = .points,
         measureTolerance: MeasureTolerance = .medium, measureSnapsToContent: Bool = true,
         allInOne: Bool = false, modes: ItemLayout = ItemLayout(), snapsToText: Bool = false, selfTimerDelay: Int? = nil,
@@ -258,6 +260,7 @@ final class OverlayView: NSView {
         increasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         self.purpose = purpose
         self.selectsLiveTranslation = purpose == .text && selectsLiveTranslation
+        self.selectsContrastColor = purpose == .color && selectsContrastColor
         self.captureLoupeStyle = captureLoupeStyle
         self.captureLoupeSize = captureLoupeSize
         self.colorFormat = colorFormat
@@ -512,11 +515,11 @@ final class OverlayView: NSView {
     }
 
     /// Updates the color format shown in the magnifier reading (Tab in Pick Color mode).
-    func setColorFormat(_ format: ColorFormat) {
+    func setColorFormat(_ format: ColorFormat, announce: Bool = true) {
         guard colorFormat != format else { return }
         colorFormat = format
         withoutAnimation { updatePointer(pointer) }
-        if purpose == .color { announceValue() }
+        if announce, purpose == .color, pointer != nil { announceValue() }
     }
 
     /// Updates the active temporary Self-Timer delay from the controller so every display stays in sync.
@@ -588,8 +591,15 @@ final class OverlayView: NSView {
         return capturedFrame?.color(atPixel: pixel.x, pixel.y)
     }
 
+    private var showsPendingMeasurementKeys = false
+
     private func updateMeasureCrosshair() {
-        guard purpose == .measure, let measure, pointer != nil else { return }
+        guard purpose == .measure, let measure else { return }
+        if showsPendingMeasurementKeys != measure.isFindingEdges {
+            showsPendingMeasurementKeys = measure.isFindingEdges
+            refreshShortcuts()
+        }
+        guard pointer != nil else { return }
         setAccessibilityValue(measure.accessibilityValue)
         withoutAnimation {
             crosshair.isHidden = measure.showsLines
@@ -685,7 +695,7 @@ final class OverlayView: NSView {
 
     /// Copies the ruler's measurement as ⌘C does, for scripted checks.
     func debugCopyMeasurement() {
-        guard let text = measure?.measurement else { return }
+        guard canUseMeasurement(), let text = measure?.measurement else { return }
         delegate?.overlayView(self, didCopyMeasurement: text, ending: false)
         measure?.flashCopied()
     }
@@ -724,12 +734,12 @@ final class OverlayView: NSView {
         }
     }
 
-    /// Holds the display for in-place annotation about to begin (while the windows it marks up are taken): it shows
-    /// what it shows, but no selection is begun or changed meanwhile, the bars go as they will then, and Escape
-    /// cancels, as it will once marking up has begun.
+    /// Holds the display for pending window snapshots or a frozen area. Keep the selection
+    /// visible, block further edits and let Escape cancel while the requested pixels arrive.
     func awaitAnnotation() {
         isAnnotating = true
         awaitsAnnotation = true
+        if purpose == .text { window?.invalidateCursorRects(for: self) }
         putKeysAway()
         refreshShortcuts()
         toolbar.isHidden = true
@@ -998,7 +1008,9 @@ final class OverlayView: NSView {
 
     /// A setup bar needs at least its minimum area. Never offer a part that cannot be confirmed.
     private func selectableElements(_ chain: [WindowElement], at point: CGPoint) -> [WindowElement] {
-        let minimum = mode == .area ? max(8, delegate?.minimumKeyboardAreaSide(for: self) ?? 0) : 0
+        // Window mode can still lead to All-In-One's frame. Skip only the parts that
+        // its setup would reject, keeping small window parts for ordinary screenshots.
+        let minimum = max(mode == .area ? 8 : 0, delegate?.minimumKeyboardAreaSide(for: self) ?? 0)
         return chain.filter {
             let visible = $0.frame.intersection(display.frame)
             return visible.contains(point) && min(visible.width, visible.height) >= minimum
@@ -1136,7 +1148,7 @@ final class OverlayView: NSView {
     /// Copying text keeps the system crosshair; a screenshot draws its own crosshair and magnifier.
     override func resetCursorRects() {
         super.resetCursorRects()
-        if purpose == .text { addCursorRect(bounds, cursor: .crosshair) }
+        if purpose == .text, !isAnnotating { addCursorRect(bounds, cursor: .crosshair) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1162,7 +1174,7 @@ final class OverlayView: NSView {
     // Pointer moves go to the controller, which passes them to every display: the key panel hears moves
     // over other displays too, and drawing them here left a stray magnifier at this display's edge.
     override func mouseMoved(with event: NSEvent) {
-        if purpose == .text, !showsHand { NSCursor.crosshair.set() }
+        if purpose == .text, !isAnnotating, !showsHand { NSCursor.crosshair.set() }
         guard !isSimulated, !isAnnotating, !isKeyboardFraming else { return }
         delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
         delegate?.overlayView(self, didMovePointerTo: global(convert(event.locationInWindow, from: nil)))
@@ -1330,8 +1342,10 @@ final class OverlayView: NSView {
     /// as any other key does, ⌘Z in a framed area too.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command) { _ = delegate?.overlayViewDidPutKeysAway(self) ?? putKeysAway() }
-        guard purpose == .measure, event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c",
-              let text = measure?.measurement else { return super.performKeyEquivalent(with: event) }
+        guard purpose == .measure, event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c" else {
+            return super.performKeyEquivalent(with: event)
+        }
+        guard canUseMeasurement(), let text = measure?.measurement else { return true }
         delegate?.overlayView(self, didCopyMeasurement: text, ending: false)
         measure?.flashCopied()
         return true
@@ -1696,6 +1710,7 @@ final class OverlayView: NSView {
             return
         }
         guard let point, purpose != .text else {
+            if purpose == .color { setAccessibilityValue(nil) }
             pointerLayers.forEach { $0.isHidden = true }
             measure?.movePointer(to: nil)
             return
@@ -1756,6 +1771,7 @@ final class OverlayView: NSView {
             }
         } else {
             loupePill.swatch = nil
+            if purpose == .color { setAccessibilityValue(nil) }
             loupePill.text = "\(pixel.x), \(pixel.y)"
             for layer in [loupe, loupeRim, loupeShadow] { layer.isHidden = true }
         }

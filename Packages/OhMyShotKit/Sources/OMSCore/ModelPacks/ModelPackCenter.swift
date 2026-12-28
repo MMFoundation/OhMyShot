@@ -41,6 +41,17 @@ public final class ModelPackCenter {
     public private(set) var packs: [ModelPack]
     public private(set) var states: [String: State] = [:]
 
+    // A progress callback changes the download state many times per second. Check the earlier
+    // version's receipt once during the disk scan, never while drawing a progress update.
+    private var earlierVersions: [String: String] = [:]
+
+    /// The version available to enable in Settings, even if the user disabled it. The update's
+    /// origin alone is insufficient: this build may have already retired an incompatible version.
+    public func availableVersion(of pack: ModelPack) -> String? {
+        if case .installed(let receipt) = state(of: pack) { return receipt.version }
+        return earlierVersions[pack.id]
+    }
+
     /// Optional async preparation (compiling / warming models) run after download finishes and before `.installed`.
     @ObservationIgnored public var prepareInstalled: (@MainActor (ModelPack, URL) async -> Void)?
     /// Told once a pack is installed (and prepared, if `prepareInstalled` is set), with its folder.
@@ -124,11 +135,12 @@ public final class ModelPackCenter {
         let generations = stateGeneration
         // A preparation may finish while the disk read is in flight. Never apply its provisional receipt.
         let idle = packs.filter { downloads[$0.id] == nil && preparingTasks[$0.id] == nil && !cleaning.contains($0.id) }
-        let (found, repairs, removed) = await Self.read(packs, in: store)
+        let (found, repairs, earlier, removed) = await Self.read(packs, in: store)
         if removed { onRemoved?() }
         for pack in idle where stateGeneration[pack.id] == generations[pack.id] {
             if repairs.contains(pack.id) { repairable.insert(pack.id) } else { repairable.remove(pack.id) }
             let state = found[pack.id] ?? .available
+            earlierVersions[pack.id] = earlier[pack.id]
             states[pack.id] = refreshedState(state, previous: states[pack.id])
         }
         refreshTask = nil
@@ -180,11 +192,15 @@ public final class ModelPackCenter {
 
     /// What is on this Mac of each pack, and whether anything installed was removed as unused.
     @concurrent
-    private static func read(_ packs: [ModelPack], in store: ModelPackStore) async -> (states: [String: State], repairs: Set<String>, removed: Bool) {
+    private static func read(_ packs: [ModelPack], in store: ModelPackStore) async -> (
+        states: [String: State], repairs: Set<String>, earlier: [String: String], removed: Bool
+    ) {
         let removed = await removedUnused(keeping: packs, in: store)
         var states: [String: State] = [:]
         var repairs = Set<String>()
+        var earlier: [String: String] = [:]
         for pack in packs {
+            earlier[pack.id] = store.standIn(for: pack)?.lastPathComponent
             let receipt = store.receipt(of: pack)
             let incomplete = receipt == nil
                 ? FileManager.default.fileExists(atPath: store.folder(of: pack).path(percentEncoded: false))
@@ -203,7 +219,7 @@ public final class ModelPackCenter {
                 states[pack.id] = .available
             }
         }
-        return (states, repairs, removed)
+        return (states, repairs, earlier, removed)
     }
 
     /// The installed pack's folder, or nil when this version isn't installed or is still preparing. Meanwhile an earlier
@@ -240,6 +256,7 @@ public final class ModelPackCenter {
                   installedFolder(of: pack) == earlier else { return }
             do {
                 try FileManager.default.removeItem(at: earlier)
+                earlierVersions[pack.id] = store.standIn(for: pack)?.lastPathComponent
                 Log.modelPacks.notice("Removed \(pack.id, privacy: .public)'s earlier version, which couldn't be read")
                 onRemoved?()
             } catch {
@@ -304,6 +321,7 @@ public final class ModelPackCenter {
         default: break
         }
         let repairing = needsRepair(pack)
+        if loadState != .loaded { earlierVersions[pack.id] = store.standIn(for: pack)?.lastPathComponent }
         _ = bumpGeneration(pack.id)
         let download = Download(preparation: prepareInstalled)
         downloads[pack.id] = download
@@ -369,7 +387,8 @@ public final class ModelPackCenter {
                         try store.removeDownload(of: pack)
                     }
                 }
-                if !installed, store.receipt(of: pack) == nil, store.standIn(for: pack) != nil {
+                earlierVersions[pack.id] = store.standIn(for: pack)?.lastPathComponent
+                if !installed, store.receipt(of: pack) == nil, earlierVersions[pack.id] != nil {
                     // An update cancelled: the earlier version standing in leaves its files to the next try, as it did to
                     // this one, and the update is offered again.
                     let packs = packs
@@ -441,6 +460,7 @@ public final class ModelPackCenter {
 
     private func prepare(_ pack: ModelPack, download: Download, receipt: ModelPackStore.Receipt, folder: URL) -> Task<Void, Never>? {
         guard let prepareInstalled = download.preparation else {
+            earlierVersions[pack.id] = nil
             states[pack.id] = .installed(receipt)
             onInstalled?(pack, folder)
             return nil
@@ -454,6 +474,7 @@ public final class ModelPackCenter {
             guard states[pack.id] == .preparing(receipt) else { return }
             do {
                 try store.finishPreparation(of: pack, receipt: receipt)
+                earlierVersions[pack.id] = nil
                 states[pack.id] = .installed(receipt)
                 onInstalled?(pack, folder)
             } catch {
@@ -507,6 +528,7 @@ public final class ModelPackCenter {
 
     public func debugWithdraw(id: String) {
         packs.removeAll { $0.id == id }
+        earlierVersions[id] = nil
         states[id] = nil
     }
     #endif

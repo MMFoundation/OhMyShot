@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import OMSCapture
 import Foundation
 import OMSCore
 import OMSOCR
@@ -15,7 +17,8 @@ enum TextCaptureChecks {
         checkDelivery()
         checkFormulaPack()
         try await checkLiveSettings()
-        print("Text delivery, formula availability and live translation settings checks passed.")
+        try await checkLiveSession()
+        print("Text delivery, formula availability, live translation settings and session checks passed.")
     }
 
     static func checkDelivery() {
@@ -75,6 +78,176 @@ enum TextCaptureChecks {
             precondition(ShortcutFailure.needsFormulaPack(issue).localizedStringResource.key == issue.message.key)
         }
         precondition(Set([disabled.message.key, repair.message.key, missing.message.key]).count == 3)
+    }
+
+    /// Every input boundary is local. A held provider callback can finish *after* Pause or Stop.
+    private static func checkLiveSession() async throws {
+        typealias Live = LiveTranslationCoordinator
+        let suite = "TextCaptureChecks-live-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.translationTarget = "ja"
+        let displays = DisplayTopology()
+        let capture = ScreenCapturer(content: ShareableContentCache())
+        let overlay = OverlayController(topology: displays, capturer: capture)
+        let translator = Translator()
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        let coordinator = Live(settings: settings, displays: displays, capturer: capture, overlay: overlay,
+                               translator: translator, pasteboard: clipboard)
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 400)
+        let display = DisplayInfo(id: 42, name: "Fixture", frame: bounds, pixelSize: bounds.size, backingScale: 1, maximumPotentialEDR: 1)
+        let target = WindowTarget(id: 101, frame: bounds, ownerName: "Sample", title: nil)
+        let image = CGContext(data: nil, width: 800, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        let english = Locale.Language(identifier: "en")
+        enum Response { case held, missing, translated, empty, recognitionError, captureError, translationError }
+        enum Failure: Error { case synthetic }
+        var mode = Response.held
+        var pickerPreviews = 0, previews = 0, fullFrames = 0, reads = 0, requests = 0, renders = 0
+        var remoteRequests = 0
+        var pick: ((OverlayController.Outcome) -> Void)?
+        var finishDownload: ((Bool) -> Void)?
+        var held: CheckedContinuation<Void, Never>?
+        var lastScope: Live.Scope?
+        coordinator.fixtures = .init(
+            pick: { _, reply in pickerPreviews += 1; pick = reply },
+            capture: { scope, maximum in
+                lastScope = scope
+                if maximum != nil { previews += 1 } else { fullFrames += 1 }
+                if mode == .captureError { throw Failure.synthetic }
+                return CapturedFrame(image: image, hdrImage: nil, displayID: display.id, frame: scope.fallbackFrame)
+            },
+            read: { _ in
+                reads += 1
+                if mode == .recognitionError { throw Failure.synthetic }
+                if mode == .empty { return [] }
+                return [OCRLine(text: "A test sentence for the selected window.", box: bounds, confidence: 1)]
+            },
+            translate: { units, language, provider in
+                requests += 1
+                if provider != nil { remoteRequests += 1 }
+                let response = mode
+                if response == .held { await withCheckedContinuation { held = $0 } }
+                if response == .translationError { throw Failure.synthetic }
+                var answer = try await translator.translate(units, to: language, from: english) { _, _, _ in [0: "Bonjour"] }
+                if response == .missing {
+                    answer.translations.removeAll()
+                    answer.needsDownload = [english]
+                }
+                return answer
+            },
+            download: { _, finished in finishDownload = finished },
+            render: { renders += 1; return false }
+        )
+        defer { coordinator.stop() }
+        func wait(_ condition: () -> Bool, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+            precondition(condition(), "Live Translate timed out at line \(line)")
+        }
+
+        coordinator.start(scope: .display(display))
+        try await wait { held != nil }
+        coordinator.togglePause()
+        let paused = (previews, fullFrames, reads, requests)
+        held?.resume()
+        held = nil
+        coordinator.refreshNow()
+        settings.liveTranslationPlacement = .beside
+        settings.liveTranslationAppearsInRecordings.toggle()
+        settings.translationTarget = "fr"
+        settings.ocrLanguages = ["en-US"]
+        settings.translationModel = CloudModel.Choice(id: UUID(), origin: "https://example.invalid")
+        coordinator.start(scope: .display(display))
+        coordinator.selectScope(.area)
+        let oldPick = pick!
+        oldPick(.region(bounds.insetBy(dx: 16, dy: 16), display: display, modifiers: [], frozen: nil))
+        coordinator.selectScope(.window)
+        oldPick(.cancelled)
+        precondition(!coordinator.canShowControls)
+        pick?(.window(target, modifiers: []))
+        coordinator.selectScope(.area)
+        pick?(.cancelled)
+        try await Task.sleep(for: .milliseconds(260))
+        precondition(coordinator.isPaused && coordinator.status == .paused && pickerPreviews == 3)
+        precondition((previews, fullFrames, reads, requests) == paused && renders == 0)
+        precondition(coordinator.overlayWindowIDForRecording == nil)
+
+        mode = .missing
+        coordinator.togglePause()
+        let pair = TranslationLanguagePair(source: english, target: Locale.Language(identifier: "fr"))
+        try await wait { coordinator.status == .needsDownload(pair) }
+        precondition(lastScope == .window(target) && reads == paused.2 + 1 && requests == paused.3 + 1)
+        precondition(finishDownload == nil)
+        coordinator.download(pair)
+        finishDownload!(false)
+        precondition(coordinator.status == .needsDownload(pair) && requests == paused.3 + 1)
+        coordinator.download(pair)
+        let late = finishDownload!
+        coordinator.togglePause()
+        late(true)
+        precondition(coordinator.isPaused && coordinator.status == .paused)
+        coordinator.togglePause()
+        try await wait { coordinator.status == .needsDownload(pair) }
+        // A service can become available after the original on-device reading. Finishing a
+        // system download must not submit that reading to the newly available service.
+        let service = CloudModel(kind: .openAICompatible, name: "Fixture", address: "https://example.invalid", model: "Test")
+        coordinator.cloudTranslation = { (service, { _, _, _ in throw Failure.synthetic }) }
+        coordinator.download(pair)
+        mode = .translated
+        let completed = finishDownload!
+        completed(true)
+        completed(true)
+        try await wait { coordinator.status == .failure(.rendering) }
+        let calls = requests
+        precondition(calls == paused.3 + 3 && renders == 1 && remoteRequests == 0)
+        settings.liveTranslationPlacement = .replace
+        try await wait { renders == 2 }
+        precondition(requests == calls)
+        let copy = coordinator.controlEntries().first { $0.systemImage == "doc.on.doc" }
+        precondition(copy?.isEnabled?() == true)
+        copy?.perform()
+        precondition(clipboard.string(forType: .string) == "Bonjour")
+
+        for (response, status) in [(Response.empty, LiveTranslationToolbar.Status.noText),
+                                   (.captureError, .failure(.capture)), (.recognitionError, .failure(.recognition)),
+                                   (.translationError, .failure(.translation))] {
+            mode = response
+            if response == .translationError { settings.translationTarget = "de" }
+            coordinator.refreshNow()
+            try await wait { coordinator.status == status }
+        }
+        precondition(remoteRequests == 1)
+        let replacement = DisplayInfo(
+            id: display.id, name: display.name, frame: display.frame, pixelSize: display.pixelSize,
+            backingScale: display.backingScale, maximumPotentialEDR: 1,
+            identity: DisplayIdentity(uuid: UUID(), vendor: 1, model: 2, serial: 3, isBuiltIn: false)
+        )
+        let changed = DisplayLayout(displays: [replacement])
+        coordinator.displaysChanged(to: changed)
+        precondition(coordinator.isActive, "A window watch follows the window across displays")
+        mode = .held
+        coordinator.start(scope: .area(bounds.insetBy(dx: 16, dy: 16), display))
+        try await wait { held != nil }
+        coordinator.displaysChanged(to: DisplayLayout(displays: [display]))
+        precondition(coordinator.isActive)
+        let beforeChange = (previews, fullFrames, reads, requests, renders)
+        coordinator.displaysChanged(to: changed)
+        precondition(!coordinator.isActive && coordinator.controlEntries().isEmpty)
+        held?.resume()
+        held = nil
+        try await Task.sleep(for: .milliseconds(160))
+        precondition((previews, fullFrames, reads, requests, renders) == beforeChange)
+
+        // A delayed picker callback cannot restart the removed source, including during Pause.
+        coordinator.start(scope: .display(display))
+        coordinator.togglePause()
+        coordinator.selectScope(.window)
+        coordinator.displaysChanged(to: changed)
+        pick?(.cancelled)
+        precondition(!coordinator.isActive && coordinator.controlEntries().isEmpty)
     }
 
     static func checkLiveSettings() async throws {

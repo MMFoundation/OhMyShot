@@ -80,6 +80,7 @@ final class ToolRail: AnnotationToolbar {
     /// After them, the keys for marks and their style, sent to the canvas, which says when each applies.
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
+        addLockAction(to: menu)
         for (index, group) in Self.groups.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
             for tool in group {
@@ -144,16 +145,27 @@ final class RailChip: HoverTagButton {
     /// that never takes the keyboard.
     var answersInInactiveWindow = false
 
-    func configure(side: CGFloat, name: String, help: String) {
+    func configure(side: CGFloat, name: String, help: String, labeled: Bool = false) {
         isBordered = false
-        imagePosition = .imageOnly
+        var width = side
+        if labeled {
+            let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+            self.font = font
+            title = name
+            imagePosition = .imageLeading
+            imageHugsTitle = true
+            tagsTitle = true
+            width = ceil((name as NSString).size(withAttributes: [.font: font]).width + (image?.size.width ?? 0)) + 26
+        } else {
+            imagePosition = .imageOnly
+        }
         contentTintColor = .labelColor
         wantsLayer = true
         layer?.cornerRadius = side / 2
         toolTip = help
         setAccessibilityLabel(name)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: side).isActive = true
+        widthAnchor.constraint(equalToConstant: width).isActive = true
         heightAnchor.constraint(equalToConstant: side).isActive = true
     }
 

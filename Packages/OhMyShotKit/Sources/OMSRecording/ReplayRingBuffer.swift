@@ -28,6 +28,10 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         public let videoSampleCount: Int
         /// Whether at least one video frame has been captured.
         public let hasVideo: Bool
+        /// The caller knows which tracks the stream requested. A quiet room
+        /// still supplies audio chunks, unlike a disconnected microphone.
+        public var microphoneStalled = false
+        public var systemAudioStalled = false
     }
 
     public struct ExportOutcome: Equatable, Sendable {
@@ -37,6 +41,8 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         public let audioTracks: [RecordingWriter.Track]
         /// Duration of the exported clip in seconds.
         public let duration: TimeInterval
+        /// An included track stopped producing samples, then resumed within this clip.
+        public private(set) var hadAudioInterruption = false
     }
 
     public enum ExportError: Error, Equatable {
@@ -81,6 +87,7 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         let duration: CMTime
         let systemAudio: [AudioChunk]
         let microphoneAudio: [AudioChunk]
+        let hadAudioInterruption: Bool
     }
 
     /// Per-display compressed video budget. The newest GOP is always kept so the ring stays decodable.
@@ -94,7 +101,7 @@ public final class ReplayRingBuffer: @unchecked Sendable {
 
     // Protected by `lock`.
     private var maxDurationStorage: TimeInterval
-    private var microphoneMutedStorage = false
+    private var microphoneMute = MicrophoneMute()
     private var startedAt: CMTime?
     private var lastFramePTS: CMTime?
     private var lastPixelBuffer: CVPixelBuffer?
@@ -149,12 +156,18 @@ public final class ReplayRingBuffer: @unchecked Sendable {
 
     /// Whether incoming microphone buffers are muted live without restarting the stream.
     public var isMicrophoneMuted: Bool {
-        get { lock.withLock { microphoneMutedStorage } }
-        set {
-            lock.withLock {
-                microphoneMutedStorage = newValue
-                if newValue { microphoneLevel = 0 }
+        get { lock.withLock { microphoneMute.isMuted } }
+        set { setMicrophoneMuted(newValue, at: CMClockGetTime(CMClockGetHostTimeClock())) }
+    }
+
+    func setMicrophoneMuted(_ muted: Bool, at time: CMTime) {
+        lock.withLock {
+            guard muted != microphoneMute.isMuted else { return }
+            if muted {
+                microphoneAudio.noteGap(until: time.seconds, listeningSince: microphoneMute.resumedAt?.seconds ?? startedAt?.seconds)
+                microphoneLevel = 0
             }
+            microphoneMute.setMuted(muted, at: time)
         }
     }
 
@@ -167,12 +180,19 @@ public final class ReplayRingBuffer: @unchecked Sendable {
                 0
             }
             let count = video.samples.count
+            func stalled(_ audio: AudioHistory, resumedAt: Double? = nil) -> Bool {
+                guard let startedAt else { return false }
+                let last = max(startedAt.seconds, audio.latestEnd ?? 0, resumedAt ?? 0)
+                return now.seconds - last >= AudioWatch.stallAfter
+            }
             return Stats(
                 bufferedSeconds: failureStatus == nil ? available : 0,
                 maxDuration: maxDurationStorage,
                 estimatedBytes: video.bytes + systemAudio.bytes + microphoneAudio.bytes,
                 videoSampleCount: count,
-                hasVideo: failureStatus == nil && (count > 0 || lastPixelBuffer != nil)
+                hasVideo: failureStatus == nil && (count > 0 || lastPixelBuffer != nil),
+                microphoneStalled: !microphoneMute.isMuted && stalled(microphoneAudio, resumedAt: microphoneMute.resumedAt?.seconds),
+                systemAudioStalled: stalled(systemAudio)
             )
         }
     }
@@ -237,11 +257,11 @@ public final class ReplayRingBuffer: @unchecked Sendable {
             guard !closed, failureStatus == nil, chunk.pts.isNumeric, chunk.end > chunk.pts else { return }
             switch track {
             case .systemAudio:
-                systemAudio.append(chunk)
+                systemAudio.append(chunk, listeningSince: startedAt?.seconds)
             case .microphone:
-                guard !microphoneMutedStorage else { return }
+                guard microphoneMute.permits(chunk.pts) else { return }
                 microphoneLevel = max(microphoneLevel, rms)
-                microphoneAudio.append(chunk)
+                microphoneAudio.append(chunk, listeningSince: microphoneMute.resumedAt?.seconds ?? startedAt?.seconds)
             }
             latestSeconds = max(latestSeconds, chunk.pts.seconds)
             trimLocked()
@@ -282,8 +302,8 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         }
     }
 
-    /// Exports the most recent `requestedDuration` seconds (defaults to `maxDuration`) to `url` (a `.mov`)
-    /// without interrupting ongoing buffering.
+    /// Exports the `requestedDuration` seconds before `now` (defaults to `maxDuration`) to `url` (a `.mov`).
+    /// The live ring can already contain later samples when this task starts.
     @concurrent
     public func export(
         to url: URL,
@@ -293,17 +313,23 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         includeMicrophone: Bool = true
     ) async throws -> ExportOutcome {
         try Task.checkCancellation()
+        guard now.isNumeric else { throw ExportError.noFrames }
         let snapshot = try encodeLock.withLock {
             drainEncoderLocked()
             return try lock.withLock {
-                let end = max(lastFramePTS ?? now, now)
+                let end = now
                 let seconds = min(max(1, requestedDuration ?? maxDurationStorage), maxDurationStorage)
                 let windowStart = end - CMTime(seconds: seconds, preferredTimescale: 600)
-                let (source, base) = try selectVideoLocked(from: windowStart)
+                let (source, base) = try selectVideoLocked(from: windowStart, until: end)
+                // A keyframe can precede the requested clip. The finisher
+                // removes that lead-in, so it must not affect this decision.
+                let start = max(windowStart, base)
                 return ExportSnapshot(
                     video: source, baseTime: base, duration: max(format.frameInterval, end - base),
                     systemAudio: includeSystemAudio ? systemAudio.snapshot(from: base, until: end) : [],
-                    microphoneAudio: includeMicrophone ? microphoneAudio.snapshot(from: base, until: end) : []
+                    microphoneAudio: includeMicrophone ? microphoneAudio.snapshot(from: base, until: end) : [],
+                    hadAudioInterruption: (includeSystemAudio && systemAudio.includesGap(from: start, until: end))
+                        || (includeMicrophone && microphoneAudio.includesGap(from: start, until: end))
                 )
             }
         }
@@ -344,11 +370,13 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         writer.startSession(atSourceTime: .zero)
 
         let videoFeeder = videoFeeder(samples, baseTime: baseTime, endTime: endTime, input: videoInput)
+        // A very short clip still shows one full video frame. Never extend the
+        // sound to that minimum duration past the user's Save command.
         let systemFeeder = systemInput.map {
-            Self.audioFeeder(snapshot.systemAudio, baseTime: baseTime, endTime: endTime, input: $0, label: "systemAudio")
+            Self.audioFeeder(snapshot.systemAudio, baseTime: baseTime, until: now, input: $0, label: "systemAudio")
         }
         let micFeeder = micInput.map {
-            Self.audioFeeder(snapshot.microphoneAudio, baseTime: baseTime, endTime: endTime, input: $0, label: "microphone")
+            Self.audioFeeder(snapshot.microphoneAudio, baseTime: baseTime, until: now, input: $0, label: "microphone")
         }
 
         do {
@@ -370,20 +398,23 @@ public final class ReplayRingBuffer: @unchecked Sendable {
             try? FileManager.default.removeItem(at: url)
             throw ExportError.writerFailed(writer.error.map { "\($0)" } ?? "status \(writer.status.rawValue)")
         }
-        return ExportOutcome(url: url, audioTracks: writtenTracks, duration: endTime.seconds)
+        return ExportOutcome(url: url, audioTracks: writtenTracks, duration: endTime.seconds,
+                             hadAudioInterruption: snapshot.hadAudioInterruption)
     }
 
     // MARK: - Video Selection & Still-Screen Handling
 
-    private func selectVideoLocked(from windowStart: CMTime) throws -> (SnapshotVideo, CMTime) {
-        let samples = video.samples
-        guard let last = samples.last, last.pts > windowStart else {
+    private func selectVideoLocked(from windowStart: CMTime, until end: CMTime) throws -> (SnapshotVideo, CMTime) {
+        let past = video.samples.lowerBound { $0.pts >= end }
+        let samples = video.samples[..<past]
+        if samples.last.map({ $0.pts <= windowStart }) ?? true {
             let base = max(windowStart, startedAt ?? windowStart)
-            if let last = samples.last, last.isKeyFrame, last.pts == lastFramePTS {
-                return (.encoded([last]), base)
+            if let lastFramePTS, lastFramePTS < end, let lastPixelBuffer {
+                return (.still(lastPixelBuffer), base)
             }
-            guard let lastPixelBuffer else { throw ExportError.noFrames }
-            return (.still(lastPixelBuffer), base)
+            if let last = samples.last, last.isKeyFrame { return (.encoded([last]), base) }
+            // A newer raw frame can replace a still while saving. Decode the
+            // eligible frame from its original keyframe in that case.
         }
         let (before, after) = video.keyframes(around: windowStart)
         if let before {
@@ -392,7 +423,7 @@ public final class ReplayRingBuffer: @unchecked Sendable {
             let base = before + 1 == after ? windowStart : samples[before].pts
             return (.encoded(Array(samples[before...])), base)
         }
-        if let after { return (.encoded(Array(samples[after...])), samples[after].pts) }
+        if let after, after < past { return (.encoded(Array(samples[after...])), samples[after].pts) }
         throw ExportError.noFrames
     }
 
@@ -444,9 +475,9 @@ public final class ReplayRingBuffer: @unchecked Sendable {
     }
 
     private static func audioFeeder(
-        _ chunks: [AudioChunk], baseTime: CMTime, endTime: CMTime, input: AVAssetWriterInput, label: String
+        _ chunks: [AudioChunk], baseTime: CMTime, until end: CMTime, input: AVAssetWriterInput, label: String
     ) -> SampleFeeder {
-        var cursor = AudioCursor(chunks: chunks, baseTime: baseTime, end: baseTime + endTime)
+        var cursor = AudioCursor(chunks: chunks, baseTime: baseTime, end: end)
         return SampleFeeder(input: input, label: label) { try cursor.next() }
     }
 
@@ -471,11 +502,11 @@ public final class ReplayRingBuffer: @unchecked Sendable {
                 let chunk = chunks[index]
                 index += 1
                 let rate = CMTimeScale(chunk.sampleRate.rounded())
-                func offset(at time: CMTime) -> Int {
-                    Int((time - chunk.pts).convertScale(rate, method: .roundTowardPositiveInfinity).value)
-                }
-                let first = chunk.pts < lastEnd ? offset(at: lastEnd) : 0
-                let past = chunk.end > end ? min(chunk.frameCount, offset(at: end)) : chunk.frameCount
+                // Only complete PCM samples inside the requested interval.
+                let first = chunk.pts < lastEnd
+                    ? Int((lastEnd - chunk.pts).convertScale(rate, method: .roundTowardPositiveInfinity).value) : 0
+                let past = chunk.end > end
+                    ? min(chunk.frameCount, Int((end - chunk.pts).convertScale(rate, method: .roundTowardZero).value)) : chunk.frameCount
                 guard first < past else { continue }
                 let pts = chunk.pts + CMTime(value: Int64(first), timescale: rate)
                 var frames = past - first

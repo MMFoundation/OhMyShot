@@ -94,8 +94,25 @@ struct MeasureOverlayTests {
         try dragLargeArea(overlay)
         #expect(overlay.measurement == "760 × 560 pt")
         #expect(overlay.accessibilityValue?.contains("Finding edges") == true)
+        #expect(!overlay.isReadyForOutput && overlay.imprint == nil && overlay.pinnable(.all) == nil)
         try await waitForSnap(overlay)
         #expect(overlay.measurement == "40 × 20 pt")
+        #expect(overlay.isReadyForOutput && overlay.imprint != nil && overlay.pinnable(.all) != nil)
+    }
+
+    @Test(arguments: [false, true])
+    func manualChoiceKeepsTheDrawnBoxEvenIfTheEdgesJustArrived(afterSnap: Bool) async throws {
+        let overlay = try overlay(scale: 1, size: CGSize(width: 800, height: 600))
+        defer { overlay.clear() }
+        try await waitForPixels(overlay)
+        try dragLargeArea(overlay)
+        if afterSnap { try await waitForSnap(overlay) }
+        #expect(overlay.keepBoxAsDrawn())
+        await Task.yield()
+        #expect(!overlay.isFindingEdges && overlay.isReadyForOutput)
+        #expect(overlay.measurement == "760 × 560 pt")
+        #expect(overlay.imprint?.measurement.shape == .box(CGRect(x: 20, y: 20, width: 760, height: 560)))
+        #expect(!overlay.keepBoxAsDrawn())
     }
 
     @Test func aNewManualSelectionAndClearRejectPendingAreaResults() async throws {

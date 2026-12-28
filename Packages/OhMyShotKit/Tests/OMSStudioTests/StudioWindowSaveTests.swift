@@ -57,7 +57,7 @@ struct StudioWindowSaveTests {
         folder: URL, retainsInHistory: Bool = true, duration: Double = 1, project: StudioProject = StudioProject(),
         source: URL? = nil,
         kept: @escaping (StudioProject) -> Void = { _ in },
-        makeGIF: ((URL, @escaping @Sendable (Double) -> Void) async throws -> Void)? = nil,
+        makeGIF: StudioWindowController.Actions.MakeGIF? = nil,
         save: @escaping (URL) -> URL?
     ) -> (StudioWindowController, StudioDocument) {
         let source = source ?? folder.appending(path: "source.mp4")
@@ -66,11 +66,14 @@ struct StudioWindowSaveTests {
             recordingSize: CGSize(width: 160, height: 100), folder: folder, hasBeenExported: true, background: { _, _ in nil }
         )
         document.compositionLoader = { _, _ in throw CancellationError() }
+        let prepareGIF: (@MainActor () -> StudioWindowController.Actions.MakeGIF?)?
+        if let makeGIF { prepareGIF = { makeGIF } } else { prepareGIF = nil }
         let controller = StudioWindowController(
             document: document, title: "Studio", swatches: [], movie: source,
             actions: .init(
                 keep: { _, snapshot in kept(snapshot); return source },
-                copy: { _ in Issue.record("Unexpected clipboard fallback") }, save: save, progress: { _ in }, makeGIF: makeGIF
+                copy: { _ in Issue.record("Unexpected clipboard fallback") }, save: save, progress: { _ in },
+                prepareGIF: prepareGIF
             ), retainsInHistory: retainsInHistory
         )
         controller.renderMovie = { document, _, url, _ in
@@ -275,13 +278,39 @@ struct StudioWindowSaveTests {
         #expect(!names.contains { $0.hasPrefix("clip-") })
     }
 
+    @Test func suspendedGIFInvalidatesItsReviewAfterAnEditEvenWhenReverted() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let started = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let finished = AsyncStream<Void>.makeStream()
+        var delivered = false
+        let (editor, doc) = window(folder: folder, makeGIF: { _, stillReviewed, _ in
+            #expect(stillReviewed())
+            started.continuation.yield()
+            _ = await waitForEvent(gate.stream)
+            delivered = stillReviewed()
+            finished.continuation.yield()
+            if !delivered { throw CancellationError() }
+        }) { _ in nil }
+        defer { doc.markExported(); editor.window?.close() }
+        editor.makeGIF()
+        try #require(await waitForEvent(started.stream))
+        let before = doc.project
+        doc.project.redactions.append(.init(start: 0, end: 0.5, rect: .init(x: 0, y: 0, width: 0.2, height: 0.2)))
+        doc.project = before
+        gate.continuation.yield()
+        try #require(await waitForEvent(finished.stream))
+        #expect(!delivered)
+    }
+
     @Test func closingWithoutHistoryCancelsGIFBeforeAskingForAnExternalCopy() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let started = AsyncStream<Void>.makeStream()
         let gate = AsyncStream<Void>.makeStream()
         var cancelled = false
-        let (editor, doc) = window(folder: folder, retainsInHistory: false, makeGIF: { _, _ in
+        let (editor, doc) = window(folder: folder, retainsInHistory: false, makeGIF: { _, _, _ in
             started.continuation.yield()
             _ = await waitForEvent(gate.stream)
             cancelled = Task.isCancelled
@@ -319,6 +348,28 @@ struct StudioWindowSaveTests {
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: window.windowNumber,
             context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: forward ? 124 : 123
         ))
+    }
+
+    @Test func splitKeyExplainsTheBoundaryAndDoesNotSplitOnRepeat() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (editor, doc) = window(folder: folder) { _ in nil }
+        defer { doc.markExported(); editor.window?.close() }
+        let number = try #require(editor.window?.windowNumber)
+        func key(repeated: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: number,
+                context: nil, characters: "b", charactersIgnoringModifiers: "b", isARepeat: repeated, keyCode: 11
+            ))
+        }
+        let command = try key()
+        #expect(editor.handleKeyDown(command))
+        #expect(editor.model.splitFeedback != nil && !doc.isMultiClip)
+        doc.time = 0.5
+        let repeated = try key(repeated: true)
+        #expect(editor.handleKeyDown(repeated) && !doc.isMultiClip)
+        #expect(editor.handleKeyDown(command))
+        #expect(editor.model.splitFeedback == nil && doc.project.clips.count == 2)
     }
 
     @Test func commandNudgesStayOnTheFocusedOccurrenceAcrossRepeatsAndSplits() async throws {
@@ -497,7 +548,7 @@ struct StudioWindowSaveTests {
                 keep: { _, _ in Issue.record("Export before review"); return source },
                 copy: { _ in Issue.record("Copy before review") },
                 save: { _ in Issue.record("Save before review"); return source },
-                progress: { _ in }, makeGIF: { _, _ in Issue.record("GIF before review") }
+                progress: { _ in }, prepareGIF: { Issue.record("GIF before review"); return nil }
             )
         )
         #expect(doc.project.requiresRedactionReview)

@@ -192,6 +192,8 @@ struct ScreenshotFilesChecks {
         let remaining = try Data(contentsOf: destination)
         precondition(changed.failure != nil && remaining == protected)
 
+        try await checkExportIdentities(files, image: image, entry: store.item(id: edited.id)!, store: store, root: root)
+
         let counter = settings.nextFileNumber
         for anotherReservation in [false, true] {
             files.choosePictureDestination = { name, output, _, _ in
@@ -203,5 +205,69 @@ struct ScreenshotFilesChecks {
             precondition(settings.nextFileNumber == counter + (anotherReservation ? 2 : 0))
         }
         print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
+    }
+
+    private static func checkExportIdentities(
+        _ files: ScreenshotFiles, image: CGImage, entry: HistoryItem, store: HistoryStore, root: URL
+    ) async throws {
+        let source = store.fileURL(for: entry)
+        let initial = try Data(contentsOf: source)
+        let alias = root.appending(path: "same-inode.png")
+        try FileManager.default.linkItem(at: source, to: alias)
+        for target in [source, alias] {
+            files.choosePictureDestination = { _, output, _, _ in (target, output) }
+            let result = await files.saveScreenshotAs(.init(image), scale: 2, output: .standard, protecting: source)
+            let data = try Data(contentsOf: target)
+            precondition(result.failure != nil && data == initial)
+        }
+        let input = HistorySaveBatch.Input(entry, in: store)
+        precondition(input.isCurrent(in: store))
+        let folder = ExportedFiles.standardFolder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let render = folder.appending(path: "Rendered.png")
+        let png = try ImageExporter.encoded(image, as: .png)
+        try png.write(to: render)
+        let unrelated = await files.saveScreenshot(fileAt: render, entry: entry, asks: false)
+        precondition(unrelated.failure != nil)
+        let exported = await files.saveScreenshot(fileAt: render, entry: entry, asks: false, output: .standard, editorRender: true)
+        let outputBytes = try Data(contentsOf: exported.url!)
+        precondition(outputBytes == png)
+        let chosen = root.appending(path: "editor.png")
+        files.choosePictureDestination = { _, output, _, _ in (chosen, output) }
+        let exportedAs = await files.saveScreenshotAs(fileAt: render, entry: entry, output: .standard, editorRender: true)
+        let chosenBytes = try Data(contentsOf: chosen)
+        precondition(exportedAs.url == chosen && chosenBytes == png)
+        files.choosePictureDestination = { _, output, _, _ in
+            try! Data([1, 2, 3]).write(to: render, options: .atomic)
+            return (chosen, output)
+        }
+        let stale = await files.saveScreenshotAs(fileAt: render, entry: entry, output: .standard, editorRender: true)
+        let after = try Data(contentsOf: chosen)
+        precondition(stale.failure != nil && after == png)
+
+        // Finder must not reveal an unrelated file if the first export
+        // changes before the rest of the batch has finished.
+        let batch = HistorySaveBatch()
+        var holds = 2, ran = 0
+        let second = try store.add(data: png, name: "Second", fileExtension: "png", kind: .screenshot,
+                                   pixelWidth: image.width, pixelHeight: image.height, appName: nil)
+        for item in [entry, second] {
+            batch.enqueue(item, in: store, release: { holds -= 1 }) { inputs in
+                precondition(inputs.count == 2 && holds == 2)
+                let saved = HistorySaveBatch.Export(chosen)!
+                precondition(saved.validatedURL == chosen)
+                await Task.yield()
+                try! Data([4, 5]).write(to: chosen, options: .atomic)
+                try! Data([7, 8]).write(to: store.fileURL(for: second), options: .atomic)
+                precondition(inputs[0].isCurrent(in: store) && !inputs[1].isCurrent(in: store))
+                precondition(saved.validatedURL == nil && holds == 2)
+                ran += 1
+            }
+        }
+        let until = ContinuousClock.now + .seconds(5)
+        while holds > 0 && ContinuousClock.now < until { await Task.yield() }
+        precondition(holds == 0 && ran == 1)
+        print("Rejected same-file pin saves and stale editor renders. Held and validated each History batch input and Finder result.")
     }
 }

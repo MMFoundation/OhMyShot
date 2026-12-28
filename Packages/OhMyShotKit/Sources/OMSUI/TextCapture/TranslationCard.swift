@@ -19,6 +19,8 @@ public final class TranslationCard {
         public var translatedBy: String?
         /// The cloud model that couldn't translate it, by name, so this Mac did.
         public var failedWith: String?
+        /// The translated text survived a failed attempt to draw it over the source.
+        public var overlayUnavailable = false
 
         public init(outcome: Translator.Outcome, text: String, translatedBy: String? = nil, failedWith: String? = nil) {
             self.outcome = outcome
@@ -62,13 +64,15 @@ public final class TranslationCard {
     /// card translates again.
     public func show(
         _ text: String, near pointer: CGPoint, selection: CGRect, target: String, languages: [Locale.Language],
-        translate: @escaping Translate, onChangeTarget: @escaping (String) -> Void, openInWindow: (() -> Void)?, download: Download?
+        completed: Result? = nil, translateAfterDownload: Translate? = nil, translate: @escaping Translate,
+        onChangeTarget: @escaping (String) -> Void, openInWindow: (() -> Void)?, download: Download?
     ) {
         let open = panel.map { $0.frame.insetBy(dx: Self.shadowMargin, dy: Self.shadowMargin) }
         model.onChangeTarget = onChangeTarget
         model.onOpenInWindow = openInWindow
         model.onDownload = download
-        model.fill(text, target: target, languages: languages, translate: translate)
+        model.fill(text, target: target, languages: languages, completed: completed,
+                   translateAfterDownload: translateAfterDownload, translate: translate)
         let panel = self.panel ?? makePanel()
         self.panel = panel
         panel.contentView?.layoutSubtreeIfNeeded()

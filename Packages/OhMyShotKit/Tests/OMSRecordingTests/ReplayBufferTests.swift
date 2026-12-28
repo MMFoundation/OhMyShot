@@ -105,6 +105,15 @@ struct ReplayBufferTests {
             }
         }
         let now = CMTime(seconds: start.seconds + 20.0, preferredTimescale: 600)
+        let stats = ring.stats(at: now)
+        #expect(stats.microphoneStalled && !stats.systemAudioStalled)
+        let silent = try #require(makeFloat32NonInterleavedAudio(pts: now, frames: 4800, channels: 1, amplitude: 0))
+        ring.appendAudio(silent, to: .microphone)
+        #expect(!ring.stats(at: now).microphoneStalled)
+        let later = now + CMTime(seconds: 6, preferredTimescale: 600)
+        #expect(ring.stats(at: later).microphoneStalled && ring.stats(at: later).systemAudioStalled)
+        ring.isMicrophoneMuted = true
+        #expect(!ring.stats(at: later).microphoneStalled)
 
         let rawMov = FileManager.default.temporaryDirectory.appending(path: "replay-still-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: rawMov) }

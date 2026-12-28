@@ -43,6 +43,19 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
         }
     }
 
+    /// Keep the same file identity through a slow read or a confirmation sheet. A flattened
+    /// recovery has its own file, bound before the result returns to the editor.
+    @concurrent public func fileForEditing(
+        _ item: HistoryItem, in history: HistoryStore, original: HistoryImageBatch
+    ) async throws -> (HistoryItem, HistoryImageBatch) {
+        guard original.items.first?.id == item.id, try original.file(at: 0) == history.fileURL(for: item) else {
+            throw HistoryImageBatch.Failure.changed
+        }
+        guard requiresFlattenedCopy else { return (item, original) }
+        let copy = try await itemForEditing(item, in: history)
+        return (copy, try HistoryImageBatch([copy], store: history))
+    }
+
     @concurrent public func itemForEditing(_ item: HistoryItem, in history: HistoryStore) async throws -> HistoryItem {
         guard requiresFlattenedCopy else { return item }
         let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: item.pixelsPerPoint)

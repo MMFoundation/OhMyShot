@@ -1,10 +1,72 @@
 import Foundation
 import OMSCore
+import SwiftUI
 import Testing
 @testable import OMSUI
 
 @MainActor
 struct SettingsStateTests {
+    @Test func settingsRequestApprovalBeforeReplacingOrShorteningReplay() throws {
+        let suite = "ReplaySettingsUI-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dependencies = settingsDependencies(defaults: defaults)
+        let settings = dependencies.settings
+        var changes: [ReplaySettingsChange] = []
+        let pane = RecordingSettingsView(
+            settings: settings, destinations: dependencies.destinations, permissions: dependencies.permissions,
+            approveReplayChange: { changes.append($0); return changes.count > 2 }
+        )
+        let target = pane.replayBinding(\.replayTargetMode, change: ReplaySettingsChange.target)
+        let duration = pane.replayBinding(\.replayDuration, change: ReplaySettingsChange.duration)
+        settings.replayTargetMode = .selectedDisplays
+        target.wrappedValue = .selectedDisplays
+        #expect(changes.isEmpty)
+        target.wrappedValue = .primaryDisplay
+        settings.replayDuration = .minutes5
+        let previous = settings.replayDuration
+        let shorter = ReplayDuration.seconds15
+        duration.wrappedValue = shorter
+        #expect(changes == [.target(.primaryDisplay), .duration(shorter)])
+        #expect(target.wrappedValue == .selectedDisplays && duration.wrappedValue == previous)
+        target.wrappedValue = .primaryDisplay
+        duration.wrappedValue = shorter
+        #expect(settings.replayTargetMode == .primaryDisplay && settings.replayDuration == shorter)
+    }
+
+    @Test func replayHintOnlyNamesAMissingSourceThatReplayNeeds() {
+        let blocked: [Permission: PermissionStatus] = [.screenRecording: .notGranted, .microphone: .denied]
+        let screen: [Permission: PermissionStatus] = [.screenRecording: .granted, .microphone: .denied]
+        #expect(ReplayPermissionHint.blockedSource(blocked, sound: .all) == .screenRecording)
+        #expect(ReplayPermissionHint.blockedSource(screen, sound: .all) == .microphone)
+        #expect(ReplayPermissionHint.blockedSource(screen, sound: .microphone) == .microphone)
+        #expect(ReplayPermissionHint.blockedSource(screen, sound: .system) == nil)
+        #expect(ReplayPermissionHint.blockedSource(screen, sound: .none) == nil)
+        #expect(ReplayPermissionHint.blockedSource([.screenRecording: .granted, .microphone: .granted], sound: .all) == nil)
+    }
+
+    @Test func permissionRecoveryIsScopedToThePermissionAndTheVisit() {
+        for permission in Permission.allCases {
+            func state(_ status: PermissionStatus, asked: Bool, returned: Bool) -> PermissionPresentation {
+                PermissionPresentation(permission: permission, status: status, asked: asked, returned: returned)
+            }
+            let first = state(.notGranted, asked: false, returned: false)
+            let previous = state(.notGranted, asked: true, returned: false)
+            let denied = state(.denied, asked: false, returned: true)
+            let back = state(.notGranted, asked: true, returned: true)
+            let allowed = state(.granted, asked: true, returned: false)
+            #expect(first.action == .request && !first.offersRelaunch)
+            #expect(previous.action == .settings && !previous.offersRelaunch)
+            #expect(denied.action == .settings && !denied.offersRelaunch)
+            #expect(back.offersRelaunch == (permission == .screenRecording || permission == .inputMonitoring))
+            #expect(allowed.action == .allowed && !allowed.offersRelaunch)
+            for visit in [first, previous, denied, back, allowed] {
+                #expect(visit.spokenAction.contains(permission.title))
+                #expect(visit.spokenRelaunch.contains(permission.title))
+            }
+        }
+    }
+
     @Test func aCustomLimitCommitsOrRevertsOnBlurAndTracksBarAndResetChanges() throws {
         let suite = "SettingsStateTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

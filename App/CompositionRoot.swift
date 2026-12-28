@@ -35,13 +35,25 @@ final class CompositionRoot {
     /// Says by the pointer why a copy could not be saved, where no card can say it.
     let failureNotice = CopiedHUD(minimumHold: .milliseconds(2500))
     lazy var captures = CaptureCoordinator(settings: settings, displays: displays, capturer: capturer, overlay: overlay, history: history, files: files)
+    // Pending deletions outlive both the History window and the Quick Access stack. Do not
+    // keep either view alive just to protect the file during its Undo interval.
+    lazy var captureUndo = CaptureUndoController(
+        acquireLease: { [weak self] id in self?.retention.acquireDeliveryLease(id) ?? {} },
+        restoreCard: { [weak self] entry in
+            guard let self else { return }
+            quickAccess.restore(entry, on: displays.layout.pointerDisplay?.id ?? 0)
+        }
+    )
     lazy var quickAccess = QuickAccessController(actions: makeQuickAccessActions(), history: history)
     /// Uploads to the user's own storage; idle unless one is in flight.
     lazy var uploads: UploadCoordinator = {
         let uploads = UploadCoordinator(settings: settings, quickAccess: quickAccess)
+        uploads.records.sourceFile = { [history] id in
+            history.item(id: id).flatMap { RegularFileStamp(history.fileURL(for: $0)) }
+        }
         uploads.sourceVersion = { [weak self] id in
             guard let self else { return .unavailable }
-            guard let entry = history.item(id: id) else { return .untracked }
+            guard let entry = history.item(id: id) else { return annotations.projectUploadVersion(for: id) ?? .untracked }
             if entry.kind == .recording {
                 return recordings.canDeliverRecording(id: id, at: history.fileURL(for: entry), notify: false)
                     ? .recording(entry.effectiveContentRevision) : .unavailable
@@ -334,6 +346,10 @@ final class CompositionRoot {
     var pdfExportTask: Task<Void, Never>?
     var latestAnnotationTask: Task<Void, Never>?
     var observations: [Task<Void, Never>] = []
+    private var approvedRecoveryRevision: Int?
+    private var approvedUndoRevision: Int?
+    private var approvedRecordingRevisions: [UUID: UUID] = [:]
+    private var approvedUnsavedScreenshots: [UUID: UUID] = [:]
     /// Vision's text models, compiled again in the background once a cleaner or a macOS update takes them.
     private var textModelWarmup: TextModelWarmup?
     /// How long captures stay: as Keep Captures says, and with history off, as long as something holds them.
@@ -503,7 +519,8 @@ final class CompositionRoot {
         overlay.onNotice = { [weak self] text in self?.failureNotice.show(text, near: NSEvent.mouseLocation) }
     }
 
-    private func configureReplay() {
+    /// Wiring is separate from arming, so constructing the menu never starts a recording.
+    func configureReplay() {
         let coordinator = ReplayCoordinator(
             settings: settings,
             displays: displays,
@@ -660,6 +677,17 @@ final class CompositionRoot {
     }
 
     private func wireCaptureDelivery() {
+        files.willUploadCapture = { [weak self] id, showsCard in
+            self?.uploads.setCardVisibility(showsCard, for: id)
+        }
+        files.hasLocalResult = { [weak self] id in
+            guard let self else { return false }
+            return quickAccess.item(id) != nil || annotations.openCaptureIDs.contains(id) || pins.contains(captureID: id)
+        }
+        files.uploadStarted = { [weak self] id in self?.uploads.isUploading(id) ?? false }
+        files.holdUnsavedCard = { [weak self] id, failedCopy in
+            self?.quickAccess.holdForUnsavedScreenshot(id, copyFailed: failedCopy)
+        }
         captures.onCopyWithoutHistory = { [weak self] success in
             let message = success
                 ? String(localized: "Copied without adding to history.")
@@ -734,8 +762,28 @@ final class CompositionRoot {
     }
 
     private func wireRecordingActions() {
-        captures.uploadKept = { [weak self] entry, output in self?.uploadKept(entry, output: output) }
-        recordings.uploadKept = { [weak self] entry in self?.uploadKept(entry) }
+        captures.authorizeUpload = { [weak self] automatic in
+            guard let self else { return { false } }
+            return uploads.screenshotAuthorization(automatic: automatic)
+        }
+        captures.uploadKept = { [weak self] entry, request in
+            self?.uploadKept(entry, output: request.output, clipboardVersion: request.clipboardVersion,
+                             whileAuthorized: request.whileAuthorized)
+        }
+        recordings.uploadKept = { [weak self] entry, clipboardVersion, valid in
+            self?.uploadKept(entry, clipboardVersion: clipboardVersion, whileAuthorized: valid)
+        }
+        recordings.originalUploadDestination = { [weak self] in self?.uploads.destinations.defaultDestination }
+        recordings.uploadOriginal = { [weak self] entry, destinationID in
+            guard let self, let current = history.item(id: entry.id),
+                  current.effectiveContentRevision == entry.effectiveContentRevision else { return }
+            upload(captureID: entry.id, fileURL: history.fileURL(for: entry), to: destinationID)
+        }
+        recordings.confirmReplayMicrophoneChange = { [weak self] id, completion in
+            guard let self else { return completion(false) }
+            guard let replay else { return completion(true) }
+            replay.confirmMicrophoneChange(id, completion: completion)
+        }
         captures.saveFailed = { [weak self] failure, id in self?.showSaveFailure(failure, onCardOf: id) }
         recordings.saveFailed = { [weak self] failure, id in self?.showSaveFailure(failure, onCardOf: id) }
         recordings.onDrawOnScreen = { [weak self] in self?.handle(.drawOnScreen, from: .menu) }
@@ -750,6 +798,7 @@ final class CompositionRoot {
                         togglePause: { [weak self] in self?.recordings.togglePause() },
                         toggleMicrophone: self.recordings.recordsMicrophone ? { [weak self] in self?.recordings.toggleMicrophoneMute() } : nil,
                         microphoneMuted: self.recordings.isMicrophoneMuted,
+                        audioStatus: self.recordings.audioStatus,
                         drawOnScreen: (self.sketch.isActive || self.recordings.canDrawOnScreen)
                             ? { [weak self] in self?.handle(.drawOnScreen, from: .menu) } : nil,
                         isDrawing: self.sketch.isActive,
@@ -787,7 +836,7 @@ final class CompositionRoot {
 
     private func wireCaptureTools() {
         captures.openInEditor = { [weak self] entry, scale in
-            self?.annotations.annotate(entry, scale: scale)
+            await self?.annotations.annotateAndWait(entry, scale: scale) == true
         }
         captures.openNotKeptInEditor = { [weak self] image, document, scale, name, record, add in
             self?.annotations.annotate(notKept: image, document: document, scale: scale, title: name, record: record, add: add)
@@ -822,7 +871,7 @@ final class CompositionRoot {
             Task { await self?.textCapture.translate(windows: windows, allowsCloud: allowsCloud) }
         }
         captures.allInOneScrollWithOptions = { [weak self] area, windowID, followUp, copiesToClipboard in
-            self?.scrolling.begin(area: area, starts: true, windowID: windowID, followUp: followUp, copiesToClipboard: copiesToClipboard)
+            self?.scrolling.beginFromAllInOne(area: area, windowID: windowID, followUp: followUp, copiesToClipboard: copiesToClipboard)
         }
         captures.onRecord = { [weak self] target, display, choices, app in
             self?.recordings.record(target, on: display, choices: choices, appName: app)
@@ -904,22 +953,32 @@ final class CompositionRoot {
     private func wireAnnotationActions() {
         // The editor's window has no card to say why a copy could not be saved: the reading by the pointer does.
         annotations.saveCopy = { [weak self] entry, file in
-            guard let self, let saved = savedOrSaidWhy(await files.saveScreenshot(fileAt: file, entry: entry, asks: true)) else { return nil }
-            quickAccess.markSaved(entry.id, at: saved)
+            guard let self else { return nil }
+            let input = HistorySaveBatch.Input(entry, in: history)
+            let done = beginCaptureWrite(entry.id)
+            defer { done() }
+            guard let saved = savedOrSaidWhy(await files.saveScreenshot(fileAt: file, entry: entry, asks: true, editorRender: true)) else { return nil }
+            quickAccess.markSaved(entry.id, at: saved, isCurrent: input.isCurrent(in: history))
             return saved
         }
         annotations.saveAs = { [weak self] file, entry, scale in
-            guard let self, let saved = savedOrSaidWhy(await files.saveScreenshotAs(fileAt: file, entry: entry, scale: scale)) else { return nil }
-            if let entry { quickAccess.markSaved(entry.id, at: saved) }
+            guard let self else { return nil }
+            let input = entry.map { HistorySaveBatch.Input($0, in: history) }
+            let done = beginCaptureWrite(entry?.id)
+            defer { done() }
+            guard let saved = savedOrSaidWhy(await files.saveScreenshotAs(fileAt: file, entry: entry, scale: scale, editorRender: true)) else { return nil }
+            if let input { quickAccess.markSaved(input.entry.id, at: saved, isCurrent: input.isCurrent(in: history)) }
             return saved
         }
         annotations.saveFile = { [weak self] file, scale in
             guard let self else { return nil }
+            let done = beginCaptureWrite()
+            defer { done() }
             return savedOrSaidWhy(await files.saveScreenshot(fileAt: file, scale: scale, asks: true))
         }
-        annotations.fileToHandOver = { [weak self] file, scale in
+        annotations.fileToHandOver = { [weak self] file, scale, entry in
             guard let self else { return nil }
-            return handedOverOrSaidWhy(files.fileToHandOver(file, scale: scale))
+            return handedOverOrSaidWhy(files.fileToHandOver(file, scale: scale, output: entry.flatMap { outputProfile(for: $0) }?.output))
         }
         annotations.copyCapturePicture = { [weak self] id, image, png, name, scale in
             guard let self else { return false }
@@ -934,8 +993,13 @@ final class CompositionRoot {
                      output: profile?.output, clipboardFormat: profile?.clipboardFormat)
         }
         annotations.uploadMenu = { [weak self] in self?.uploads.destinations.menu ?? .hidden }
-        annotations.uploadFile = { [weak self] id, file, destination, scale in
-            self?.upload(captureID: id, fileURL: file, to: destination, scale: scale)
+        annotations.uploadDestination = { [weak self] id in
+            guard let self else { return nil }
+            if let id { return uploads.destinations.destination(id: id) }
+            return uploads.destinations.defaultDestination
+        }
+        annotations.uploadFile = { [weak self] id, file, destination, scale, valid in
+            self?.upload(captureID: id, fileURL: file, to: destination, scale: scale, whileAuthorized: valid)
         }
         annotations.isUploading = { [weak self] id in self?.uploads.isUploading(id) ?? false }
         annotations.recognizeText = { [weak self] image, scale, title in
@@ -951,6 +1015,7 @@ final class CompositionRoot {
         displays.onChange = { [weak self] layout in
             guard let self else { return }
             shareableContent.refresh()
+            liveTranslationStorage?.displaysChanged(to: layout)
             captures.displaysChanged(to: layout)
             overlay.prepare()
             quickAccess.displaysChanged()
@@ -969,7 +1034,9 @@ final class CompositionRoot {
         onboardingWindow?.preserveProgress()
         quickAccess.dismissFirstCaptureHint()
         // A card waiting under Undo goes to the Trash as it would have a moment later.
+        captureUndo.finishOnQuit()
         quickAccess.finishTrashingNow()
+        files.finishUploadShutdown(quitting: true)
         pins.finishKeeping()
         if guidesStorage?.isActive == true { guidesStorage?.stop() }
         liveTranslationStorage?.stop()
@@ -1000,7 +1067,58 @@ final class CompositionRoot {
         return stopServicesBeforeQuitting(done)
     }
 
+    /// The windows may have finished work while Quit was pending. Ask about their
+    /// actual results before cancelling uploads, and never approve a later result.
+    private func reviewCaptureLossBeforeQuit() -> Bool {
+        captureUndo.whilePaused {
+            guard quickAccess.canQuit() else { return false }
+            approvedRecordingRevisions = quickAccess.pendingRecordingRevisions
+            approvedUnsavedScreenshots = quickAccess.pendingScreenshotRevisions
+            guard files.recovery.canQuit() else { return false }
+            approvedRecoveryRevision = files.recovery.revision
+            guard captureUndo.canQuit() else { return false }
+            approvedUndoRevision = captureUndo.revision
+            guard files.confirmStoppingSoleUploads({
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "Stop uploading and quit?")
+                alert.informativeText = String(localized: "Quitting will stop the upload and discard the only local copy of an unsaved capture.")
+                alert.addButton(withTitle: String(localized: "Keep Open"))
+                alert.addButton(withTitle: String(localized: "Discard and Quit")).hasDestructiveAction = true
+                return alert.runModal() == .alertSecondButtonReturn
+            }) else { return false }
+            return !hasUnreviewedCaptureLoss
+        }
+    }
+
+    var hasUnreviewedCaptureLoss: Bool {
+        if captures.hasPendingManualWork || captures.hasInPlaceWork || annotations.isEditing { return true }
+        if recordings.isRecording || recordings.isCountingDown || recordings.finishing > 0 || !recordings.openCaptureIDs.isEmpty { return true }
+        if quickAccess.hasPendingWrites || quickAccess.hasChangedQuitFiles { return true }
+        if quickAccess.pendingScreenshotRevisions.contains(where: { approvedUnsavedScreenshots[$0.key] != $0.value }) {
+            return true
+        }
+        if files.recovery.hasPending && files.recovery.revision != approvedRecoveryRevision { return true }
+        if captureUndo.canUndo && captureUndo.revision != approvedUndoRevision { return true }
+        if files.hasUnreviewedSoleUpload { return true }
+        return quickAccess.pendingRecordingRevisions.contains { approvedRecordingRevisions[$0.key] != $0.value }
+    }
+
+    func cancelCaptureQuit() {
+        approvedRecoveryRevision = nil
+        approvedUndoRevision = nil
+        approvedRecordingRevisions = [:]
+        approvedUnsavedScreenshots = [:]
+        files.finishUploadShutdown(quitting: false)
+        replay?.resumeAfterCancelledQuit()
+    }
+
     private func stopServicesBeforeQuitting(_ done: @escaping (Bool) -> Void) -> Bool {
+        guard reviewCaptureLossBeforeQuit() else {
+            // The caller has to return terminateLater before AppKit receives the veto.
+            Task { @MainActor in done(false) }
+            return true
+        }
         var waiting = 1
         let finished = {
             waiting -= 1
@@ -1130,7 +1248,7 @@ final class CompositionRoot {
             }
             return true
         }
-        guard onboardingWindow?.isTour == true, onboardingWindow?.currentStep == .capture else { return false }
+        guard onboardingWindow?.acceptsPracticeShortcut == true else { return false }
         beginOnboardingCapture()
         return true
     }
@@ -1167,11 +1285,13 @@ final class CompositionRoot {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard let self, onboardingCapture == attempt else { return }
-            captures.captureArea(followUp: CaptureFollowUp(deliverCard: { [weak self] item, isCopied in
+            captures.captureArea(followUp: CaptureFollowUp(origin: .practice, deliverCard: { [weak self] item, isCopied in
                 guard let self else { return }
                 runWithoutUpdateReminder { didCapture(item, forceQuickAccess: true) }
                 guard onboardingCapture == attempt else { return }
-                quickAccess.showFirstCaptureHint(for: item.id, isCopied: isCopied)
+                quickAccess.showFirstCaptureHint(
+                    for: item.id, isCopied: isCopied, skippedAutomaticUpload: settings.uploadAfterCapture && uploads.canUpload
+                )
             }, done: { [weak self] entry in
                 guard let self, onboardingCapture == attempt else { return }
                 onboardingCapture = nil
@@ -1333,7 +1453,7 @@ final class CompositionRoot {
     }
 
     private var isBusyForUpdateReminder: Bool {
-        liveStudio?.model.locked == true
+        liveStudio?.model.locked == true || files.recovery.hasPending
             || overlay.isActive || captures.isSelfTimerRunning || recordings.isRecording || recordings.isCountingDown
             || scrolling.isCapturing || annotations.isEditing || !recordings.openRecordingIDs.isEmpty
             || onboardingWindow != nil || communityInviteWindow != nil || donationInviteWindow != nil
@@ -1440,7 +1560,8 @@ final class CompositionRoot {
                         LayoutChoice(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage, hiddenByDefault: $0.isHiddenByDefault)
                     }
                 )
-            }
+            },
+            approveReplayChange: { [weak self] change in self?.replay?.approveReplayChange(change) ?? true }
         ))
         controller.onClose = MemoryRelief.unlinkOnClose(controller) { [weak self] closing in
             if self?.settingsWindow === closing { self?.settingsWindow = nil }

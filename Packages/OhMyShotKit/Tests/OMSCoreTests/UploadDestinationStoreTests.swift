@@ -292,6 +292,31 @@ struct UploadDestinationStoreTests {
         #expect(secrets.secret(SecretField.header("B"), of: destination.id) == nil)
     }
 
+    @Test(arguments: [SecretField.parameter("folder"), SecretField.header("X-Account"), SecretField.argument("album")])
+    func customTargetsTrackChangesWithoutPersistingPrivateValues(_ field: String) throws {
+        let (store, defaults, _, cleanup) = try makeStore()
+        defer { cleanup() }
+        let settings = CustomHTTPSettings(requestURL: "https://up.test", parameterNames: ["folder"],
+                                          headerNames: ["X-Account"], argumentNames: ["album"])
+        var destination = UploadDestination(name: "Shared", configuration: .customHTTP(settings))
+        try store.save(destination, secrets: [field: "first-private-value"])
+        let initial = try #require(store.defaultDestination)
+        destination.name = "Renamed"
+        try store.save(destination)
+        #expect(store.defaultDestination?.hasSameUploadSettings(as: initial) == true)
+        try store.save(destination, secrets: [field: "second-private-value"])
+        let revised = try #require(store.defaultDestination)
+        #expect(!revised.hasSameUploadSettings(as: initial))
+        try store.save(destination)
+        #expect(store.defaultDestination?.hasSameUploadSettings(as: revised) == true)
+        let persisted = try #require(defaults.data(forKey: "uploadDestinations"))
+        let json = String(decoding: persisted, as: UTF8.self)
+        #expect(!json.contains("private-value") && !json.contains("requestRevision"))
+        #expect(store.remove(id: destination.id))
+        try store.save(destination, secrets: [field: "first-private-value"])
+        #expect(store.defaultDestination?.hasSameUploadSettings(as: initial) == false)
+    }
+
     @Test func anImportedUploaderIsAddedWithItsSecrets() throws {
         let (store, _, secrets, cleanup) = try makeStore()
         defer { cleanup() }

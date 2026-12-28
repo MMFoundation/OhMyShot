@@ -6,6 +6,22 @@ import Testing
 /// The control bar while recording is paused: the dot gives way to a pause symbol, the time pulses, and Resume is lit.
 @MainActor
 struct RecordingControlBarTests {
+    @Test func menuReportsSurvivingSourcesEvenWithoutShowingTheFloatingBar() {
+        let none = String(localized: "No Sound", bundle: .module)
+        let system = String(localized: "Computer Audio", bundle: .module)
+        let mic = String(localized: "Microphone", bundle: .module)
+        let denied = String(localized: "Microphone access is off", bundle: .module)
+        #expect(RecordingControlBar.audioStatus(computer: false, microphone: .none) == none)
+        #expect(RecordingControlBar.audioStatus(computer: true, microphone: .none) == system)
+        #expect(RecordingControlBar.audioStatus(computer: false, microphone: .metered) == mic)
+        #expect(RecordingControlBar.audioStatus(computer: true, microphone: .metered) == "\(system) · \(mic)")
+        #expect(RecordingControlBar.audioStatus(computer: true, microphone: .denied) == "\(system) · \(denied)")
+        #expect(RecordingControlBar.audioStatus(computer: false, microphone: .denied) == "\(none) · \(denied)")
+        #expect(RecordingControlBar.audioStatus(computer: false, microphone: .metered, muted: true).hasPrefix(none))
+        #expect(RecordingControlBar.audioStatus(computer: false, microphone: .metered, microphoneStalled: true).hasPrefix(none))
+        #expect(RecordingControlBar.audioStatus(computer: true, microphone: .metered, systemStalled: true).hasPrefix(mic))
+    }
+
     private func bar() -> ControlBarView {
         ControlBarView(actions: RecordingControlBar.Actions(pause: {}, resume: {}, restart: {}, delete: {}, stop: {}))
     }

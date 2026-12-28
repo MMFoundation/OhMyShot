@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import OMSCore
 import Testing
 @testable import OMSCapture
@@ -37,5 +38,19 @@ struct AnnotationDisplayChangeTests {
         // Another resolution, or the same points at another scale.
         #expect(!OverlayController.keepsAnnotating(on: Self.builtIn, in: DisplayLayout(displays: [Self.display(1, x: 0, width: 1000, height: 750)])))
         #expect(!OverlayController.keepsAnnotating(on: Self.builtIn, in: DisplayLayout(displays: [Self.display(1, x: 0, scale: 1)])))
+    }
+
+    @Test func aReusedDisplayIDAndMatchingGeometryCannotCarryTheSelectionToAnotherMonitor() {
+        func monitor() -> DisplayInfo {
+            let source = Self.external
+            return DisplayInfo(
+                id: source.id, name: source.name, frame: source.frame, pixelSize: source.pixelSize,
+                backingScale: source.backingScale, maximumPotentialEDR: 1,
+                identity: DisplayIdentity(uuid: UUID(), vendor: 1, model: 2, serial: 0, isBuiltIn: false)
+            )
+        }
+        let original = monitor()
+        #expect(OverlayController.keepsAnnotating(on: original, in: DisplayLayout(displays: [original])))
+        #expect(!OverlayController.keepsAnnotating(on: original, in: DisplayLayout(displays: [monitor()])))
     }
 }

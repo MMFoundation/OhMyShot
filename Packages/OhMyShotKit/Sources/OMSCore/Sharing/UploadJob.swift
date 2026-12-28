@@ -50,8 +50,7 @@ public final class UploadJob: Identifiable {
         start(ifCurrent: nil)
     }
 
-    /// History can replace a screenshot or movie while the server is preparing its destination.
-    /// For a versioned upload, snapshot the file and recheck its revision before any request.
+    /// Snapshot the selected bytes and recheck the source and destination before any request.
     func start(ifCurrent isCurrent: (@MainActor () -> Bool)?) {
         guard task == nil else { return }
         state = .uploading(fraction: 0)
@@ -65,7 +64,7 @@ public final class UploadJob: Identifiable {
                 guard isCurrent?() != false else { throw CancellationError() }
                 let result = try await uploader.upload(fileAt: snapshot ?? fileURL, to: destination, originalName: originalName ?? fileURL.lastPathComponent, progress: { fraction in
                     Task { @MainActor in self?.reportProgress(fraction) }
-                }, multipartSource: multipartSource)
+                }, multipartSource: multipartSource, ifCurrent: isCurrent)
                 multipartSource.release()
                 outcome = .finished(result)
             } catch is CancellationError {
@@ -91,8 +90,11 @@ public final class UploadJob: Identifiable {
         try Task.checkCancellation()
         let copy = directory.appending(path: "OhMyShot-upload-\(UUID().uuidString)").appendingPathExtension(source.pathExtension)
         do {
-            guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw UploadError.fileUnreadable }
+            guard let original = RegularFileStamp(source) else { throw UploadError.fileUnreadable }
             try FileManager.default.copyItem(at: source, to: copy)
+            guard RegularFileStamp(copy)?.size == original.size, RegularFileStamp(source) == original else {
+                throw UploadError.fileUnreadable
+            }
             return copy
         } catch {
             try? FileManager.default.removeItem(at: copy)

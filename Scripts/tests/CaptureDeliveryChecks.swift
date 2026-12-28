@@ -83,7 +83,7 @@ struct DeliveryChecks {
         var kept = 0, cards = 0, uploads = 0, successful = 0, finished = 0
         coordinator.onKept = { _ in kept += 1 }
         coordinator.onCaptured = { _,_ in cards += 1 }
-        coordinator.uploadKept = { _,_ in uploads += 1 }
+        coordinator.uploadKept = { _, _ in uploads += 1 }
         coordinator.onCopyWithoutHistory = { if $0 { successful += 1 } }
         let c = CGContext(data: nil, width: 20, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

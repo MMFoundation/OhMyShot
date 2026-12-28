@@ -35,6 +35,9 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
     /// The capture the file came from, while it is in the history; nil for a file uploaded from elsewhere.
     public var captureID: UUID?
     public let sourceVersion: UploadSourceVersion?
+    /// A Finder edit can replace the primary without touching its History
+    /// metadata. Old records without this field keep their revision check.
+    public let sourceFile: RegularFileStamp?
     public var date: Date
     /// The name the file was uploaded under.
     public var fileName: String
@@ -61,11 +64,12 @@ public struct UploadRecord: Codable, Identifiable, Equatable, Sendable {
         fileName: String,
         destination: UploadDestination,
         result: UploadResult,
-        sourceVersion: UploadSourceVersion? = nil
+        sourceVersion: UploadSourceVersion? = nil, sourceFile: RegularFileStamp? = nil
     ) {
         self.id = id
         self.captureID = captureID
         self.sourceVersion = sourceVersion
+        self.sourceFile = sourceFile
         self.date = date
         self.fileName = fileName
         destinationID = destination.id
@@ -142,6 +146,7 @@ extension DeletionCredential: CustomStringConvertible {
 public final class UploadRecordStore {
     public private(set) var records: [UploadRecord]
     @ObservationIgnored public var sourceVersion: @MainActor (UUID) -> UploadSourceVersion = { _ in .untracked }
+    @ObservationIgnored public var sourceFile: @MainActor (UUID) -> RegularFileStamp? = { _ in nil }
     private var sourceChanges = 0
 
     @ObservationIgnored private let fileURL: URL?
@@ -213,6 +218,7 @@ public final class UploadRecordStore {
         _ = sourceChanges
         guard let id = record.captureID else { return record.sourceVersion == .untracked }
         return sourceVersion(id).matches(record.sourceVersion)
+            && (record.sourceFile == nil || record.sourceFile == sourceFile(id))
     }
 
     /// The link of the newest unexpired upload of this version. An expired or forgotten link
@@ -221,7 +227,11 @@ public final class UploadRecordStore {
         _ = sourceChanges
         guard records.contains(where: { $0.captureID == captureID }) else { return nil }
         let current = sourceVersion(captureID)
-        return records.first { $0.captureID == captureID && current.matches($0.sourceVersion) && !$0.isExpired(at: now) }?.link
+        let file = sourceFile(captureID)
+        return records.first {
+            $0.captureID == captureID && current.matches($0.sourceVersion)
+                && ($0.sourceFile == nil || $0.sourceFile == file) && !$0.isExpired(at: now)
+        }?.link
     }
 
     /// The newest upload of the capture that can be removed from its storage.

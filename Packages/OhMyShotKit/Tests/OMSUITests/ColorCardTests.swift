@@ -32,6 +32,22 @@ struct ColorCardTests {
         return (card, color)
     }
 
+    @Test func comparingAnotherColorLeavesTheOriginalSampleAndClipboardAlone() throws {
+        let (card, original) = try makeLaidOutCard()
+        let board = ColorCardTestClipboard()
+        board.accepts = true
+        board.text = "Newer"
+        card.pasteboard = board
+        #expect(card.contrastSummary == nil)
+        card.showContrast(with: try #require(ScreenColor(srgbRed: 0, green: 0, blue: 0)))
+        let first = try #require(card.contrastSummary)
+        card.showContrast(with: try #require(ScreenColor(srgbRed: 1, green: 1, blue: 1)))
+        #expect(card.contrastSummary != first)
+        #expect(board.text == "Newer")
+        card.copyLead()
+        #expect(board.text == original.string(in: .hex))
+    }
+
     @Test func panelIsMovableAndHandlesEscapeAndClickEvents() throws {
         let panel = ColorCardPanel()
         #expect(panel.isMovable)

@@ -138,6 +138,27 @@ struct CaptureReadingTests {
         #expect(await asks.readings == 2)
         #expect(await asks.readingOfLast == asks.readingAt(1))
     }
+
+    @Test func expandingBeyondTheScannedRegionRefreshesSuggestionsForASelectedMask() async throws {
+        let asks = ReadingAsks()
+        let session = makeSession(asks: asks, width: 2000, height: 1000)
+        let mask = Annotation(shape: .redaction(.init(rect: CGRect(x: 1010, y: 520, width: 30, height: 30))),
+                              style: .init(color: .black))
+        change(session, "Crop") {
+            $0.canvas = CGRect(x: 1000, y: 500, width: 200, height: 100)
+            $0.items.append(mask)
+        }
+        session.tool = .redact
+        try await waitForReading(session)
+        session.tool = .select
+        session.select([mask.id])
+        try #require(session.offersRedactionSuggestions)
+        change(session, "Expand") { $0.canvas = $0.imageBounds }
+        try await waitForReading(session, for: .redact)
+        #expect(await asks.readings == 2)
+        #expect(session.openRedactionSuggestions == [suggestion])
+        #expect(session.selection == [mask.id] && session.tool == .select)
+    }
 }
 
 extension CaptureReadingTests {

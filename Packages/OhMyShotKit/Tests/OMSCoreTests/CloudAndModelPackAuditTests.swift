@@ -143,6 +143,7 @@ struct CloudAndModelPackAuditTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path) == ["weights.bin.partial"])
         await center.refresh()
         #expect(center.loadState == .loaded && center.state(of: pack) == .paused(done: 2))
+        #expect(center.availableVersion(of: pack) == nil)
         #expect(try Data(contentsOf: partial) == Data([1, 2]))
     }
 

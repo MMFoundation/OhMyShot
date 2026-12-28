@@ -47,6 +47,50 @@ struct StudioClipEditingRegressionTests {
         return body()
     }
 
+    @Test func splitEligibilityMatchesSourceTimeAtJoinsAndRetimedEdges() throws {
+        for (time, possible) in [(0.0, false), (0.049, false), (0.05, true), (4, false),
+                                 (4.024, false), (4.025, true), (6.975, true), (6.976, false), (7, false)] {
+            let doc = try document(.init(clips: [
+                .init(sourceStart: 0, sourceEnd: 4), .init(sourceStart: 4, sourceEnd: 10, speed: 2)
+            ]))
+            defer { finish(doc) }
+            let undo = undoManager(for: doc)
+            doc.time = time
+            #expect((doc.splitIssue == nil) == possible)
+            #expect((step(undo) { doc.splitAt() } != nil) == possible)
+            #expect(doc.splitIssue != nil)
+            if possible {
+                undo.undo()
+                #expect(doc.splitIssue == nil)
+            }
+        }
+        let doc = try document(.init(cuts: [2...4]))
+        defer { finish(doc) }
+        doc.time = 3
+        #expect(doc.splitIssue != nil && doc.splitAt() == nil)
+        doc.time = 5
+        #expect(doc.splitIssue == nil && doc.splitAt() != nil)
+    }
+
+    @Test func splittingInsideACrossfadeKeepsTheNewJoinAtThePlayhead() throws {
+        let doc = try document(.init(clips: [
+            .init(sourceStart: 0, sourceEnd: 3),
+            .init(sourceStart: 3, sourceEnd: 6, transitionIn: .crossfade, transitionDuration: 0.9)
+        ]))
+        defer { finish(doc) }
+        let undo = undoManager(for: doc)
+        doc.time = 2.3
+        let source = try #require(doc.shownPrimaryTime)
+        let second = try #require(step(undo) { doc.splitAt() })
+        #expect(doc.selectedClip == second && abs(doc.time - 3.11) < 0.000_001)
+        #expect(abs((doc.shownPrimaryTime ?? 0) - source) < 0.000_001)
+        #expect(doc.splitIssue != nil && doc.splitAt() == nil)
+        undo.undo()
+        #expect(abs(doc.time - 2.3) < 0.000_001 && doc.splitIssue == nil)
+        undo.redo()
+        #expect(abs(doc.time - 3.11) < 0.000_001 && doc.splitIssue != nil)
+    }
+
     @Test func splitKeepsThePausedFrameAndTitleThroughUndoAndRedo() throws {
         let project = StudioProject(
             cuts: [0...2], speeds: [.init(start: 2, end: 4, rate: 2)],
@@ -81,6 +125,7 @@ struct StudioClipEditingRegressionTests {
             doc.videoClipImporter = { _, _ in Issue.record("The import must stop before copying"); return 1 }
             let before = doc.movieTime(5)
             #expect(doc.clipConversionIssue != nil && doc.materializeClips().isEmpty)
+            #expect(doc.splitIssue == doc.clipConversionIssue)
             #expect(doc.splitAt(5) == nil)
             await #expect(throws: (any Error).self) { try await doc.appendVideoClip(from: doc.source) }
             #expect(doc.project == project && doc.movieTime(5) == before)

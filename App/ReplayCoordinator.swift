@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreMedia
 import Foundation
 import Observation
 import OMSCapture
@@ -41,6 +42,7 @@ final class ReplayCoordinator {
     private var restarting: Set<CGDirectDisplayID> = []
     /// Displays cancelled mid-start/restart.
     private var cancelled: Set<CGDirectDisplayID> = []
+    private var appliedMicrophoneMute: Bool
     /// A new screen may receive the same number. A power change may change the effective rate on the same screen.
     private var sources: [CGDirectDisplayID: (display: DisplayInfo, configuration: StreamConfigSignature)] = [:]
     private var waitingForDisplay: Set<DisplayIdentity> = []
@@ -56,8 +58,10 @@ final class ReplayCoordinator {
     private var stopping = 0
     private var isSleeping = false
     private var pause: ReplayCapturePlan.Pause?
+    private var permissionAction: ReplayOverlayModel.PermissionAction?
     private var isQuitting = false
     private var requestingMicrophone = false
+    private var confirmation: ReplayChangeConfirmation?
     private var quitDone: [() -> Void] = []
 
     /// Recently saved Instant Replay clips for the Overlay's quick gallery and Toast actions.
@@ -80,6 +84,7 @@ final class ReplayCoordinator {
         customShortcuts: CustomCaptureShortcutStore
     ) {
         self.settings = settings
+        appliedMicrophoneMute = settings.replayMicrophoneMuted
         self.displays = displays
         self.capturer = capturer
         self.permissions = permissions
@@ -123,6 +128,8 @@ final class ReplayCoordinator {
 
     /// Reconciles active buffers and HUD placement after display connect/disconnect/rearrangement.
     func displaysChanged(to layout: DisplayLayout) {
+        confirmation?.cancel()
+        overlayPanel.cancelPendingDisplayChange()
         validateDisplayChoice(in: layout)
         if settings.replayEnabled {
             reconcileDesiredBuffers(announce: false)
@@ -190,6 +197,7 @@ final class ReplayCoordinator {
 
     private func disarm() {
         pause = nil
+        permissionAction = nil
         waitingForDisplay.removeAll()
         if settings.replayDisplays.hasTemporaryChoice { settings.replayDisplays.clearTemporaryChoices() }
         stopBuffers()
@@ -206,14 +214,78 @@ final class ReplayCoordinator {
     }
 
     private func changeSource(to mode: ReplayTargetMode, selected: ReplayDisplaySelection) {
-        let revision = displays.revision
-        let targets = Set(capturePlan(mode: mode, selection: selected).displays.map(\.id))
-        let losesVideo = buffers.contains { !targets.contains($0.key) && $0.value.stats.hasVideo }
-        overlayPanel.model.changeDisplays(losesBufferedVideo: losesVideo) { [weak self] in
-            guard let self, !isQuitting, displays.revision == revision else { return }
+        let request = pendingChange(.target(mode), selection: selected)
+        overlayPanel.model.changeDisplays(losesBufferedVideo: !request.lost.isEmpty) { [weak self] in
+            guard let self, request == pendingChange(.target(mode), selection: selected), !isQuitting else { return }
             if mode == .selectedDisplays { settings.replayDisplays = selected }
             settings.replayTargetMode = mode
             reconcileDesiredBuffers(announce: true)
+        }
+    }
+
+    /// Approval covers only the buffers the person reviewed. In particular an old
+    /// dialog must not discard a new session on a reused numeric display ID.
+    private struct PendingChange: Equatable {
+        let revision: UInt64
+        let prior: ReplaySettingsChange
+        let targets: Set<CGDirectDisplayID>
+        let lost: [CGDirectDisplayID: ObjectIdentifier]
+    }
+
+    private func pendingChange(
+        _ change: ReplaySettingsChange, selection: ReplayDisplaySelection? = nil
+    ) -> PendingChange {
+        let targets: Set<CGDirectDisplayID>
+        if case .target(let mode) = change {
+            targets = Set(capturePlan(mode: mode, selection: selection).displays.map(\.id))
+        } else {
+            targets = []
+        }
+        let footage = buffers.compactMapValues { buffer -> TimeInterval? in
+            let stats = buffer.stats
+            return stats.hasVideo ? stats.bufferedSeconds : nil
+        }
+        let lost = change.affectedDisplays(
+            in: settings, footage: footage, keeping: targets, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+        return PendingChange(
+            revision: displays.revision, prior: change.current(in: settings), targets: targets,
+            lost: buffers.filter { lost.contains($0.key) }.mapValues(ObjectIdentifier.init)
+        )
+    }
+
+    /// A non-destructive Settings binding writes synchronously. For the remaining
+    /// changes we own the deferred write, after the sheet and a fresh check.
+    func approveReplayChange(_ change: ReplaySettingsChange) -> Bool {
+        guard !isQuitting else { return false }
+        let request = pendingChange(change)
+        guard !request.lost.isEmpty else { return true }
+        confirm(change, request: request) { [weak self] approved in
+            guard let self, approved else { return }
+            change.apply(to: settings)
+        }
+        return false
+    }
+
+    func confirmMicrophoneChange(_ id: String, completion: @escaping (Bool) -> Void) {
+        let change = ReplaySettingsChange.microphone(id)
+        let request = pendingChange(change)
+        guard !request.lost.isEmpty else { return completion(!isQuitting) }
+        confirm(change, request: request, completion: completion)
+    }
+
+    private func confirm(_ change: ReplaySettingsChange, request: PendingChange, completion: @escaping (Bool) -> Void) {
+        guard !isQuitting, confirmation == nil else { return completion(false) }
+        let prompt = ReplayChangeConfirmation()
+        confirmation = prompt
+        if case .microphone = change {
+            recordings.cancelReplayMicrophoneChange = { [weak prompt] in prompt?.cancel() }
+        }
+        prompt.show(for: change) { [weak self] accepted in
+            guard let self else { return completion(false) }
+            confirmation = nil
+            if case .microphone = change { recordings.cancelReplayMicrophoneChange = nil }
+            completion(accepted && !isQuitting && request == pendingChange(change))
         }
     }
 
@@ -232,6 +304,14 @@ final class ReplayCoordinator {
     }
 
     private func applyMicrophoneMute(_ muted: Bool) {
+        guard muted == settings.replayMicrophoneMuted, muted != appliedMicrophoneMute else { return }
+        appliedMicrophoneMute = muted
+        // A stream may receive audio before startCapture returns. Its ring is
+        // not in buffers yet, so it cannot observe mute and unmute. Withdraw
+        // that start even if the final switch position matches the original.
+        for id in starting where buffers[id] == nil && sources[id]?.configuration.keepsMicrophone == true {
+            cancelled.insert(id)
+        }
         for buffer in buffers.values {
             buffer.isMicrophoneMuted = muted
         }
@@ -272,8 +352,12 @@ final class ReplayCoordinator {
             return
         }
 
+        // All displays end at this command, even if their export tasks run later.
+        let cutoff = CMClockGetTime(CMClockGetHostTimeClock())
         let savedAt = Date.now
+        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let sound = settings.replaySound
+        let clipboard = recordings.files.pasteboard.changeCount
         let effectiveDuration = requestedDuration ?? settings.replayDuration.seconds
         overlayPanel.model.feedback = nil
         saving = true
@@ -282,12 +366,14 @@ final class ReplayCoordinator {
 
         let snapshots = buffers.sorted { $0.key < $1.key }.map { id, buffer in
             let clip = FileManager.default.temporaryDirectory.appending(path: "Replay \(UUID().uuidString).mov")
-            let extraction = buffer.beginSaving(to: clip, duration: effectiveDuration, sound: sound)
+            let extraction = buffer.beginSaving(to: clip, duration: effectiveDuration, sound: sound, endingAt: cutoff)
             return Snapshot(
                 displayID: id,
                 display: sources[id]?.display ?? displays.layout.display(id: id),
+                appName: appName,
                 clip: clip,
-                extraction: extraction
+                extraction: extraction, uploadPermit: recordings.makeUploadPermit(), clipboard: clipboard,
+                microphoneMuted: buffer.isMicrophoneMuted, audioStalled: buffer.hasStalledAudio
             )
         }
 
@@ -326,7 +412,14 @@ final class ReplayCoordinator {
         case .chooseDisplay: String(localized: "Choose a display in the replay panel to start buffering.")
         case .disconnected: String(localized: "Replay will resume when a selected display reconnects.")
         case .lowPower: String(localized: "Paused while Low Power Mode is active")
-        case .permission: String(localized: "Check Screen Recording and microphone access for Instant Replay.")
+        case .permission:
+            if permissionAction == .screenSettings {
+                String(localized: "Replay isn’t buffering. Allow Screen Recording in System Settings.")
+            } else if permissionAction == .microphoneUnavailable {
+                String(localized: "The microphone stopped sending sound. It may have been disconnected.")
+            } else {
+                String(localized: "Replay isn’t buffering. Microphone access is required for the selected audio.")
+            }
         case nil: nil
         }
     }
@@ -352,10 +445,12 @@ final class ReplayCoordinator {
         let previousPause = pause
         let previousMessage = pauseMessage
         pause = plan.pause
+        permissionAction = pause == .permission ? .screenSettings : nil
         if !plan.displays.isEmpty, settings.replaySound.keepsMicrophone {
             permissions.refresh([.microphone])
             if permissions.status(of: .microphone) != .granted {
                 pause = .permission
+                permissionAction = permissions.status(of: .microphone) == .denied ? .microphoneSettings : .requestMicrophone
                 if announce, !requestingMicrophone, permissions.status(of: .microphone) == .notGranted {
                     requestingMicrophone = true
                     Task {
@@ -365,6 +460,15 @@ final class ReplayCoordinator {
                         requestingMicrophone = false
                         if isArmed { reconcileDesiredBuffers(announce: false) }
                     }
+                }
+                if requestingMicrophone { permissionAction = .requestingMicrophone }
+            } else if buffers.isEmpty {
+                // Never silently arm a different microphone when a named device
+                // is gone. An already running buffer must stay available to save.
+                let devices = Microphones.available()
+                if !Self.microphoneAvailable(settings.recordingMicrophoneID, devices: devices.devices.map(\.id), defaultID: devices.defaultID) {
+                    pause = .permission
+                    permissionAction = .microphoneUnavailable
                 }
             }
         }
@@ -421,7 +525,7 @@ final class ReplayCoordinator {
                 notifyStateChange()
             }
         }
-        if previousPause != pause, let previousMessage, overlayPanel.model.feedback == .warning(previousMessage) {
+        if previousMessage != pauseMessage, let previousMessage, overlayPanel.model.feedback == .warning(previousMessage) {
             overlayPanel.model.feedback = nil
         }
         notifyStateChange()
@@ -429,6 +533,11 @@ final class ReplayCoordinator {
             if overlayPanel.isVisible { VoiceOver.announce(pauseMessage) }
             else { showWarning(pauseMessage) }
         }
+    }
+
+    static func microphoneAvailable(_ id: String, devices: [String], defaultID: String?) -> Bool {
+        if id.isEmpty { return defaultID != nil }
+        return devices.contains(id)
     }
 
     private func stillWanted(_ display: DisplayInfo) -> Bool {
@@ -551,6 +660,18 @@ final class ReplayCoordinator {
 
     private func startObservations() {
         let settings = settings
+
+        // Returning from the relevant privacy pane should not require toggling
+        // Replay. Probe only the permissions currently blocking an armed session.
+        observations.append(Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
+                guard let self, !Task.isCancelled else { return }
+                if self.isArmed && !self.isSleeping {
+                    self.permissions.refresh(self.settings.replaySound.keepsMicrophone ? [.screenRecording, .microphone] : [.screenRecording])
+                    if self.pause == .permission { self.reconcileDesiredBuffers(announce: false) }
+                }
+            }
+        })
 
         // 1. Persisted master ON/OFF switch (e.g. toggled from Settings › Recording).
         observations.append(Task { [weak self] in
@@ -714,7 +835,8 @@ final class ReplayCoordinator {
     }
 
     private func checkActiveDisplay() {
-        guard activeFocus != nil, isArmed, !isSleeping, !isQuitting, settings.replayTargetMode == .activeDisplay,
+        guard confirmation == nil, !overlayPanel.hasPendingDisplayChange,
+              activeFocus != nil, isArmed, !isSleeping, !isQuitting, settings.replayTargetMode == .activeDisplay,
               let display = focusedDisplay(in: displays.layout.displays),
               activeFocus?.update(display.id, saving: saving) == true else { return }
         reconcileDesiredBuffers(announce: false)
@@ -765,6 +887,7 @@ final class ReplayCoordinator {
         model.isPausedLowPower = pause == .lowPower
         model.displayPause = (pause == .chooseDisplay || pause == .disconnected) ? pauseMessage : nil
         model.accessWarning = pause == .permission ? pauseMessage : nil
+        model.permissionAction = permissionAction
         model.duration = settings.replayDuration
         model.quickSaveDuration = settings.replayQuickSaveDuration
         model.sound = settings.replaySound
@@ -801,9 +924,12 @@ final class ReplayCoordinator {
     }
 
     private func refreshOverlayTelemetry() {
-        let available = buffers.values.lazy.map(\.stats).filter(\.hasVideo).map(\.bufferedSeconds).max()
+        let stats = buffers.values.map(\.stats)
+        let available = stats.lazy.filter(\.hasVideo).map(\.bufferedSeconds).max()
         overlayPanel.model.hasVideo = available != nil
         overlayPanel.model.bufferedSeconds = available?.rounded(.down) ?? 0
+        overlayPanel.model.microphoneStalled = settings.replaySound.keepsMicrophone && stats.contains(where: \.microphoneStalled)
+        overlayPanel.model.systemAudioStalled = settings.replaySound.keepsSystem && stats.contains(where: \.systemAudioStalled)
     }
 
     private func wireUI() {
@@ -813,6 +939,17 @@ final class ReplayCoordinator {
 
         let model = overlayPanel.model
         model.onSetEnabled = { [weak self] enabled in self?.setEnabled(enabled) }
+        model.onOpenPermission = { [weak self] permission in
+            guard let self, isArmed, pause == .permission else { return }
+            permissions.openSystemSettings(for: permission)
+        }
+        model.onUseComputerAudio = { [weak self] in
+            guard let self, isArmed, pause == .permission, settings.replaySound.keepsMicrophone,
+                  permissionAction == .microphoneSettings || permissionAction == .requestMicrophone || permissionAction == .microphoneUnavailable
+            else { return }
+            settings.replaySound = .system
+            reconcileDesiredBuffers(announce: true)
+        }
         model.onSave = { [weak self] slice in self?.save(duration: slice) }
         model.onSetQuickSaveDuration = { [weak self] length in self?.settings.replayQuickSaveDuration = length }
         model.onToggleMicrophoneMute = { [weak self] in self?.toggleMicrophoneMute() }
@@ -831,7 +968,11 @@ final class ReplayCoordinator {
         model.onRevealClip = { [weak self] id in self?.revealSavedClip(id: id) }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
         model.onOpenHistory = { [weak self] in self?.onOpenHistory?() }
-        model.onWillShow = { [weak self] in self?.syncOverlayModel(opening: true) }
+        model.onWillShow = { [weak self] in
+            guard let self else { return }
+            if isArmed && pause == .permission { reconcileDesiredBuffers(announce: false) }
+            syncOverlayModel(opening: true)
+        }
         model.onRefreshTelemetry = { [weak self] in self?.refreshOverlayTelemetry() }
     }
 
@@ -890,17 +1031,31 @@ final class ReplayCoordinator {
     private struct Snapshot {
         let displayID: CGDirectDisplayID
         let display: DisplayInfo?
+        let appName: String?
         let clip: URL
         let extraction: Task<ReplayRingBuffer.ExportOutcome, any Error>
+        let uploadPermit: RecordingUploadPermit?
+        let clipboard: Int
+        let microphoneMuted: Bool
+        let audioStalled: Bool
     }
 
     private func finish(
         _ extraction: Task<ReplayRingBuffer.ExportOutcome, any Error>, to movie: URL, duration: TimeInterval
-    ) async throws -> RecordingFinisher.Movie {
+    ) async throws -> (movie: RecordingFinisher.Movie, tracks: [RecordingWriter.Track], interrupted: Bool) {
         let exported = try await extraction.value
         // The ring has already filtered the audio tracks according to the save request.
         let audioPlan: RecordingFinisher.AudioTracks = exported.audioTracks.isEmpty ? .none : .all
-        return try await RecordingFinisher.finish(exported.url, to: movie, audio: audioPlan, keepingLast: duration)
+        let finished = try await RecordingFinisher.finish(exported.url, to: movie, audio: audioPlan, keepingLast: duration)
+        return (finished, finished.hasAudio ? exported.audioTracks : [], exported.hadAudioInterruption)
+    }
+
+    static func clipDelivery(
+        sound: ReplaySound, microphoneMuted: Bool, audioStalled: Bool, tracks: [RecordingWriter.Track]
+    ) -> RecordingCoordinator.Delivery {
+        if audioStalled || (sound.keepsSystem && !tracks.contains(.systemAudio)) { return .local }
+        if sound.keepsMicrophone && !microphoneMuted && !tracks.contains(.microphone) { return .local }
+        return .ordinary
     }
 
     private func keep(_ snapshot: Snapshot, at savedAt: Date, sound: ReplaySound, duration: TimeInterval) async -> Saved {
@@ -909,8 +1064,10 @@ final class ReplayCoordinator {
         defer { try? FileManager.default.removeItem(at: clip) }
         let probe = LatencyProbe("replay.save")
         let finished: RecordingFinisher.Movie
+        let tracks: [RecordingWriter.Track]
+        let interrupted: Bool
         do {
-            finished = try await finish(snapshot.extraction, to: movie, duration: duration)
+            (finished, tracks, interrupted) = try await finish(snapshot.extraction, to: movie, duration: duration)
         } catch ReplayBuffer.ReplayError.nothingChanged {
             try? FileManager.default.removeItem(at: movie)
             Log.recording.notice("No video frames were buffered on a display for Instant Replay")
@@ -923,7 +1080,13 @@ final class ReplayCoordinator {
 
         do {
             let pixelsPerPoint = snapshot.display.flatMap { $0.frame.width > 0 ? Double(finished.pixelWidth) / Double($0.frame.width) : nil }
-            switch try await recordings.keepReplay(finished, savedAt: savedAt, displayID: snapshot.displayID, pixelsPerPoint: pixelsPerPoint) {
+            let delivery = Self.clipDelivery(
+                sound: sound, microphoneMuted: snapshot.microphoneMuted, audioStalled: snapshot.audioStalled || interrupted, tracks: tracks
+            )
+            switch try await recordings.keepReplay(
+                finished, savedAt: savedAt, appName: snapshot.appName, displayID: snapshot.displayID, pixelsPerPoint: pixelsPerPoint,
+                uploadPermit: snapshot.uploadPermit, clipboard: snapshot.clipboard, delivery: delivery
+            ) {
             case .history(let entry):
                 probe.end()
                 let fileURL = history.fileURL(for: entry)
@@ -1070,6 +1233,8 @@ final class ReplayCoordinator {
     }
 
     private func stopBuffers() {
+        confirmation?.cancel()
+        overlayPanel.cancelPendingDisplayChange()
         trackActiveDisplay(nil)
         cancelled.formUnion(starting)
         cancelled.formUnion(restarting)
@@ -1098,6 +1263,22 @@ final class ReplayCoordinator {
     }
 
     #if DEBUG
+    /// Simulate changes while a display is waiting for its stream to start.
+    /// No capture session or permission request is created.
+    func debugStartSurvives(on display: DisplayInfo, changes: () -> Void) -> Bool {
+        let id = display.id
+        precondition(sources[id] == nil && !starting.contains(id) && !cancelled.contains(id))
+        sources[id] = (display, currentStreamSignature())
+        starting.insert(id)
+        defer {
+            starting.remove(id)
+            cancelled.remove(id)
+            sources[id] = nil
+        }
+        changes()
+        return !cancelled.contains(id)
+    }
+
     /// The scripted window never participates in display selection, normal saves or the live HUD.
     private var debugSession: (buffer: ReplayBuffer, didStop: () -> Void)?
     private var debugStarting: Task<Void, any Error>?
@@ -1155,7 +1336,7 @@ final class ReplayCoordinator {
                 try? FileManager.default.removeItem(at: clip)
                 try? FileManager.default.removeItem(at: movie)
             }
-            let finished = try await finish(extraction, to: movie, duration: duration)
+            let finished = try await finish(extraction, to: movie, duration: duration).movie
             let audio = try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio).count
             try await AtomicFileCopy.copy(from: movie, to: destination)
             Log.app.notice("debug.replay saved \(finished.duration, format: .fixed(precision: 2), privacy: .public) s, \(finished.pixelWidth, privacy: .public)x\(finished.pixelHeight, privacy: .public), \(audio, privacy: .public) audio track(s) for sound \(sound.rawValue, privacy: .public), to \(destination.lastPathComponent, privacy: .public)")

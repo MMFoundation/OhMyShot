@@ -249,6 +249,11 @@ public final class EditorShortcuts {
         case upload
     }
 
+    /// Contextual only. A window editor or an in-place selection without a preset may still use this binding.
+    public nonisolated static func isInPlaceBackgroundKey(_ key: EditorKey) -> Bool {
+        key == EditorKey("b", modifiers: [.shift, .command])
+    }
+
     /// Whether the editor keeps `key` for something Settings doesn't change, so that no action can have it: Return and
     /// Enter, Escape, Delete, and the arrows with any modifiers; Tab and Shift-Tab; 1 to 9 for the colors; Q for a
     /// selection's codes in place; and the ⌘ keys the canvas answers itself, for duplicating and arranging marks, for

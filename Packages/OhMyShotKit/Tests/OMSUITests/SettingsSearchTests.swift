@@ -190,6 +190,18 @@ struct SettingsSearchTests {
     }
 
     /// The tool Mark Up starts with and keeping tools in hand are found by their names and by what people call them.
+    @Test func recordingActionsFollowTheirVisibleSwitches() {
+        for action in ["Copy", "Quick Access", "Save", "Upload"] {
+            let path = "Settings › Recording & Replay › After recording › \(action)"
+            #expect(SettingsTab.recording.row(matching: path) == "After recording")
+            #expect(SettingsTab.recording.row(matching: path, hiding: ["Upload"]) == (action == "Upload" ? nil : "After recording"))
+        }
+        #expect(SettingsTab.recording.row(matching: "Voice Isolation") == "Audio")
+        #expect(SettingsTab.recording.matches("Upload", hiding: ["Upload"]) == nil)
+        #expect(SettingsTab.found("Upload", hiding: ["Upload"]).first?.rows == ["Add Destination"])
+        #expect(SettingsTab.recording.row(matching: "Recording fps") == "Frame rate")
+    }
+
     @Test func markUpsToolsAreFound() {
         #expect(SettingsTab.capture.row(matching: "Keep tools in hand") == "Mark Up")
         #expect(SettingsTab.capture.row(matching: "Close after Copy or Save") == "Mark Up")

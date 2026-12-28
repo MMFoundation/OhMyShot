@@ -1,6 +1,7 @@
 @_spi(StudioUI) import OMSStudio
 import AppKit
 import AVFoundation
+import OMSDesign
 
 extension StudioWindowController {
     /// Window-level timeline shortcuts active whenever focus is not in a text field, so clicking transport
@@ -14,7 +15,11 @@ extension StudioWindowController {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers.contains(.command) {
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "b" {
-                if !event.isARepeat, studio.clipConversionIssue == nil { _ = studio.splitAt() }
+                guard !event.isARepeat else { return true }
+                let reason = studio.splitIssue
+                model.showSplitFeedback(reason)
+                if let reason { VoiceOver.announce(reason, from: window) }
+                else { _ = studio.splitAt() }
                 return true
             }
             return nudgeRedactionStart(event, modifiers: modifiers) || handleZoomKey(event, modifiers: modifiers)

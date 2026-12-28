@@ -391,6 +391,10 @@ final class CardStackView: NSView, NSPopoverDelegate {
     }
     #endif
 
+    func setFailedCopy(_ failed: Bool, for id: UUID) { cards[id]?.copyFailed = failed }
+
+    func showsSavedCopy(for id: UUID) -> Bool { cards[id]?.displaysSavedCopy == true }
+
     func setUpload(_ upload: CardUpload?, for id: UUID) {
         cards[id]?.upload = upload
     }
@@ -538,7 +542,13 @@ final class CardStackView: NSView, NSPopoverDelegate {
         card.swipeLatch = swipeLatch
         card.deletesImmediately = deletesImmediately
         card.buttons = buttons
-        card.onCommand = { [weak self, weak card] command in card.map { self?.onCommand?(command, $0.item) } }
+        card.onCommand = { [weak self, weak card] command in
+            // Only a dispatched close can be declined. A stack whose owner
+            // drives its layout directly still needs the pending toss.
+            guard let self, let card, let onCommand = self.onCommand else { return }
+            onCommand(command, card.item)
+            if command == .close, cards[card.item.id] === card { card.restoreAfterCancelledClose() }
+        }
         card.hasTranslate = { [weak self] in self?.hasTranslate?() ?? false }
         card.onTranslate = { [weak self, weak card] in card.map { self?.onTranslate?($0.item) } }
         card.pictureOffer = { [weak self, weak card] in card.flatMap { self?.pictureOffer($0.item) } ?? .unsupported }

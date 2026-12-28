@@ -78,17 +78,7 @@ private struct ReleaseNotesView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    ReleaseBanner(image: banner)
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 9) {
-                            Text("What’s New", bundle: .module).font(.system(size: 26, weight: .semibold))
-                                .accessibilityAddTraits(.isHeader)
-                            Text("Version \(version)", bundle: .module).font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 5).background(.quaternary, in: Capsule())
-                        }
-                        MarkdownNotes(markdown: markdown)
-                    }
-                }.padding(28)
+                ReleaseNotesDocument(version: version, markdown: markdown, artwork: banner)
             }
             Divider()
             HStack {
@@ -100,44 +90,52 @@ private struct ReleaseNotesView: View {
     }
 }
 
-/// The banner over the notes: the brand mark at size. On the app icon's own ground (the Ocean fill) stand the wordmark
-/// and two lines in the wordmark's ink, the same in either appearance since they stand on a picture, with the loupe
-/// large and faint behind them. White type on that ground is under 3:1, so the type is ink. A bundled picture
-/// replaces the ground and the loupe, and takes the type in white.
-private struct ReleaseBanner: View {
-    let image: NSImage?
-    private static let height: CGFloat = 200
+struct ReleaseNotesDocument: View {
+    let version: String
+    let markdown: String
+    let artwork: NSImage?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            if let image {
-                Image(nsImage: image).resizable().scaledToFill().frame(height: Self.height).clipped()
-            } else {
-                LinearGradient(colors: [Color(cgColor: Theme.Brand.color(Theme.Brand.groundStart)), Color(cgColor: Theme.Brand.color(Theme.Brand.groundEnd))],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    // An overlay, so the loupe runs off the banner's edges without making the banner any taller.
-                    .overlay(alignment: .trailing) {
-                        Image(nsImage: .statusItemIcon(accessibilityDescription: nil) ?? NSImage())
-                            .resizable().scaledToFit().frame(width: 250, height: 250)
-                            .foregroundStyle(.white.opacity(0.3))
-                            .offset(x: 46, y: 34)
-                            .accessibilityHidden(true)
-                    }
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                // The wordmark's light form is the ink one; its dark form is for a dark picture.
-                Image("Wordmark", bundle: .module).resizable().scaledToFit().frame(height: 22)
-                    .environment(\.colorScheme, image == nil ? .light : .dark)
-                    .accessibilityLabel(Text(verbatim: "OhMyShot"))
-                Text("A little more powerful.", bundle: .module).font(.system(size: 26, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Made for your next great capture.", bundle: .module).font(.system(size: 14)).opacity(0.85)
-            }
-            .foregroundStyle(image == nil ? Color(cgColor: Theme.Brand.color(Theme.Brand.ink)) : .white)
-            .padding(28)
+        VStack(alignment: .leading, spacing: 20) {
+            ReleaseVersionRow(version: version, artwork: artwork)
+            MarkdownNotes(markdown: markdown)
         }
-        .frame(height: Self.height)
+        .padding(.horizontal, 28).padding(.vertical, 22)
+    }
+}
+
+/// One compact brand and version row. The first heading belongs to the release itself.
+struct ReleaseVersionRow: View {
+    let version: String
+    let artwork: NSImage?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image("Wordmark", bundle: .module).resizable().scaledToFit().frame(height: 22)
+                .environment(\.colorScheme, artwork == nil ? .light : .dark)
+                .accessibilityLabel(Text(verbatim: "OhMyShot"))
+            Spacer(minLength: 0)
+            Text("Version \(version)", bundle: .module)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(artwork == nil ? Color(cgColor: Theme.Brand.color(Theme.Brand.ink)) : .white)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 18)
+        .frame(maxWidth: .infinity, minHeight: 70)
+        .background {
+            if let artwork {
+                Image(nsImage: artwork).resizable().scaledToFill()
+                    .overlay(.black.opacity(0.55)).accessibilityHidden(true)
+            } else {
+                LinearGradient(colors: [Color(cgColor: Theme.Brand.color(Theme.Brand.groundStart)),
+                                        Color(cgColor: Theme.Brand.color(Theme.Brand.groundEnd))],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

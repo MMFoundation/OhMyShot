@@ -1,12 +1,71 @@
 import AppKit
 import CoreGraphics
 import OMSCore
+import OMSDesign
 import Testing
 @testable import OMSCapture
 
 @MainActor
 struct OverlayMultiDisplayFocusTests: OverlayControllerTestSupport {
     #if DEBUG
+    @Test(arguments: ["return", "c", "option-click", "escape"])
+    func comparisonPickerExplainsAndReturnsTheSample(action: String) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        var result: OverlayController.Outcome?
+        controller.begin(purpose: .color, options: .init(selectsContrastColor: true)) { result = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        try await waitUntil(100, interval: .milliseconds(5)) { controller.hasFrames }
+        let location = CGPoint(x: Self.displayA.frame.midX, y: Self.displayA.frame.midY)
+        controller.overlayView(view, didMovePointerTo: location)
+        let sample = try #require(view.color(at: location))
+        #expect(controller.announcement == OverlayView.contrastHelp)
+        #expect(view.keyHelp.contains("Escape to return") && !view.keyHelp.contains("copy"))
+        #expect(view.debugHintText?.contains("comparison") == true)
+        #expect(view.shortcutRows.first?.label == "Compare this color")
+        #expect(view.shortcutRows.last?.label == "Back to color card")
+        switch action {
+        case "return": view.keyDown(with: try key("\r", code: 36))
+        case "c": view.keyDown(with: try key("c", code: 8))
+        case "option-click":
+            view.mouseUp(with: try overlayMouseEvent(.leftMouseUp, at: view.local(location), modifiers: .option))
+        default:
+            view.keyDown(with: try key("", code: 53))
+            guard case .cancelled = result else { Issue.record("Escape must return to the card"); return }
+            return
+        }
+        guard case .color(let color, _, _, _, _) = result else { Issue.record("Missing comparison sample"); return }
+        #expect(color == sample)
+        controller.injectedFrames = try OverlayPanelTestFixtures.frameDictionary(for: Self.layout.displays)
+        controller.begin(purpose: .color) { _ in }
+        #expect(view.keyHelp.contains("copy") && !view.selectsContrastColor)
+    }
+
+    @Test func changingNotationLeavesOnlyTheActiveColorAvailableToVoiceOver() async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.colorFormat = .hex
+        controller.begin(purpose: .color) { _ in }
+        let left = try #require(controller.overlayView(for: Self.displayA.id))
+        let right = try #require(controller.overlayView(for: Self.displayB.id))
+        try await waitUntil(100, interval: .milliseconds(5)) { right.frame() != nil }
+        try #require(left.frame() != nil && right.frame() != nil)
+        let red = CGPoint(x: Self.displayA.frame.midX, y: Self.displayA.frame.midY)
+        let blue = CGPoint(x: Self.displayB.frame.midX, y: Self.displayB.frame.midY)
+        controller.overlayView(left, didMovePointerTo: red)
+        let first = try #require(left.accessibilityValue() as? String)
+        controller.overlayView(left, didMovePointerTo: blue)
+        let second = try #require(right.accessibilityValue() as? String)
+        try #require(first != second && controller.keyDisplayID == Self.displayB.id)
+        right.keyDown(with: try key("\t", code: 48))
+        #expect(left.accessibilityValue() == nil)
+        #expect(right.accessibilityValue() as? String == right.color(at: blue)?.string(in: .rgb))
+        controller.overlayView(right, didMovePointerTo: red)
+        left.keyDown(with: try key("\t", code: 48, modifiers: .shift))
+        #expect(right.accessibilityValue() == nil)
+        #expect(left.accessibilityValue() as? String == first)
+    }
+
     /// `F-02`: Moving the pointer across displays migrates keyboard focus so display-scoped keys operate
     /// on the pointer's display, while drags and hosted setup views keep focus locked.
     @Test func movingPointerAcrossDisplaysMigratesKeyboardFocusAndRoutesKeys() async throws {

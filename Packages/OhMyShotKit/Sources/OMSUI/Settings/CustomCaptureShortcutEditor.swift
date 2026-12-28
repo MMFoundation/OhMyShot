@@ -142,25 +142,25 @@ struct CustomCaptureShortcutEditor: View {
     private var pendingConflictMessage: String? {
         guard let recordedShortcut else { return nil }
         let ownName = draft.keyboardShortcutName
-        let allNames = HotkeyCenter.allShortcutNames(customShortcuts: store.shortcuts)
-        let conflicting = allNames.filter { $0 != ownName && HotkeyCenter.assignedShortcut(for: $0) == recordedShortcut }
+        let conflicting = ShortcutReassignment.owners(of: recordedShortcut, excluding: ownName, custom: store.shortcuts)
         let titles = ShortcutsSettingsView.shortcutTitles(for: conflicting, customShortcuts: store.shortcuts)
         guard !titles.isEmpty else { return nil }
         let list = ListFormatter.localizedString(byJoining: titles)
-        return String(localized: "Will replace the shortcut for \(list) when saved.", bundle: .module)
+        return String(localized: "“\(list)” uses these keys. Save to review the reassignment.", bundle: .module)
     }
 
     private func save() {
         var finalized = draft
         finalized.name = finalized.name.trimmingCharacters(in: .whitespacesAndNewlines)
         finalized.output.background = backgrounds.snapshot.resolved(finalized.output.background)
-        guard let saved = store.save(finalized) else { return }
-        let cleared = HotkeyCenter.clearOtherAssignments(
-            of: recordedShortcut,
-            keeping: saved.keyboardShortcutName,
-            among: HotkeyCenter.allShortcutNames(customShortcuts: store.shortcuts)
-        )
-        HotkeyCenter.setAssignedShortcut(recordedShortcut, for: saved.keyboardShortcutName)
+        var saved: CustomCaptureShortcut?
+        guard let cleared = ShortcutReassignment.commit(
+            recordedShortcut, for: finalized.keyboardShortcutName, customShortcuts: { store.shortcuts },
+            beforeCommit: {
+                saved = store.save(finalized)
+                return saved != nil
+            }
+        ), let saved else { return }
         onSaved(saved, cleared)
         close()
     }

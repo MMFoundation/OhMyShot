@@ -242,6 +242,29 @@ struct InPlaceAnnotationTests {
         #expect(task.isCancelled && opens == 1 && others == 0)
     }
 
+    @Test func aLaterMaskInvalidatesAnEarlierNamePromptAndRemainsAvailableToSave() async throws {
+        var saved: [AnnotationDocument] = []
+        var actions = InPlaceAnnotationView.Actions(
+            copy: { _ in }, save: { _ in Issue.record("Missing prompt") }, openInEditor: { _ in }, cancel: {}
+        )
+        actions.prepareSave = { result, _ in
+            await Task.yield()
+            return { saved.append(result.document) }
+        }
+        let view = self.view(actions: actions)
+        view.commitRectangle()
+        view.canvas.save(nil)
+        let pending = try #require(view.preparingSave)
+        var next = view.session.document
+        next.items.append(Annotation(shape: .redaction(.init(rect: next.canvas)), style: .init(color: .black)))
+        view.session.commit(next, actionName: "Redact")
+        await pending.value
+        #expect(saved.isEmpty && view.session.document == next)
+        view.canvas.save(nil)
+        await view.preparingSave?.value
+        #expect(saved.count == 1 && saved.first?.redactedRects.count == 1)
+    }
+
     @Test func cancellingTheNameDoesNotCountTowardsDiscardingMarks() async throws {
         var discarded = 0
         var actions = InPlaceAnnotationView.Actions(
@@ -407,8 +430,8 @@ struct InPlaceAnnotationTests {
         #expect(annotator.selectionRect.maxX == line.maxX - 2)
     }
 
-    @Test(arguments: [640, 720, 1100])
-    func accessoriesKeepEveryControlReachableInAllPlacements(width: Int) throws {
+    @Test(arguments: [640, 720, 1100], [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastDarkAqua])
+    func accessoriesKeepEveryControlReachableInAllPlacements(width: Int, appearance: NSAppearance.Name) throws {
         var actions = InPlaceAnnotationView.Actions(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {})
         actions.pin = { _ in }
         actions.upload = { _ in }
@@ -429,26 +452,111 @@ struct InPlaceAnnotationTests {
             view.session.tool = .arrow
             let window = mountInPlace(view)
             defer { window.close() }
+            // Increased contrast uses a wider hairline. Establish the frames in
+            // each appearance before comparing them across the scroll gesture.
+            window.appearance = NSAppearance(named: appearance)
+            window.layoutIfNeeded()
             #expect(view.placementZone == zone)
-            let bar = try #require(view.toolbar.enclosingScrollView)
+            let bar = view.toolbar
+            let tools = bar.toolsViewport
             let pill = try #require(view.capsule.enclosingScrollView)
             #expect(!bar.frame.intersects(pill.frame))
-            #expect(bar.hasHorizontalScroller == (width < 1000))
+            #expect(host.insetBy(dx: 8, dy: 8).contains(bar.frame))
+            #expect(tools.hasHorizontalScroller == (width < 1000))
             let chips = buttons(in: view.toolbar).compactMap { $0 as? RailChip }
             #expect(chips.count == InPlaceToolbar.toolGroups.joined().count + InPlaceToolbar.Action.allCases.count)
-            for viewport in [bar, pill] {
+            let fixed = try ["Open in Editor", "Save", "Pin to Screen", "Upload", "Cancel", "Copy"].map { try toolbarChip($0, in: bar) }
+            #expect(fixed.suffix(2).map(\.title) == ["Cancel", "Copy"])
+            let initial = fixed.map { $0.convert($0.bounds, to: view) }
+            let toolsMenu = try #require(bar.menu(for: key("\t", keyCode: 48, modifiers: .option)))
+            #expect(toolsMenu.items.suffix(6).map(\.title) == fixed.compactMap { $0.accessibilityLabel() })
+            #expect(chips.suffix(6).compactMap { $0.accessibilityLabel() } == fixed.compactMap { $0.accessibilityLabel() })
+            #expect(initial.allSatisfy { bar.frame.contains($0) && $0.width >= 30 && $0.height >= 30 })
+            for pair in zip(initial, initial.dropFirst()) { #expect(pair.0.maxX <= pair.1.minX) }
+            if zone == .inside { try renderToolbarIfRequested(bar, width: width, appearance: appearance) }
+            if tools.hasHorizontalScroller {
+                for chip in bar.toolChips.values where !chip.visibleRect.isEmpty {
+                    #expect(chip.visibleRect == chip.bounds)
+                }
+                let next = try #require(buttons(in: bar).first { $0.accessibilityLabel() == "Next Tools" })
+                let previous = try #require(buttons(in: bar).first { $0.accessibilityLabel() == "Previous Tools" })
+                #expect(next.isEnabled && !previous.isEnabled)
+                for _ in 0..<8 where next.isEnabled { next.performClick(nil) }
+                #expect(!next.isEnabled && previous.isEnabled)
+                #expect(fixed.map { $0.convert($0.bounds, to: view) } == initial)
+                for _ in 0..<8 where previous.isEnabled { previous.performClick(nil) }
+                #expect(next.isEnabled && !previous.isEnabled)
+            }
+            for viewport in [tools, pill] {
                 let row = try #require(viewport.documentView)
-                #expect(host.insetBy(dx: 8, dy: 8).contains(viewport.frame))
+                let frame = viewport.convert(viewport.bounds, to: view)
+                #expect(host.insetBy(dx: 8, dy: 8).contains(frame))
                 #expect(viewport.contentSize.height >= row.fittingSize.height)
-                #expect(viewport.hasHorizontalScroller == (row.fittingSize.width > host.width - 16))
+                #expect(viewport.hasHorizontalScroller == (row.fittingSize.width > viewport.contentSize.width),
+                        "Content \(row.fittingSize), viewport \(viewport.contentSize)")
                 let controls = buttons(in: row)
                 try #require(!controls.isEmpty)
                 for button in controls where !button.isHidden {
                     button.scrollToVisible(button.bounds)
-                    #expect(viewport.frame.contains(button.convert(button.bounds, to: view)))
+                    #expect(frame.contains(button.convert(button.bounds, to: view)))
+                    #expect(fixed.map { $0.convert($0.bounds, to: view) } == initial)
                 }
             }
         }
+    }
+
+    /// Render the very first page. Paging first would hide a missing Copy or Cancel.
+    private func renderToolbarIfRequested(_ bar: InPlaceToolbar, width: Int, appearance: NSAppearance.Name) throws {
+        guard let path = ProcessInfo.processInfo.environment["OMS_INPLACE_PREVIEW_DIR"] else { return }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = appearance == .aqua ? "light" : appearance == .darkAqua ? "dark" : "contrast"
+        let rep = try #require(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+        bar.cacheDisplay(in: bar.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try data.write(to: folder.appending(path: "toolbar-\(width)-\(name).png"))
+    }
+
+    @Test(arguments: [640, 720, 1100])
+    func movingBothRowsFreesEachCornerAndPreservesTheSelection(width: Int) throws {
+        let host = CGRect(x: 0, y: 0, width: width, height: 460)
+        let annotator = InPlaceAnnotationView(
+            frame: try whiteCapture(width: width, height: 460), scale: 1, size: host.size, selection: host,
+            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {}),
+            toolPreferences: EditorToolPreferences(defaults: scratch.make())
+        )
+        let window = mountInPlace(annotator)
+        defer { window.close() }
+        annotator.begin()
+        let session = annotator.session
+        session.undoManager.groupsByEvent = false
+        session.tool = .pen
+        let pill = try #require(annotator.capsule.enclosingScrollView)
+        try #require(annotator.placementZone == .inside)
+        try toolbarChip("Move Controls to Top", in: annotator.toolbar).performClick(nil)
+        #expect(!session.undoManager.canUndo && annotator.placementZone == .top)
+        #expect(annotator.toolbar.frame.maxY <= pill.frame.minY)
+        let top = annotator.toolbar.frame
+        for x in [24, width - 24] {
+            try step(session) { try annotator.dragInPlace(from: CGPoint(x: x, y: 430), to: CGPoint(x: x + 10, y: 409)) }
+        }
+        #expect(annotator.toolbar.frame == top && session.document.items.count == 2)
+        let event = try key("\t", keyCode: 48, modifiers: .option, windowNumber: window.windowNumber)
+        var menu: NSMenu?
+        annotator.canvas.onToolsMenu = { [weak annotator] event in menu = annotator?.toolbar.menu(for: event) }
+        #expect(window.performKeyEquivalent(with: event))
+        let move = try #require(menu?.items.first)
+        #expect(move.title == "Move Controls to Bottom")
+        menu?.performActionForItem(at: 0)
+        #expect(annotator.placementZone == .bottom && pill.frame.maxY <= annotator.toolbar.frame.minY)
+        for x in [24, width - 24] {
+            try step(session) { try annotator.dragInPlace(from: CGPoint(x: x, y: 30), to: CGPoint(x: x + 10, y: 51)) }
+        }
+        #expect(session.document.items.count == 4 && annotator.selectionRect == host)
+        #expect(window.firstResponder === annotator.canvas)
+        for _ in 0..<4 { session.undo() }
+        #expect(!session.undoManager.canUndo && session.document.items.isEmpty)
+        #expect(annotator.placementZone == .bottom && annotator.selectionRect == host)
     }
 
     private func dragFrame(_ view: InPlaceAnnotationView, from start: CGPoint, to end: CGPoint, shift: Bool) throws {

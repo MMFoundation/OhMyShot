@@ -34,6 +34,8 @@ public final class TelemetryRecorder {
     private var activeSince = -Double.infinity
     public private(set) var isPaused = false
     public private(set) var isRecording = false
+    /// The recording can still contain older keys if monitoring failed on resume.
+    public private(set) var isCapturingKeystrokes = false
     var windowGeometry = StudioWindowTelemetry.geometry(for:at:)
     var frontmostPID: @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var focusedWindow: @MainActor (pid_t) -> CGWindowID? = StudioWindowTelemetry.focusedWindow(of:)
@@ -138,7 +140,7 @@ public final class TelemetryRecorder {
         } else {
             listenOnMainThread()
         }
-        guard let keyMode else { return }
+        guard let keyMode, KeyMonitor.isAllowed else { return }
         if targetWindowID != nil || targetPID != nil {
             listenForTargetKeys(keyMode)
         } else {
@@ -147,7 +149,6 @@ public final class TelemetryRecorder {
     }
 
     private func listenForTargetKeys(_ keyMode: KeystrokeMode) {
-        guard KeyMonitor.isAllowed else { return }
         let handler: (NSEvent) -> Void = { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, let cg = event.cgEvent else { return }
@@ -158,7 +159,10 @@ public final class TelemetryRecorder {
                 ), at: event.timestamp, eventPID: pid, eventWindow: CGWindowID(exactly: event.windowNumber))
             }
         }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handler) { monitors.append(global) }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handler) {
+            monitors.append(global)
+            isCapturingKeystrokes = true
+        }
         if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { event in handler(event); return event }) {
             monitors.append(local)
         }
@@ -169,6 +173,7 @@ public final class TelemetryRecorder {
         let monitor = makeKeyMonitor()
         if monitor.start() {
             keyMonitor = monitor
+            isCapturingKeystrokes = true
             telemetry.keystrokeMode = keyMode
         }
     }
@@ -222,6 +227,7 @@ public final class TelemetryRecorder {
         pointerTap = nil
         keyMonitor?.stop()
         keyMonitor = nil
+        isCapturingKeystrokes = false
     }
 
     /// Begins afresh over `area` (global points), with nothing written down.

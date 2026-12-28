@@ -4,6 +4,10 @@ import KeyboardShortcuts
 /// macOS's own screenshot shortcuts (Keyboard Settings › Keyboard Shortcuts › Screenshots), read and never written. The
 /// release build's defaults are ⇧⌘3, ⇧⌘4, and ⇧⌘5, as macOS's are, and macOS answers its keys first while they are on.
 public enum SystemScreenshotKeys {
+    static func openKeyboardSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+    }
+
     /// One of OhMyShot's shortcuts whose keys are also one of macOS's screenshot shortcuts.
     public struct Clash: Equatable, Identifiable {
         public let shortcut: CaptureShortcut

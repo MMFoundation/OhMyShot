@@ -53,6 +53,7 @@ final class StatusItemMenuTarget: NSObject, NSMenuItemValidation, NSMenuDelegate
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let held = menuItem.representedObject as? Held else { return true }
         let entry = held.entry
+        guard entry.representsCurrentAction else { return false }
         if let title = entry.currentTitle?() { menuItem.title = title }
         if let detail = entry.currentDetail {
             let subtitle = detail()

@@ -385,6 +385,56 @@ struct OCRPanelFormulaTests {
         #expect(model.image?.width == 200 && model.image?.height == 400)
     }
 
+    @Test(arguments: [1, 2, 3, 4, -1])
+    func cropThenRotateRestoresOrientedOriginal(turns: Int) async throws {
+        let model = try model()
+        defer { model.unload() }
+        let context = try #require(CGContext(
+            data: nil, width: 80, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 7, height: 11))
+        let original = try #require(context.makeImage())
+        let analyze = Self.analysis([OCRLine(text: "Page", box: .zero, confidence: 1)])
+        model.freshAnalyzer = { analyze }
+        model.load(image: original, scale: 2, analyze: analyze, allowsCloud: false)
+        try await requireEventually { model.phase == .ready }
+        model.cropImage(to: CGRect(x: 10, y: 10, width: 40, height: 30))
+        var expected = original
+        for _ in 0..<abs(turns) {
+            let change: PictureChange = turns > 0 ? .rotateRight : .rotateLeft
+            expected = try #require(change.apply(to: expected))
+            model.rotateImage(clockwise: turns > 0)
+            try #require(model.isCropped)
+        }
+        model.cropImage(to: CGRect(x: 4, y: 6, width: 16, height: 12))
+        try await requireEventually { model.phase == .ready }
+        let crop = model.image
+        model.textEdited("Keep this correction")
+        model.confirmDiscardEdits = { false }
+        model.rotateImage(clockwise: true)
+        model.restoreFullImage()
+        #expect(model.image === crop && model.isCropped && model.text == "Keep this correction")
+        model.confirmDiscardEdits = { true }
+        model.restoreFullImage()
+        try await requireEventually { model.phase == .ready }
+        let restored = try #require(model.image)
+        #expect(!model.isCropped && !model.allowsCloud && model.scale == 2)
+        #expect(restored.width == expected.width && restored.height == expected.height)
+        // The mark outside the crop distinguishes opposite turns even when the dimensions match.
+        func pixels(_ image: CGImage) throws -> Data {
+            let data = try #require(image.dataProvider?.data)
+            let stride = image.bytesPerRow
+            return (0..<image.height).reduce(into: Data()) { result, row in
+                result.append((data as Data)[(row * stride)..<(row * stride + image.width * 4)])
+            }
+        }
+        let actual = try pixels(restored)
+        let reference = try pixels(expected)
+        #expect(actual == reference)
+    }
+
     @Test func structuredQRCodeActionsCopyPasswordAndAllowOnlySafeSchemes() throws {
         let suite = "OCRPanelCodes-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

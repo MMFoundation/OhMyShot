@@ -792,7 +792,9 @@ public final class AnnotationSession {
         if let reading, reading.images != images || turned || outOfRegion { self.reading = nil }
         if let read = redactionReading.readOver, read != images || turned || outOfRegion {
             redactionReading.forget()
-            if tool == .redact { findRedactionsIfNeeded() } else { notify(.suggestions) }
+            // A selected mask keeps the same controls in Select, even after a resize or
+            // an expanded crop invalidates the first scan.
+            if tool == .redact || offersRedactionSuggestions { findRedactionsIfNeeded() } else { notify(.suggestions) }
         }
         if let read = textLineReading.readOver, read != images || turned || outOfRegion {
             textLineReading.forget()
@@ -800,22 +802,20 @@ public final class AnnotationSession {
         }
     }
 
-    /// The suggestions no redaction covers yet, within what the picture keeps after a crop.
+    /// The suggestion actions belong to the visible redaction controls, including a mask
+    /// selected in Select mode. A mixed selection has no common redaction style to offer.
+    var offersRedactionSuggestions: Bool {
+        // Undo can restore a selected mask while a different drawing tool still owns clicks.
+        (tool == .select || tool == .redact) && currentKind == .redact && !hasMixedSelection
+    }
+
+    /// Every consumer uses the same list, including hit testing and VoiceOver.
     public var openRedactionSuggestions: [RedactionSuggestion] {
-        let covers = document.items.compactMap { item -> CGRect? in
-            if case .redaction(let redaction) = item.shape { redaction.rect.standardized } else { nil }
-        }
+        let found = redactionSuggestions
+        guard !found.isEmpty else { return [] }
+        let masks = document.redactedRects.map(\.standardized)
         let kept = document.canvas.standardized
-        return redactionSuggestions.filter { suggestion in
-            // Only the part a crop keeps needs covering.
-            let visible = suggestion.rect.intersection(kept)
-            guard !visible.isNull, visible.width > 0, visible.height > 0 else { return false }
-            let area = visible.width * visible.height
-            return !covers.contains { cover in
-                let shared = cover.intersection(visible)
-                return !shared.isNull && shared.width * shared.height >= area * 0.9
-            }
-        }
+        return found.filter { $0.needsCover(in: kept, masks: masks) }
     }
 
     /// Where an open suggestion's redaction would go: its covering rectangle, within what a crop keeps.
@@ -825,10 +825,13 @@ public final class AnnotationSession {
 
     /// The open suggestion at `point` (capture pixels), if any.
     public func redactionSuggestion(at point: CGPoint) -> RedactionSuggestion? {
-        openRedactionSuggestions.first { coveringRect(of: $0).contains(point) }
+        guard document.canvas.standardized.contains(point) else { return nil }
+        let open = openRedactionSuggestions
+        // The padding of a neighboring suggestion must not take a click on the text itself.
+        return open.first { $0.rect.contains(point) } ?? open.first { coveringRect(of: $0).contains(point) }
     }
 
-    /// Covers the open suggestion at `point` with a redaction in the tool's method, as one undoable step.
+    /// Covers the open suggestion at the pointer in the displayed style, as one undoable step.
     @discardableResult
     public func acceptRedactionSuggestion(at point: CGPoint) -> Bool {
         guard let suggestion = redactionSuggestion(at: point) else { return false }
@@ -851,7 +854,9 @@ public final class AnnotationSession {
     }
 
     private func cover(_ suggestions: [RedactionSuggestion], actionName: String) {
-        let settings = settings(for: .redact)
+        // A selected mask supplies the capsule's method, color and strength. Applying it to
+        // suggestions leaves the drawing tool's remembered defaults alone.
+        let settings = offersRedactionSuggestions ? currentSettings : settings(for: .redact)
         var newDocument = document
         for suggestion in suggestions {
             let rect = coveringRect(of: suggestion)

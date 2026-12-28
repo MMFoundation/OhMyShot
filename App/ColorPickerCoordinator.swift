@@ -13,12 +13,14 @@ final class ColorPickerCoordinator {
     private let overlay: OverlayController
     private let copied = CopiedHUD()
     private let card = ColorCardHUD()
+    private let pasteboard: NSPasteboard
     /// Pins a color; the composition root has the pins.
     var pin: ((ScreenColor) -> Void)?
 
-    init(settings: SettingsStore, overlay: OverlayController) {
+    init(settings: SettingsStore, overlay: OverlayController, pasteboard: NSPasteboard = .general) {
         self.settings = settings
         self.overlay = overlay
+        self.pasteboard = pasteboard
         card.onContrast = { [weak self] in self?.pickContrast() }
         card.onPin = { [weak self] color in self?.pin?(color) }
     }
@@ -46,7 +48,6 @@ final class ColorPickerCoordinator {
         }
         let text = color.string(in: settings.colorFormat)
         if copiesToClipboard {
-            let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
         }
@@ -60,13 +61,17 @@ final class ColorPickerCoordinator {
             return
         }
         overlay.colorFormat = settings.colorFormat
-        overlay.begin(mode: .area, purpose: .color) { [weak self] outcome in
-            guard let self else { return }
-            if case .color(let color, _, _, _, _) = outcome {
-                card.showContrast(with: color)
-            } else {
-                card.setPickingContrast(false)
-            }
+        overlay.begin(mode: .area, purpose: .color, options: .init(selectsContrastColor: true)) { [weak self] outcome in
+            self?.finishContrast(outcome)
+        }
+    }
+
+    /// Every selection here belongs to the existing card, including Option-click.
+    func finishContrast(_ outcome: OverlayController.Outcome) {
+        if case .color(let color, _, _, _, _) = outcome {
+            card.showContrast(with: color)
+        } else {
+            card.setPickingContrast(false)
         }
     }
 }

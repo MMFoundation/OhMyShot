@@ -255,7 +255,7 @@ struct OverlayKeyTests {
 
     /// F keeps the display with what is measured on it: only while measuring, without Command, Control, or Option, and
     /// only once something is measured.
-    @Test func measuringFCapturesTheDisplayWithTheMeasurement() throws {
+    @Test func measuringFCapturesTheDisplayWithTheMeasurement() async throws {
         let empty = try press(3, characters: "f", in: .measure)
         #expect(empty.heard.isEmpty && !empty.passedOn)
         for purpose in [OverlayController.Purpose.screenshot, .annotate, .color, .text, .record, .scroll] {
@@ -268,6 +268,8 @@ struct OverlayKeyTests {
         let frame = CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: Self.display.id, frame: Self.display.frame)
         view.show(frame, frozen: true)
         try view.dragMeasurementBox(CGRect(x: 100, y: 100, width: 100, height: 50))
+        for _ in 0..<200 where view.measure?.isFindingEdges == true { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(view.measure?.isReadyForOutput == true)
         func f(_ modifiers: NSEvent.ModifierFlags = []) throws {
             view.keyDown(with: try Fixtures.key(3, "f", modifiers: modifiers))
         }

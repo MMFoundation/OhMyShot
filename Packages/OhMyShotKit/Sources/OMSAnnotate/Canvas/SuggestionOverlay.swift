@@ -34,6 +34,7 @@ final class SuggestionOverlay {
 
     /// The buttons, for the canvas's accessibility children.
     var accessibilityElements: [SuggestionElement] { elements.map(\.element) }
+    var count: Int { elements.count }
 
     /// Outlines `open`, each where `rect` puts it on screen (in the view's points), over a layer `frame`
     /// large, with each one's kind as its help tag.
@@ -71,6 +72,8 @@ final class SuggestionOverlay {
     /// holds, and moved with the picture.
     private func updateElements(_ open: [RedactionSuggestion], of view: NSView, at rect: (RedactionSuggestion) -> CGRect) {
         if elements.map(\.suggestion) != open {
+            // VoiceOver can still hold a dismissed button while it moves focus.
+            for entry in elements { entry.element.press = nil }
             elements = open.map { suggestion in
                 let element = SuggestionElement()
                 element.setAccessibilityRole(.button)

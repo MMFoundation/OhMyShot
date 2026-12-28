@@ -164,6 +164,18 @@ struct CapturedFrameTests {
         #expect(crop.frame == CGRect(x: -50, y: 350, width: 50, height: 50))
     }
 
+    @Test func aSubpixelCornerStaysInsideTheSourceOnlyForStitching() throws {
+        let source = solid(1, 0, 0, frame: CGRect(x: -800, y: -600, width: 800, height: 600), scale: 1, id: 4)
+        let corner = CGRect(x: -0.5, y: -610, width: 5, height: 10.5)
+        #expect(source.cropped(to: corner) == nil)
+        let part = try #require(source.croppedForStitching(to: corner))
+        #expect(part.frame == CGRect(x: -1, y: -600, width: 1, height: 1))
+        #expect(part.image.width == 1 && part.image.height == 1)
+        #expect(source.croppedForStitching(to: corner.offsetBy(dx: 0.5, dy: 0)) == nil)
+        let ordinary = CGRect(x: -610.3, y: -300.2, width: 20, height: 21)
+        #expect(source.croppedForStitching(to: ordinary)?.frame == source.cropped(to: ordinary)?.frame)
+    }
+
     @Test func aSelectionOffTheDisplayGivesNothing() {
         #expect(frame().cropped(to: CGRect(x: 10, y: 10, width: 50, height: 50)) == nil)
     }
@@ -398,6 +410,23 @@ struct CapturedFrameTests {
         let stitched = try #require(CapturedFrame.stitched(parts, covering: area, pixelsPerPoint: 2))
         #expect(stitched.image.width == 160 && stitched.image.height == 120)
         #expect(pixel(stitched.image, x: 40, y: 40) == [0, 0, 255, 255])
+    }
+
+    @Test func fractionalEdgesOfAWiderFrozenPartLeaveNoBlankRowsOrColumns() throws {
+        let left = solid(1, 0, 0, frame: CGRect(x: -100, y: 0, width: 100, height: 100), scale: 1, id: 1)
+        let right = solid(0, 0, 1, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 2, id: 2)
+        let area = CGRect(x: -1.5, y: 8.5, width: 3.5, height: 20)
+        let parts = try [#require(left.croppedForStitching(to: area)), #require(right.croppedForStitching(to: area))]
+        let result = try #require(CapturedFrame.stitched(parts, covering: area, pixelsPerPoint: 2))
+        // The extra half pixels in the left crop do not count toward ownership of the selection.
+        #expect(result.displayID == right.displayID)
+        #expect(result.image.width == 7 && result.image.height == 40)
+        for y in [0, 39] {
+            for x in 0..<7 {
+                let expected: [UInt8] = x < 3 ? [255, 0, 0, 255] : [0, 0, 255, 255]
+                #expect(pixel(result.image, x: x, y: y) == expected)
+            }
+        }
     }
 
     @Test func partsInDifferentColorSpacesComeTogetherInDisplayP3() throws {

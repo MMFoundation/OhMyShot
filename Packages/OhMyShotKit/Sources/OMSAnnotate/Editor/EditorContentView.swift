@@ -42,6 +42,7 @@ final class EditorContentView: NSView, NSPopoverDelegate {
         }
         rail.keyedColors = { [weak self] in self?.canvas.keyedColors ?? [] }
         rail.markTarget = canvas
+        canvas.onToolsMenu = { [weak self] event in self?.rail.showToolsMenu(for: event) }
         capsule.bind(to: session, canvas: canvas) { [weak self] in self?.refreshCapsule() }
         capsule.onCropReset = { [weak self] in self?.canvas.resetCrop() }
         capsule.onCropCancel = { [weak self] in self?.canvas.cancelCrop() }

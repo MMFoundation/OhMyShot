@@ -445,9 +445,16 @@ final class PinWindow: NSPanel, NSWindowDelegate {
                 let copied = await copyAsync(pin)
                 self?.reportCopy(copied)
             }
-        case .text(let text): reportCopy(Self.copy(text))
+        case .text(let text):
+            if let preview = pinView.textView, preview.isTruncated { reportCopy(Self.copy(preview.string)) }
+            else { reportCopy(Self.copy(text)) }
         case .color(let color): reportCopy(Self.copy(color.hex))
         }
+    }
+
+    func copyAllPinText() {
+        guard case .text(let full) = pin.content else { return }
+        reportCopy(Self.copy(full))
     }
 
     /// Copies text selected in the picture with Live Text.
@@ -522,8 +529,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     }
 
     func closePin() {
-        removeLockBadgePanel()
-        cleanupDragFiles()
+        // Tear down only after the owner has secured a restorable snapshot or confirmed loss.
         onClose?(self)
     }
 

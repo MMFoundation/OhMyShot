@@ -342,6 +342,246 @@ struct HistoryWindowRegressionTests {
         #expect(model.favoriteFailure != nil)
     }
 
+    @Test(arguments: [false, true])
+    func sharedUndoOutlivesTheWindowAndTransfersTheLeaseBeforeRelease(reopen: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.settings.historyRetention = .never
+        let item = try fixture.add("never")
+        var log = [String]()
+        let undo = CaptureUndoController(acquireLease: { id in
+            #expect(id == item.id)
+            log.append("held")
+            return { log.append("released") }
+        }, restoreCard: { entry in
+            #expect(entry.id == item.id)
+            log.append("visible")
+        })
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        fixture.actions.moveToTrash = { _ in Issue.record("Window close committed early") }
+        weak var releasedModel: HistoryModel?
+        do {
+            let first = fixture.model()
+            releasedModel = first
+            first.items = [item]
+            first.stageTrash(item)
+            first.setPendingTrashHovered(true)
+            first.release()
+        }
+        #expect(releasedModel == nil)
+        #expect(log == ["held"] && undo.canUndo)
+        let current = reopen ? fixture.model() : nil
+        current?.items = [item]
+        if let current { #expect(current.visibleItems.isEmpty) }
+        #expect(undo.undoLast())
+        #expect(log == ["held", "visible", "released"])
+        if let current { #expect(current.visibleItems == [item] && current.selection == [item.id]) }
+        #expect(!undo.canUndo && !undo.undoLast())
+        current?.release()
+    }
+
+    @Test func anIncompleteListingOnReopenCannotReleaseTheLastUndoHold() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.settings.historyRetention = .never
+        let item = try fixture.add("unlisted")
+        var transferred = false, releases = 0
+        let undo = CaptureUndoController(acquireLease: { _ in
+            return {
+                releases += 1
+                if !transferred { fixture.store.delete(item) }
+            }
+        }, restoreCard: { transferred = $0.id == item.id })
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        let first = fixture.model()
+        first.items = [item]
+        first.stageTrash(item)
+        first.release()
+        var calls = 0
+        let reopened = fixture.model(loader: { _ in
+            calls += 1
+            return calls == 1 ? [] : [item]
+        })
+        defer { reopened.release() }
+        reopened.reload()
+        await reopened.waitForReload()
+        #expect(undo.canUndo && releases == 0 && reopened.visibleItems.isEmpty)
+        #expect(undo.undoLast())
+        await reopened.waitForReload()
+        #expect(transferred && releases == 1 && !undo.canUndo)
+        #expect(reopened.visibleItems == [item] && fixture.store.item(id: item.id) != nil)
+    }
+
+    @Test func sharedUndoStillCommitsAfterAWindowCloseExactlyOnce() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let item = try fixture.add("once")
+        var removed = [UUID](), releases = 0
+        let undo = CaptureUndoController(acquireLease: { _ in { releases += 1 } })
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        fixture.actions.deleteImmediately = { removed.append($0.id) }
+        fixture.settings.deletesCapturesImmediately = true
+        let model = fixture.model(delay: .milliseconds(30))
+        model.items = [item]
+        model.stageTrash(item)
+        model.release()
+        fixture.settings.deletesCapturesImmediately = false
+        #expect(removed.isEmpty && releases == 0)
+        try await requireEventually { !undo.canUndo }
+        undo.finishOnQuit()
+        #expect(removed == [item.id] && releases == 1)
+    }
+
+    @Test func quittingWithAnEditableOriginalRequiresAnExplicitAnswer() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let item = try fixture.add("editable")
+        try Data([42]).write(to: fixture.store.originalURL(for: item))
+        var confirmations = 0, removals = 0
+        let undo = CaptureUndoController()
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        fixture.actions.moveToTrash = { _ in removals += 1 }
+        let model = fixture.model()
+        model.items = [item]
+        model.stageTrash(item)
+        model.release()
+        undo.confirmQuit = { count in confirmations += 1; #expect(count == 1); return false }
+        #expect(!undo.canQuit() && confirmations == 1 && removals == 0)
+        undo.confirmQuit = { _ in
+            #expect(undo.undoLast())
+            return true
+        }
+        #expect(!undo.canQuit() && !undo.canUndo)
+        #expect(undo.canQuit() && removals == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func stagedRemovalProtectsTheLastUploadHoldAndRejectsAnEditedRevision(detached: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.settings.historyRetention = .never
+        let item = try fixture.add("moving")
+        var held = false, restored: HistoryItem?, removed = 0
+        let undo = CaptureUndoController(acquireLease: { _ in
+            held = true
+            return { held = false }
+        }, restoreCard: { restored = $0 })
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        fixture.actions.sharing.cancel = { entry in
+            if !held { fixture.store.delete(entry) }
+        }
+        fixture.actions.moveToTrash = { _ in removed += 1 }
+        let model = fixture.model()
+        model.items = [item]
+        model.stageTrash(item)
+        #expect(held && fixture.store.item(id: item.id) != nil)
+        if detached { model.release() }
+        let changed = try fixture.store.replacePicture(of: item, with: Data([9]), pixelWidth: 2, pixelHeight: 1)
+        undo.finishOnQuit()
+        #expect(!held && !undo.canUndo && removed == 0)
+        #expect(restored?.effectiveContentRevision == changed.effectiveContentRevision)
+        if !detached {
+            #expect(model.visibleItems.first?.effectiveContentRevision == changed.effectiveContentRevision)
+            model.release()
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func historyUndoProtectsAnExternalReplacement(detached: Bool, replaceInsideCallback: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let item = try fixture.add("external")
+        let file = fixture.store.fileURL(for: item)
+        let stamp = try #require(RegularFileStamp(file))
+        var callbacks = 0, restored = 0
+        let undo = CaptureUndoController(restoreCard: { _ in restored += 1 })
+        undo.showsNotice = false
+        fixture.actions.undo = undo
+        fixture.actions.moveToTrash = { _ in Issue.record("Bypassed the checked operation") }
+        fixture.actions.removeChecked = { [store = fixture.store] entry, _, expected in
+            callbacks += 1
+            #expect(expected == stamp)
+            if replaceInsideCallback { try Data([7]).write(to: file, options: .atomic) }
+            try store.moveToTrash(entry, expectedPrimary: expected) { _ in Issue.record("Removed replacement") }
+        }
+        let model = fixture.model()
+        model.items = [item]
+        model.stageTrash(item)
+        if detached { model.release() }
+        if !replaceInsideCallback { try Data([7]).write(to: file, options: .atomic) }
+        undo.finishOnQuit()
+        #expect(callbacks == (replaceInsideCallback ? 1 : 0))
+        #expect(!undo.canUndo && restored == (detached ? 1 : 0))
+        #expect(try Data(contentsOf: file) == Data([7]))
+        if !detached {
+            #expect(model.trashFailure != nil && model.visibleItems.map(\.id) == [item.id])
+            model.release()
+        }
+    }
+
+    enum RemovalSurface: CaseIterable { case menu, selectionMenu, voiceOver }
+    enum ChangedOffer: CaseIterable { case primary, disposition, selection, filters }
+
+    @Test(arguments: RemovalSurface.allCases, ChangedOffer.allCases)
+    func historyRemovalUsesTheFilesAndWordingOfferedToTheUser(surface: RemovalSurface, change: ChangedOffer) throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let first = try fixture.add("first"), second = try fixture.add("second"), third = try fixture.add("third")
+        fixture.actions.moveToTrash = { _ in Issue.record("Removed a stale target") }
+        fixture.actions.deleteImmediately = { _ in Issue.record("Deleted a stale target") }
+        let model = fixture.model()
+        defer { model.release() }
+        model.items = [first, second, third]
+        model.selection = surface == .selectionMenu ? [first.id, second.id] : [second.id]
+        let source = surface == .voiceOver ? nil : first
+        let offer = model.trashOffer(surface == .voiceOver ? [first] : model.itemsActedOn(from: first))
+        let file = fixture.store.fileURL(for: surface == .selectionMenu ? second : first)
+        switch change {
+        case .primary: try Data([8]).write(to: file, options: .atomic)
+        case .disposition: fixture.settings.deletesCapturesImmediately = true
+        case .selection: model.selection = [third.id]
+        case .filters:
+            model.filter = .screenshots
+            model.filter = .all
+        }
+        model.requestTrash(offer, from: source)
+        #expect(model.trashFailure?.deletion.immediately == false)
+        #expect(model.trashRequest == nil && model.pendingTrashes.isEmpty)
+        #expect(try Data(contentsOf: file) == Data([change == .primary ? 8 : 1]))
+
+        // A fresh action on the same thumbnail works, including after an external replacement.
+        let fresh = model.trashOffer(surface == .voiceOver ? [first] : model.itemsActedOn(from: first))
+        model.requestTrash(fresh, from: source)
+        if fresh.items.count == 1 {
+            #expect(model.pendingTrash?.expectedPrimary == RegularFileStamp(fixture.store.fileURL(for: first)))
+            #expect(model.pendingTrash?.immediately == fixture.settings.deletesCapturesImmediately)
+            #expect(model.undoPendingTrash())
+        } else {
+            #expect(model.trashRequest?.items == fresh.items && model.trashRequest?.expectedPrimaries == fresh.primaries)
+            #expect(model.trashRequest?.immediately == fixture.settings.deletesCapturesImmediately)
+        }
+    }
+
+    @Test func confirmationOfAStaleHistoryBatchRemovesNothing() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let first = try fixture.add("first"), second = try fixture.add("second")
+        fixture.actions.moveToTrash = { _ in Issue.record("Removed part of a stale batch") }
+        let model = fixture.model()
+        defer { model.release() }
+        model.items = [first, second]
+        model.trashShown()
+        let request = try #require(model.trashRequest)
+        try Data([6]).write(to: fixture.store.fileURL(for: second), options: .atomic)
+        model.confirmRemoval(request)
+        #expect(model.trashFailure != nil && model.items == [first, second])
+    }
+
     enum CommitRoute: CaseIterable { case timer, close, quit, direct, confirmed, shown }
 
     @Test(arguments: CommitRoute.allCases, [false, true])

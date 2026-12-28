@@ -86,6 +86,19 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
     /// representation (including a pre-revision record) is identified by the original capture ID.
     public let contentRevision: UUID?
     public var effectiveContentRevision: UUID { contentRevision ?? id }
+    /// Only a completed ordinary recording can pass its delivery policy on to a GIF.
+    /// Missing metadata, a replaced movie or a removed Studio project fail closed.
+    fileprivate struct RecordingOrigin: Codable, Equatable, Sendable {
+        let revision: UUID
+        let movie: RegularFileStamp
+        let studio: Bool
+    }
+    fileprivate var ordinaryRecording: RecordingOrigin?
+
+    public func isOrdinaryRecording(movie: RegularFileStamp, studio: Bool) -> Bool {
+        ordinaryRecording == RecordingOrigin(revision: effectiveContentRevision, movie: movie, studio: studio)
+    }
+
     /// Older edits of EXIF photos drew on the encoded pixels. A new edit draws on the displayed image,
     /// even when the transform leaves the dimensions unchanged.
     package fileprivate(set) var usesOrientedOriginal: Bool?
@@ -139,6 +152,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
             favorite: favorite ? true : nil, output: output, clipboardFormat: clipboardFormat, area: area, sourcePath: sourcePath, contentRevision: contentRevision
         )
         item.usesOrientedOriginal = usesOrientedOriginal
+        item.ordinaryRecording = ordinaryRecording
         return item
     }
 
@@ -1031,13 +1045,22 @@ public final class HistoryStore: Sendable {
     /// `.studio` project bundle is moved to the Trash beside it rather than deleted permanently. `trash` takes each
     /// file away: the app erases them instead while Settings › General › Deleting says so.
     public func moveToTrash(
-        _ item: HistoryItem, trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        _ item: HistoryItem, expectedPrimary: RegularFileStamp? = nil,
+        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     ) throws {
         beginWrite()
         defer { endWrite() }
+        // A staged deletion names the version that the user saw. Another surface may
+        // have saved an edit under this same ID while Undo was still available.
+        let expected = item.effectiveContentRevision
         let item = try currentItem(matching: item)
+        guard item.effectiveContentRevision == expected else { throw CocoaError(.fileWriteFileExists) }
         guard isCompanion(sidecarURL(forFileName: item.fileName)) else { throw CocoaError(.fileReadUnknown) }
-        try trash(fileURL(for: item))
+        // A Finder replacement or an in-place edit can leave the JSON revision untouched.
+        // Recheck inside the mutation lock, immediately before either destructive callback.
+        let primary = fileURL(for: item)
+        if let expectedPrimary, RegularFileStamp(primary) != expectedPrimary { throw CocoaError(.fileWriteFileExists) }
+        try trash(primary)
         let studio = studioURL(for: item)
         if isCompanion(studio), FileManager.default.fileExists(atPath: studio.path(percentEncoded: false)) {
             try trash(studio)
@@ -1051,6 +1074,21 @@ public final class HistoryStore: Sendable {
 
     public func deleteAll() {
         items().forEach(delete)
+    }
+
+    /// Record the exact published movie, independently of whether automatic uploads
+    /// are enabled today. Edits create a new revision without this authorization.
+    public func rememberOrdinaryRecording(_ item: HistoryItem, movie: RegularFileStamp, studio: Bool) throws {
+        beginWrite()
+        defer { endWrite() }
+        var current = try currentItem(matching: item)
+        guard current.media == .movie, current.effectiveContentRevision == item.effectiveContentRevision,
+              RegularFileStamp(fileURL(for: current)) == movie,
+              hasStudioProject(current) == studio, !studio || studioMovieProject(of: current) != nil
+        else { throw CocoaError(.fileReadUnknown) }
+        guard !current.isOrdinaryRecording(movie: movie, studio: studio) else { return }
+        current.ordinaryRecording = .init(revision: current.effectiveContentRevision, movie: movie, studio: studio)
+        try writeRecord(current)
     }
 
     /// Adds the capture to Favorites, which Keep captures doesn't take away, or takes it out of them; returns its record

@@ -281,8 +281,8 @@ public final class PinController {
         let window = PinWindow(pin: pin, frame: frame, zoom: zoom, opacity: opacity, appearance: appearance, actions: actions, textReader: textReader)
         window.groupController = self
         if let groupID, group(id: groupID) != nil { window.groupID = groupID }
-        window.onClose = { [weak self] in self?.close($0) }
-        window.onCloseAll = { [weak self] in self?.closeAll() }
+        window.onClose = { [weak self] in self?.requestClose([$0], all: false) }
+        window.onCloseAll = { [weak self] in self?.requestCloseAll() }
         window.onChange = { [weak self] in self?.changed() }
         window.onAdjust = { [weak self] in self?.scheduleSave() }
         window.onImageUpdated = { [weak self] updated in
@@ -492,6 +492,96 @@ public final class PinController {
 
     public func unlockAll() {
         for window in windows { window.setLocked(false) }
+    }
+
+    enum CloseChoice { case hide, cancel, discard }
+    var confirmPinLoss: (Int) -> CloseChoice = { count in
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = count == 1
+            ? String(localized: "This pin can’t be restored after closing.", bundle: .module)
+            : String(localized: "Some pins can’t be restored after closing.", bundle: .module)
+        alert.informativeText = String(localized: "Pins to close, including hidden pins: \(count). Hide all pins to keep their contents and positions.", bundle: .module)
+        alert.addButton(withTitle: String(localized: "Hide All Pins", bundle: .module))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
+        alert.addButton(withTitle: count == 1 ? String(localized: "Close", bundle: .module)
+                                          : String(localized: "Close All Pins", bundle: .module)).hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .hide
+        case .alertThirdButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+    private(set) var pendingCloses: Set<UUID> = []
+
+    /// Check the actual encoded data before closing. Raw bitmap size is not a reliable PNG estimate.
+    /// Hidden and locked groups count too. No change to the archive is made until the check finishes.
+    public func requestCloseAll() { requestClose(windows, all: true) }
+
+    private func requestClose(_ candidates: [PinWindow], all: Bool) {
+        let ids = Set(candidates.map { $0.pin.id })
+        guard !ids.isEmpty, pendingCloses.isDisjoint(with: ids) else { return }
+        let revisions = candidates.map { $0.pin.imageRevision }
+        func stillCurrent() -> Bool {
+            (!all || Set(windows.map { $0.pin.id }) == ids)
+                && zip(candidates, revisions).allSatisfy { window, revision in
+                    windows.contains(where: { $0 === window }) && window.pin.imageRevision == revision
+                }
+        }
+        func finish(_ prepared: [UUID: Data]?) {
+            defer { pendingCloses.subtract(ids) }
+            guard stillCurrent() else { return }
+            if let prepared, !all || pendingRestores.isEmpty {
+                let snapshots = candidates.compactMap { window -> ClosedSnapshot? in
+                    guard var result = window.closedSnapshot() else { return nil }
+                    result.png = prepared[window.pin.id]
+                    if window.isPicture && result.png == nil { return nil }
+                    return result
+                }
+                if snapshots.count == candidates.count, snapshots.count <= Self.maxClosedPins,
+                   snapshots.reduce(0, { $0 + $1.byteCount }) <= Self.closedByteLimit {
+                    closedPins.append(contentsOf: snapshots)
+                    trimClosedPins()
+                    for window in candidates {
+                        window.tearDown()
+                        if isKeeping { archive.forget(window.pin.id) }
+                    }
+                    windows.removeAll { ids.contains($0.pin.id) }
+                    finishClosing()
+                    return
+                }
+            }
+            let choice = confirmPinLoss(ids.count)
+            guard stillCurrent() else { return }
+            switch choice {
+            case .hide: setHidden(true)
+            case .cancel: break
+            case .discard:
+                if all { closeAll() } else { close(candidates[0]) }
+            }
+        }
+        pendingCloses.formUnion(ids)
+        guard candidates.count <= Self.maxClosedPins else { finish(nil); return }
+        guard candidates.contains(where: \.isPicture) else { finish([:]); return }
+        Task {
+            var prepared: [UUID: Data] = [:], remaining = Self.closedByteLimit
+            for window in candidates {
+                guard stillCurrent(), let cost = window.closedSnapshot()?.byteCount, cost <= remaining else {
+                    finish(nil)
+                    return
+                }
+                remaining -= cost
+                if case .image(let image, _) = window.pin.content {
+                    guard let png = try? await ImageExporter.encode(image, as: .png), png.count <= remaining else {
+                        finish(nil)
+                        return
+                    }
+                    remaining -= png.count
+                    prepared[window.pin.id] = png
+                }
+            }
+            finish(prepared)
+        }
     }
 
     public func closeAll() {

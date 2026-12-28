@@ -176,4 +176,52 @@ struct EditorOutputCloseTests {
         if let closing = controller.closing { #expect(await !closing.value) }
         #expect(asked && !controller.didClose && controller.session.hasUnkeptChanges)
     }
+
+    @Test(arguments: [false, true])
+    func projectImageFeedbackFollowsTheRevisionThatReachedTheDestination(succeeds: Bool) async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let preferences = EditorToolPreferences(defaults: scratch.make())
+        preferences.closesAfterCopyOrSave = true
+        let session = AnnotationSession(image: makeBase(), scale: 2, defaults: scratch.make(), toolPreferences: preferences)
+        session.undoManager.groupsByEvent = false
+        let actions = AnnotationEditorWindowController.Actions(keep: { _, _, _ in
+            Issue.record("Export must leave the open project alone")
+            return nil
+        }, save: { file in
+            step(session) { session.crop(to: CGRect(x: 0, y: 0, width: 95, height: 65)) }
+            return succeeds ? file : nil
+        })
+        let controller = AnnotationEditorWindowController(
+            session: session, title: "Project", fileURL: folder.appending(path: "preview.png"), actions: actions
+        )
+        controller.confirmsSaveOnClose = true
+        defer { controller.close() }
+        edit(controller)
+        controller.save()
+        await controller.waitForPendingWork()
+        #expect(!controller.didClose && controller.session.hasUnkeptChanges)
+        #expect(controller.session.document.canvas.width == 95)
+        #expect(controller.window?.isDocumentEdited == true)
+        if succeeds {
+            #expect(controller.window?.subtitle == "Earlier Image Exported")
+        } else {
+            #expect(controller.window?.subtitle.contains("Exported") == false)
+        }
+    }
+
+    @Test func earlierProjectWritesAndExportsDoNotCheckTheCurrentToolbarButton() {
+        let model = EditorModel()
+        defer { model.cancelFlashes() }
+        for output in [EditorSaveFeedback.project, .image] {
+            let current = model.flashSaved(output, current: true)
+            #expect(model.saved == output && model.saveMessage == current)
+            let earlier = model.flashSaved(output, current: false)
+            #expect(earlier != current && model.saveMessage == earlier)
+            #expect(model.saved == nil)
+            model.clearSaveFeedback()
+            #expect(model.saveMessage == nil && model.saved == nil)
+        }
+    }
 }

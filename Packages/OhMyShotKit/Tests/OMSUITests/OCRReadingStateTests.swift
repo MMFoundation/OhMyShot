@@ -36,6 +36,7 @@ struct OCRReadingStateTests {
         var translationGate: Gate?
         var answer = "Cloud reading"
         var failure: CloudReadingError?
+        var translationFailure: CloudReadingError?
 
         func read(_ provider: CloudModel) async throws -> CloudReading {
             readings.append(provider)
@@ -46,9 +47,10 @@ struct OCRReadingStateTests {
             return reading
         }
 
-        func translate(_ texts: [Int: String], into target: String) async -> [Int: String] {
+        func translate(_ texts: [Int: String], into target: String) async throws -> [Int: String] {
             targets.append(target)
             await translationGate?.wait()
+            if let translationFailure { throw translationFailure }
             return texts.mapValues { "\(target) — \($0)" }
         }
     }
@@ -84,13 +86,13 @@ struct OCRReadingStateTests {
             defaults.removePersistentDomain(forName: suite)
         }
 
-        func panel(pasteboard: (any OCRPasteboard)? = nil) -> TextRecognitionModel {
+        func panel(pasteboard: (any OCRPasteboard)? = nil, translator: Translator? = nil) -> TextRecognitionModel {
             let service = service
             let cloud = TextRecognitionWindowController.Cloud(
                 store: store, read: { _, model, _ in try await service.read(model) },
-                translate: { texts, _, target, _ in await service.translate(texts, into: target) }
+                translate: { texts, _, target, _ in try await service.translate(texts, into: target) }
             )
-            let translator = Translator(host: nil, ownsSessions: false) { _, _ in .unsupported }
+            let translator = translator ?? Translator(host: nil, ownsSessions: false) { _, _ in .unsupported }
             let model = TextRecognitionModel(settings: settings, translator: translator, cloud: cloud, pasteboard: pasteboard ?? board)
             model.confirmDiscardEdits = { Issue.record("Unexpected discard prompt"); return false }
             return model
@@ -345,6 +347,57 @@ struct OCRReadingStateTests {
         #expect(!first.canCopy && first.translatedImage == nil)
         try await requireEventually { !first.translates }
         #expect(fixture.service.targets.count == count)
+    }
+
+    @Test func restoringAnOrientedFullImageDoesNotSendTheUncroppedPage() async throws {
+        let fixture = try Fixture()
+        let model = fixture.panel()
+        defer { model.unload() }
+        model.freshAnalyzer = { Self.analysis() }
+        model.load(image: fixture.image, scale: 2, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
+        model.cropImage(to: CGRect(x: 8, y: 4, width: 120, height: 80))
+        model.rotateImage(clockwise: true)
+        try await requireEventually { model.phase == .ready && model.isCropped }
+        model.translates = true
+        try await requireEventually { model.translation != nil }
+        #expect(fixture.service.targets == ["fr"])
+        fixture.store.readsInPanel = true
+        model.restoreFullImage()
+        try await requireEventually { model.phase == .ready && !model.isCropped }
+        #expect(model.image?.width == 200 && model.image?.height == 400)
+        #expect(!model.readsInCloud && !model.translates && fixture.service.readings.isEmpty)
+        #expect(fixture.service.targets == ["fr"])
+        model.rotateImage(clockwise: false)
+        try await requireEventually { model.phase == .ready && model.image?.width == 400 }
+        #expect(!model.readsInCloud && !model.translates && fixture.service.readings.isEmpty)
+        #expect(fixture.service.targets == ["fr"])
+        // Asking for a cloud reading now still works.
+        model.readsInCloud = true
+        try await requireEventually { model.source == .cloud }
+        #expect(fixture.service.readings.count == 1)
+    }
+
+    @Test func downloadDoesNotRetryAFailedCloudRequest() async throws {
+        let fixture = try Fixture()
+        let local = Translator(host: nil, ownsSessions: false) { _, _ in .supported }
+        let model = fixture.panel(translator: local)
+        defer { model.unload() }
+        fixture.service.translationFailure = .noTranslation
+        model.load(image: fixture.image, scale: 1, analyze: Self.analysis())
+        try await requireEventually { model.phase == .ready }
+        model.translates = true
+        try await requireEventually { model.translation != nil }
+        let source = try #require(model.translation?.outcome.needsDownload.first)
+        #expect(fixture.service.targets == ["fr"])
+        model.requestDownload(source)
+        fixture.service.translationFailure = nil
+        model.prepared(model.downloadRequestID, succeeded: true)
+        try await requireEventually { model.translation != nil }
+        #expect(model.cloudTranslation == nil && fixture.service.targets == ["fr"])
+        model.translate()
+        try await requireEventually { model.translation != nil }
+        #expect(fixture.service.targets == ["fr", "fr"])
     }
 
     @Test func changingTranslationProviderNeverResendsPendingText() async throws {

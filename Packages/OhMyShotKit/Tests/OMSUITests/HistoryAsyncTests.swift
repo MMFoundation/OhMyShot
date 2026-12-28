@@ -129,6 +129,86 @@ struct HistoryAsyncTests {
         #expect(model.matches == nil && model.visibleItems.count == 2)
     }
 
+    @Test func deletingShownWaitsForCurrentSearchEvenWhenCountsMatch() async throws {
+        let searcher = Searcher()
+        let first = item("old"), second = item("new")
+        let model = try model(items: [first, second], searcher: { query, _, _ in try await searcher.read(query) })
+        defer { model.release() }
+        model.query = "old"
+        await searcher.waitForCount(1)
+        searcher.finish(0, ids: [first.id])
+        await model.waitForSearch()
+        model.trashShown()
+        let oldConfirmation = try #require(model.trashRequest)
+        #expect(oldConfirmation.items == [first] && oldConfirmation.shownScope == "old")
+        model.trashRequest = nil
+        model.query = "new"
+        await searcher.waitForCount(2)
+        #expect(model.visibleItems == [first] && !model.canTrashShown)
+        model.trashShown()
+        #expect(model.trashRequest == nil)
+        searcher.finish(1, ids: [second.id])
+        await model.waitForSearch()
+        model.confirmRemoval(oldConfirmation)
+        #expect(model.items == [first, second] && model.trashFailure != nil)
+        model.trashFailure = nil
+        model.requestTrash([first], from: first)
+        #expect(model.trashFailure != nil && model.pendingTrashes.isEmpty)
+        model.trashShown()
+        #expect(model.trashRequest?.items == [second] && model.trashRequest?.shownScope == "new")
+    }
+
+    @Test func aContextMenuCannotDeleteAnEarlierSelection() throws {
+        let first = item("first"), second = item("second"), third = item("third")
+        let model = try model(items: [first, second, third])
+        defer { model.release() }
+        model.selection = [first.id, second.id]
+        let targets = model.itemsActedOn(from: first)
+        model.selection = [first.id, third.id]
+        model.requestTrash(targets, from: first)
+        #expect(model.trashRequest == nil && model.trashFailure != nil && model.pendingTrashes.isEmpty)
+        model.requestTrash(model.itemsActedOn(from: first), from: first)
+        #expect(model.trashRequest?.items == [first, third])
+    }
+
+    @Test func failedSearchCannotDeleteStaleRowsThroughSelectAllOrSelection() async throws {
+        let searcher = Searcher()
+        let rows = [item("first"), item("second")]
+        let model = try model(items: rows, searcher: { query, _, _ in try await searcher.read(query) })
+        defer { model.release() }
+        model.query = "initial"
+        await searcher.waitForCount(1)
+        searcher.finish(0, ids: rows.map(\.id))
+        await model.waitForSearch()
+        model.selectAll()
+        model.trashSelection()
+        let original = try #require(model.trashRequest)
+        model.trashRequest = nil
+        model.filter = .screenshots
+        model.confirmRemoval(original)
+        #expect(model.trashFailure != nil && model.items == rows)
+        model.trashShown()
+        #expect(model.trashRequest?.shownScope.contains(String(localized: "Screenshots", bundle: .module)) == true)
+        model.trashRequest = nil
+        model.query = "pending"
+        await searcher.waitForCount(2)
+        model.selectAll()
+        model.trashSelection()
+        #expect(model.trashRequest == nil && model.pendingTrashes.isEmpty)
+        searcher.suspends = false
+        model.query = "failed"
+        await model.waitForSearch()
+        #expect(model.searchFailed && !model.canTrashShown)
+        model.requestTrash(rows)
+        model.trashShown()
+        model.selectAll()
+        model.trashSelection()
+        #expect(model.trashRequest == nil && model.pendingTrashes.isEmpty)
+        searcher.finish(1, ids: rows.map(\.id))
+        model.query = ""
+        #expect(!model.searchFailed && model.canTrashShown)
+    }
+
     @Test func onlyVisibleCardsBuildExcerptsAndInvalidationHidesOldTextImmediately() async throws {
         let first = item("first"), second = item("second")
         let model = try model(items: [first, second])

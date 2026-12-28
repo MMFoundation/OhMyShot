@@ -147,6 +147,8 @@ struct OverlayKeyboardFramingTests {
         defer { controller.cancel() }
         controller.measureUnit = .pixels
         var copies: [String] = []
+        var captures = 0
+        controller.onCaptureMeasurement = { _, _ in captures += 1 }
         controller.onCopyMeasurement = { value, _, _ in copies.append(value) }
         controller.begin(purpose: .measure) { _ in }
         let view = try #require(controller.overlayView(for: display.id))
@@ -157,7 +159,10 @@ struct OverlayKeyboardFramingTests {
         view.keyDown(with: try key(124, "", .shift))
         view.keyDown(with: try key(36, "\r"))
         #expect(view.isDraggingMeasureBox)
+        #expect(view.performKeyEquivalent(with: try key(8, "c", .command)))
         #expect(copies.isEmpty)
+        view.keyDown(with: try key(3, "f"))
+        try #require(captures == 0 && controller.isActive)
         view.keyDown(with: try key(53))
         #expect(!view.isDraggingMeasureBox)
         #expect(controller.isActive)

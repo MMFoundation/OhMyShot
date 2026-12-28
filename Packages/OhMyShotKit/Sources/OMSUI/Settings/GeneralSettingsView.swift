@@ -243,8 +243,15 @@ struct GeneralSettingsView: View {
                 Text("Reset", bundle: .module)
             }
         } message: {
-            Text("Every choice in Settings goes back to how it was when OhMyShot was installed. Your shortcuts, upload destinations, cloud reading, language, usage data choice, approved apps, and capture history stay as they are.", bundle: .module)
+            Text(verbatim: Self.resetMessage(stoppingReplay: settings.replayEnabled))
         }
+    }
+
+    static func resetMessage(stoppingReplay: Bool) -> String {
+        let details = String(localized: "Every choice in Settings goes back to how it was when OhMyShot was installed. Your shortcuts, upload destinations, cloud reading, language, usage data choice, approved apps, and capture history stay as they are.", bundle: .module)
+        guard stoppingReplay else { return details }
+        let warning = String(localized: "This change will clear the replay buffer. Cancel and save a clip first to keep the current footage.", bundle: .module)
+        return warning + "\n\n" + details
     }
 
     /// What the first group explains.

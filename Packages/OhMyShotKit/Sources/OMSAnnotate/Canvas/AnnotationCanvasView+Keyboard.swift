@@ -28,6 +28,10 @@ extension AnnotationCanvasView {
         case 51, 117:
             session.deleteSelection()
             return true
+        case 48 where !isEditingText && flags.subtracting(.capsLock) == .option:
+            guard let onToolsMenu else { return false }
+            if !event.isARepeat { onToolsMenu(event) }
+            return true
         case 48 where !isEditingText && flags.subtracting([.shift, .capsLock]).isEmpty:
             return selectAdjacentMark(backward: flags.contains(.shift))
         case 36, 76:
@@ -100,6 +104,7 @@ extension AnnotationCanvasView {
     }
 
     private func handleCharacter(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        if let result = onBackgroundShortcut?(event) { return result }
         if !isEditingText, let index = colorIndex(for: event, flags: flags) { return chooseColor(at: index) }
         guard let action = shortcuts.action(for: event) else { return false }
         return performShortcut(action)

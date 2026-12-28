@@ -147,6 +147,8 @@ public final class StudioDocument {
     @ObservationIgnored private var projectWriter = StudioProjectWriter()
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var projectRevision = 0
+    /// A round trip through Undo is a new revision even if the values match.
+    @_spi(StudioUI) public var editRevision: Int { projectRevision }
     @ObservationIgnored private var savedRevision = -1
     @ObservationIgnored private var previewBuild: Task<StudioComposition, Error>?
     @ObservationIgnored private var cachedMotion: (key: StudioMotionKey, track: StudioTrack)?
@@ -815,7 +817,7 @@ public final class StudioDocument {
     }
 
     nonisolated private enum ClipConversionError: LocalizedError {
-        case freeze, shortSlice, invalidClip
+        case freeze, shortSlice, invalidClip, splitEdge
 
         var errorDescription: String? {
             switch self {
@@ -825,6 +827,8 @@ public final class StudioDocument {
                 String(localized: "Adjust cuts or speed changes to leave at least 0.05 seconds in each clip.", bundle: .module)
             case .invalidClip:
                 String(localized: "A timeline clip has an invalid source or time range.", bundle: .module)
+            case .splitEdge:
+                String(localized: "Move the playhead so each side has at least 0.05 seconds of source footage.", bundle: .module)
             }
         }
     }
@@ -852,8 +856,52 @@ public final class StudioDocument {
     }
 
     @_spi(StudioUI) public var clipConversionIssue: String? {
+        if case .failure(let error) = splitLayout { return error.errorDescription }
+        return nil
+    }
+
+    /// The toolbar asks on every tick. Build normalized clips and their clock
+    /// only when an edit changes the project, not once per frame or control.
+    private struct SplitLayout {
+        let clips: [StudioProject.TimelineClip]
+        let segments: [StudioComposition.Segment]
+        let original: [StudioComposition.Segment]?
+    }
+    @ObservationIgnored private var cachedSplitLayout: Result<SplitLayout, ClipConversionError>?
+
+    private var splitLayout: Result<SplitLayout, ClipConversionError> {
+        let explicit = isMultiClip // Observe project changes even when the cache is warm.
+        if let cachedSplitLayout { return cachedSplitLayout }
+        let result: Result<SplitLayout, ClipConversionError>
         do {
-            _ = try clipsForEditing()
+            let clips = try clipsForEditing()
+            let segments = StudioComposition.clipSegments(clips: clips, primaryDuration: duration)
+            guard segments.count == clips.count else { throw ClipConversionError.invalidClip }
+            result = .success(SplitLayout(clips: clips, segments: segments, original: explicit ? nil : keptSegments))
+        } catch let error as ClipConversionError {
+            result = .failure(error)
+        } catch {
+            result = .failure(.invalidClip)
+        }
+        cachedSplitLayout = result
+        return result
+    }
+
+    private func splitLocation(at target: Double) throws(ClipConversionError) -> (SplitLayout, Int, Double) {
+        guard target.isFinite else { throw .splitEdge }
+        let layout = try splitLayout.get()
+        let lookup = layout.original.map { StudioComposition.movieTime(forSource: target, in: $0) } ?? target
+        guard let index = layout.segments.lastIndex(where: { $0.movieStart <= lookup }) else { throw .splitEdge }
+        let first = layout.clips[index]
+        let split = layout.segments[index].sourceTime(at: lookup)
+        guard StudioProject.TimelineClip.hasMinimumDuration(from: first.sourceStart, to: split),
+              StudioProject.TimelineClip.hasMinimumDuration(from: split, to: first.sourceEnd) else { throw .splitEdge }
+        return (layout, index, split)
+    }
+
+    @_spi(StudioUI) public var splitIssue: String? {
+        do {
+            _ = try splitLocation(at: time)
             return nil
         } catch {
             return error.errorDescription
@@ -894,19 +942,9 @@ public final class StudioDocument {
     /// into two independently editable, reorderable clips in one undoable step.
     @discardableResult
     public func splitAt(_ splitTime: Double? = nil) -> UUID? {
-        let target = splitTime ?? time
-        guard target.isFinite else { return nil }
-        var clips = materializeClips()
-        guard !clips.isEmpty else { return nil }
-        let lookup = isMultiClip ? target : movieTime(target)
-        let segments = StudioComposition.clipSegments(clips: clips, primaryDuration: duration)
-        guard let segment = segments.last(where: { $0.movieStart <= lookup }),
-              let index = clips.firstIndex(where: { $0.id == segment.clipID }) else { return nil }
-
+        guard let (layout, index, splitSource) = try? splitLocation(at: splitTime ?? time) else { return nil }
+        var clips = layout.clips
         var first = clips[index]
-        let splitSource = segment.sourceTime(at: lookup)
-        guard StudioProject.TimelineClip.hasMinimumDuration(from: first.sourceStart, to: splitSource),
-              StudioProject.TimelineClip.hasMinimumDuration(from: splitSource, to: first.sourceEnd) else { return nil }
         let second = copyClip(first, startingAt: splitSource)
         first.sourceEnd = splitSource
         clips.replaceSubrange(index...index, with: [first, second])
@@ -1744,7 +1782,29 @@ public final class StudioDocument {
         hasUnexportedChanges = false
     }
 
+    /// Splitting an incoming clip can shorten its crossfade and move the
+    /// resulting join. Follow that exact source frame in both Undo directions.
+    private func followSplit(from old: [StudioProject.TimelineClip], to new: [StudioProject.TimelineClip]) {
+        guard !old.isEmpty, !new.isEmpty, abs(old.count - new.count) == 1 else { return }
+        let undoing = old.count > new.count
+        let before = undoing ? new : old, after = undoing ? old : new
+        guard let index = before.indices.first(where: { before[$0] != after[$0] }),
+              before[index].transitionIn == .crossfade, before[index].id == after[index].id,
+              before[index].sourceStart == after[index].sourceStart,
+              after[index].sourceEnd == after[index + 1].sourceStart,
+              before[index].sourceEnd == after[index + 1].sourceEnd else { return }
+        let original = StudioComposition.clipSegments(clips: before, primaryDuration: duration)
+        let split = StudioComposition.clipSegments(clips: after, primaryDuration: duration)
+        guard original.indices.contains(index), split.indices.contains(index + 1) else { return }
+        let oldTime = original[index].movieStart + (after[index].sourceEnd - original[index].sourceStart) / original[index].speed
+        let newTime = split[index + 1].movieStart
+        if abs(time - (undoing ? newTime : oldTime)) < 0.000_001 {
+            time = undoing ? oldTime : newTime
+        }
+    }
+
     private func projectChanged(from old: StudioProject) {
+        cachedSplitLayout = nil
         hasUnexportedChanges = true
         projectRevision += 1
         saveState = .pending
@@ -1763,7 +1823,10 @@ public final class StudioDocument {
                 time = recordingTime(time)
             }
         }
-        if isMultiClip, old.clips != project.clips { time = min(time, timelineDuration) }
+        if isMultiClip, old.clips != project.clips {
+            followSplit(from: old.clips, to: project.clips)
+            time = min(time, timelineDuration)
+        }
         // The preview isn't encoded, so the movie's quality is no reason to film it again, and the player sets how
         // loud each sound plays as it plays.
         var seen = project

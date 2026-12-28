@@ -82,7 +82,7 @@ private extension Locale {
 final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     private static weak var activeRecorder: ShortcutRecorderField?
     private static var previousKeyboardShortcutsEnabled = true
-    private static let keyboardShortcutsDidChangeNotification = Notification.Name("KeyboardShortcuts_shortcutByNameDidChange")
+    static let keyboardShortcutsDidChangeNotification = Notification.Name("KeyboardShortcuts_shortcutByNameDidChange")
 
     private enum StorageMode {
         case name
@@ -118,6 +118,9 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
 
     var conflictPolicy = ShortcutConflictCheck.defaultPolicy
     var acceptsShortcut: ((AssignedShortcut) -> Bool)?
+    var customShortcuts: (() -> [CustomCaptureShortcut])?
+    var confirmReassignment: ((String) -> Bool)?
+    var reassigned: (([KeyboardShortcuts.Name]) -> Void)?
     /// Whether an editor key recorded is kept; one this refuses leaves the key as it was.
     var acceptsEditorKey: ((EditorKey) -> Bool)?
     /// The editor key's own default, recorded again without the warning another of the menu bar's keys gets: Copy's
@@ -565,9 +568,21 @@ final class ShortcutRecorderField: NSSearchField, NSSearchFieldDelegate {
     }
 
     private func commitRecordedShortcut(_ assigned: AssignedShortcut) {
-        if acceptsShortcut?(assigned) != false { saveShortcut(assigned) }
-        endRecording()
-        blur()
+        defer { endRecording(); blur() }
+        guard acceptsShortcut?(assigned) != false else { return }
+        guard storageMode == .name, let customShortcuts else { return saveShortcut(assigned) }
+        let target = shortcutName
+        guard let cleared = ShortcutReassignment.commit(
+            assigned, for: target, customShortcuts: customShortcuts, defaults: defaults,
+            confirm: { [self] names in
+                // Drop the event monitor before a modal alert can receive Return or Escape.
+                endRecording()
+                blur()
+                return confirmReassignment?(names) ?? ShortcutReassignment.ask(owner: names, keys: assigned.displayString)
+            }
+        ) else { return }
+        onChange?(assigned)
+        reassigned?(cleared)
     }
 
     private func clearRecordedShortcut() {
@@ -759,6 +774,8 @@ struct ShortcutRecorder: NSViewRepresentable {
 
     private let source: Source
     private var acceptsShortcut: ((AssignedShortcut) -> Bool)?
+    private var customShortcuts: (() -> [CustomCaptureShortcut])?
+    private var reassigned: (([KeyboardShortcuts.Name]) -> Void)?
     private var acceptsEditorKey: ((EditorKey) -> Bool)?
     private var capsuleRecordingChanged: ((Bool) -> Void)?
     private let onChange: ((AssignedShortcut?) -> Void)?
@@ -784,6 +801,17 @@ struct ShortcutRecorder: NSViewRepresentable {
     init(editorKey: Binding<EditorKey?>, defaultKey: EditorKey? = nil) {
         self.source = .editorKey(editorKey, defaultKey: defaultKey)
         self.onChange = nil
+    }
+
+    /// Apply to a named, live recorder. A preset draft waits for its own Save action.
+    func resolvingConflicts(
+        customShortcuts: @escaping () -> [CustomCaptureShortcut],
+        reassigned: (([KeyboardShortcuts.Name]) -> Void)? = nil
+    ) -> Self {
+        var copy = self
+        copy.customShortcuts = customShortcuts
+        copy.reassigned = reassigned
+        return copy
     }
 
     func validating(_ accepts: @escaping (AssignedShortcut) -> Bool) -> Self {
@@ -847,6 +875,8 @@ struct ShortcutRecorder: NSViewRepresentable {
         coordinator.field = field
         field.locale = context.environment.locale
         field.acceptsShortcut = acceptsShortcut
+        field.customShortcuts = customShortcuts
+        field.reassigned = reassigned
         field.acceptsEditorKey = acceptsEditorKey
         if let capsuleRecordingChanged {
             field.capsuleRecordingChanged = capsuleRecordingChanged
@@ -862,6 +892,8 @@ struct ShortcutRecorder: NSViewRepresentable {
         coordinator.onChange = onChange
         nsView.locale = context.environment.locale
         nsView.acceptsShortcut = acceptsShortcut
+        nsView.customShortcuts = customShortcuts
+        nsView.reassigned = reassigned
         nsView.acceptsEditorKey = acceptsEditorKey
         nsView.capsuleRecordingChanged = capsuleRecordingChanged
 

@@ -6,6 +6,24 @@ import UniformTypeIdentifiers
 
 extension LiveStudioModel {
     var audioBusy: Bool { work[.computer] != nil || work[.microphone] != nil }
+    static var incompleteRecordingMessage: String {
+        String(localized: "The local recording may be incomplete. Check the file in its recording folder.")
+    }
+
+    // Never select the file by name after a writer failure. A different file
+    // may now occupy that path. This action must leave all live outputs alone.
+    var canOpenRecordingFolder: Bool {
+        failedMovieFolder != nil && notices[.incompleteMovie] != nil
+    }
+
+    func openRecordingFolder(using open: (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+        guard canOpenRecordingFolder, let folder = failedMovieFolder else { return }
+        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              open(folder) else {
+            notices[.incompleteMovie] = String(localized: "The recording may be incomplete. Its folder could not be opened.")
+            return
+        }
+    }
 
     func beginRecording(to url: URL) {
         guard canStart, !recording, !audioBusy else { return }
@@ -17,6 +35,7 @@ extension LiveStudioModel {
             try await engine.record(to: url, audio: !enabledAudio.isEmpty || !reconnectable.isEmpty)
             lastRecordingFailed = false
             failedMovieFolder = nil
+            notices[.incompleteMovie] = nil
             movieURL = url
             savedFile = nil
             recording = true
@@ -52,8 +71,8 @@ extension LiveStudioModel {
         guard recording else { return }
         engine.requestStopRecording()
         perform(.recording, { [self] in
-            guard await finishMovie() else { throw CocoaError(.fileWriteUnknown) }
-        }, failure: String(localized: "Couldn’t finish the recording. Check the file before closing this window."))
+            if !(await finishMovie()), !closing { notices[.incompleteMovie] = Self.incompleteRecordingMessage }
+        }, failure: Self.incompleteRecordingMessage)
     }
 
     func manageCamera(install: Bool) {

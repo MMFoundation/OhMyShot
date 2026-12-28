@@ -695,6 +695,7 @@ struct ModelPackTests {
         #expect(removals == 1)
         #expect(rig.store.receipt(of: old) == nil)
         #expect(center.state(of: new) == .updateAvailable(from: "1", carried: new.size))
+        #expect(center.availableVersion(of: new) == nil)
         await center.refresh()
         #expect(removals == 1)
 
@@ -703,6 +704,45 @@ struct ModelPackTests {
         try await waitUntil { if case .installed = center.state(of: new) { true } else { false } }
         #expect(rig.store.updateOrigin(of: new) == nil)
         #expect(!FileManager.default.fileExists(atPath: rig.store.folder(of: new).appending(path: ModelPackStore.updateOriginName).path(percentEncoded: false)))
+    }
+
+    @MainActor
+    @Test func aServingVersionCanBeSwitchedThroughoutAnInterruptedUpdate() async throws {
+        let rig = try rig()
+        defer { rig.cleanUp() }
+        let suite = "ServingVersion-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = "packs-switchable.test"
+        var changed = rig.files
+        changed["det.mlpackage/Data/weights/weight.bin"] = Self.bytes(10_000, seed: 4)
+        let old = try await installPrevious(rig, host: host, changed: changed)
+        let new = pack(hosts: [host], files: changed, version: "2", revision: "def456", readsEarlier: ["1"])
+        let center = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        await center.refresh()
+        let settings = SettingsStore(defaults: defaults)
+        #expect(center.availableVersion(of: new) == old.version)
+        PackStubProtocol.change(host: host) { $0.chunkDelay = .milliseconds(5); $0.holdsAfter = 3000 }
+        center.download(new)
+        defer { center.pause(new) }
+        try await waitUntil { rig.store.downloaded(new) > new.size - 10_000 }
+        #expect(center.availableVersion(of: new) == old.version)
+        settings.setModelPackEnabled(false, for: new.id)
+        center.pause(new)
+        try await waitUntil { if case .paused = center.state(of: new) { true } else { false } }
+        #expect(center.availableVersion(of: new) == old.version)
+        let reopened = ModelPackCenter(packs: [new], store: rig.store, downloader: rig.downloader)
+        await reopened.refresh()
+        let restored = SettingsStore(defaults: defaults)
+        #expect(!restored.isModelPackEnabled(new.id) && reopened.availableVersion(of: new) == old.version)
+        restored.setModelPackEnabled(true, for: new.id)
+        PackStubProtocol.change(host: host) { $0.status = 404; $0.holdsAfter = nil }
+        reopened.download(new)
+        try await waitUntil { if case .failed = reopened.state(of: new) { true } else { false } }
+        #expect(reopened.availableVersion(of: new) == old.version && restored.isModelPackEnabled(new.id))
+        reopened.cancel(new)
+        try await waitUntil { if case .updateAvailable = reopened.state(of: new) { true } else { false } }
+        #expect(reopened.availableVersion(of: new) == old.version)
     }
 
     @MainActor
@@ -737,6 +777,7 @@ struct ModelPackTests {
         try await waitUntil { if case .installed = center.state(of: new) { true } else { false } }
         try await waitUntil { removals == 1 }
         #expect(center.installedFolder(of: new) == rig.store.folder(of: new))
+        #expect(center.availableVersion(of: new) == new.version)
         #expect(!FileManager.default.fileExists(atPath: rig.store.folder(of: old).path(percentEncoded: false)))
         let fetched = PackStubProtocol.requests(host: host).filter { $0.path.contains("/def456/") }.map { String($0.path.split(separator: "/def456/").last!) }
         #expect(Set(fetched) == ["det.mlpackage/Data/weights/weight.bin"])
@@ -760,6 +801,7 @@ struct ModelPackTests {
         center.prepareInstalled = { [weak center] pack, folder in
             guard let center else { return }
             #expect(center.installedFolder(of: pack) == serving)
+            #expect(center.availableVersion(of: pack) == (withEarlier ? old.version : nil))
             #expect(folder == rig.store.folder(of: new))
             center.invalidateInstalledPack(pack, at: folder)
         }
@@ -884,6 +926,7 @@ struct ModelPackTests {
         #expect(center.installedFolder(of: new) == rig.store.folder(of: old))
         center.invalidateInstalledPack(new)
         #expect(center.installedFolder(of: new) == nil)
+        #expect(center.availableVersion(of: new) == nil)
         #expect(!FileManager.default.fileExists(atPath: rig.store.folder(of: old).path(percentEncoded: false)))
         // Without `readsEarlier` an earlier version is never read.
         let plain = ModelPackCenter(packs: [listed], store: rig.store, downloader: rig.downloader)

@@ -63,6 +63,27 @@ public final class RecordingControlBar {
         case denied
     }
 
+    /// The status menu remains available when the floating controls are hidden.
+    /// A missing input must not be counted as sound in the recording.
+    public static func audioStatus(
+        computer: Bool, microphone: Microphone, muted: Bool = false,
+        microphoneStalled: Bool = false, systemStalled: Bool = false
+    ) -> String {
+        var parts: [String] = []
+        if computer && !systemStalled { parts.append(String(localized: "Computer Audio", bundle: .module)) }
+        if microphone == .metered && !muted && !microphoneStalled {
+            parts.append(String(localized: "Microphone", bundle: .module))
+        }
+        if parts.isEmpty { parts.append(String(localized: "No Sound", bundle: .module)) }
+        if microphone == .denied { parts.append(String(localized: "Microphone access is off", bundle: .module)) }
+        else if microphone == .metered {
+            if muted { parts.append(String(localized: "Microphone muted", bundle: .module)) }
+            else if microphoneStalled { parts.append(String(localized: "Microphone unavailable", bundle: .module)) }
+        }
+        if computer && systemStalled { parts.append(String(localized: "Computer audio unavailable", bundle: .module)) }
+        return parts.joined(separator: " · ")
+    }
+
     /// Shows the bar by `area` (global points): centered under it, above it without room there, inside its
     /// bottom edge when neither has room (a whole display), above `clearing` points at its foot. Always on a
     /// display. After the time, what `microphone` says. When `targetBytes` > 0, shows a live file size readout.

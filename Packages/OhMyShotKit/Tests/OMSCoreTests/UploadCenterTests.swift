@@ -82,6 +82,251 @@ struct UploadCenterTests {
     }
 
     @Test(arguments: [false, true])
+    func authorizationIsRecheckedAfterTheSnapshotBeforeAnyRequest(tracked: Bool) async throws {
+        let rig = try rig(host: "center-revoked-\(tracked).test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        StubURLProtocol.install(host: rig.host) { _ in (200, [:], "") }
+        let id = UUID(), directory = rig.file.deletingLastPathComponent().path()
+        if tracked { rig.center.sourceVersion = { _ in .screenshot(id) } }
+        var cancelled = false, checkedSnapshot = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        #expect(!rig.center.start(captureID: id, fileURL: rig.file, originalName: nil, whileAuthorized: { false }) { _, _ in
+            Issue.record("Accepted a revoked request")
+        })
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil, whileAuthorized: {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+            checkedSnapshot = names.contains { $0.hasPrefix("OhMyShot-upload-") }
+            return !checkedSnapshot
+        }) { _, _ in Issue.record("Sent a revoked upload") })
+        try await requireEventually { cancelled }
+        #expect(checkedSnapshot)
+        #expect(StubURLProtocol.requests(host: rig.host).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory) == ["shot.png"])
+        #expect(rig.resources.isIdle && !rig.center.canRetry(captureID: id))
+    }
+
+    @Test(arguments: [false, true])
+    func aFolderChangeBeforeHandoffStopsTheAttempt(retrying: Bool) async throws {
+        let rig = try rig(host: "center-changed-folder-\(retrying).test")
+        defer { rig.cleanup() }
+        var destination = try addDestination(rig)
+        StubURLProtocol.install(host: rig.host) { _ in (503, [:], "") }
+        let id = UUID()
+        var cancelled = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in
+            Issue.record("Unexpected success")
+        })
+        if retrying {
+            try await requireEventually { rig.center.canRetry(captureID: id) }
+            try #require(rig.center.retry(captureID: id))
+        }
+        // The main actor has accepted this attempt but cannot yet have checked its snapshot.
+        guard case .s3(var settings) = destination.configuration else { Issue.record("Expected S3"); return }
+        settings.keyPrefix = "public"
+        destination.configuration = .s3(settings)
+        try rig.store.save(destination)
+        try await requireEventually { cancelled }
+        #expect(StubURLProtocol.requests(host: rig.host).count == (retrying ? 1 : 0))
+        #expect(!rig.center.canRetry(captureID: id))
+    }
+
+    @Test(arguments: [false, true])
+    func aCustomFolderCannotChangeUnderAnUploadOrItsRetry(retrying: Bool) async throws {
+        let rig = try rig(host: "center-custom-folder-\(retrying).test")
+        defer { rig.cleanup() }
+        let url = "https://\(rig.host)/upload?folder="
+        var destination = UploadDestination(name: "Personal", configuration: .customHTTP(.init(requestURL: url + "private")))
+        try rig.store.save(destination)
+        StubURLProtocol.install(host: rig.host) { _ in (503, [:], "") }
+        let id = UUID()
+        var cancelled = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in
+            Issue.record("Unexpected custom transfer")
+        })
+        if retrying {
+            try await requireEventually { rig.center.canRetry(captureID: id) }
+            destination.name = "Renamed"
+            try rig.store.save(destination)
+            #expect(rig.center.canRetry(captureID: id))
+        }
+        destination.configuration = .customHTTP(.init(requestURL: url + "public"))
+        try rig.store.save(destination)
+        if !retrying { try await requireEventually { cancelled } }
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        #expect(StubURLProtocol.requests(host: rig.host).map(\.url.query) == (retrying ? ["folder=private"] : []))
+    }
+
+    @Test func aRevokedMultipartRequestIsDiscardedAfterPreparingItsForm() async throws {
+        let rig = try rig(host: "center-custom-form.test")
+        defer { rig.cleanup() }
+        try rig.store.save(.init(name: "Form", configuration: .customHTTP(.init(requestURL: "https://\(rig.host)/upload"))))
+        StubURLProtocol.install(host: rig.host) { _ in (200, [:], "https://images.test/file") }
+        let directory = rig.file.deletingLastPathComponent().path()
+        var cancelled = false, sawForm = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: UUID(), fileURL: rig.file, originalName: nil, whileAuthorized: {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+            sawForm = files.contains { $0.hasSuffix(".multipart") }
+            return !sawForm
+        }) { _, _ in Issue.record("A revoked form was sent") })
+        try await requireEventually { cancelled }
+        #expect(sawForm)
+        #expect(StubURLProtocol.requests(host: rig.host).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory) == ["shot.png"])
+    }
+
+    @Test func retryKeepsTheFileAndUploadSettingsButTakesFreshConsent() async throws {
+        let rig = try rig(host: "center-retry-settings.test")
+        defer { rig.cleanup() }
+        let original = try addDestination(rig)
+        let other = try addDestination(rig, name: "Other")
+        #expect(!other.hasSameUploadSettings(as: original))
+        StubURLProtocol.install(host: rig.host) { _ in (503, [:], "") }
+        let id = UUID()
+        @MainActor final class Consent { var automatic = true }
+        let consent = Consent()
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil, whileAuthorized: { consent.automatic }) { _, _ in
+            Issue.record("Unexpected success")
+        })
+        try await requireEventually { rig.center.canRetry(captureID: id) }
+        consent.automatic = false
+        rig.store.setDefault(id: other.id)
+        var changed = original
+        guard case .s3(var settings) = original.configuration else { Issue.record("Expected S3"); return }
+        settings.acl = "public-read"
+        changed.configuration = .s3(settings)
+        try rig.store.save(changed)
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        changed = original
+        changed.fileNaming = .random
+        try rig.store.save(changed)
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        // A deliberate retry still uses the original destination when the default has changed.
+        changed = original
+        changed.name = "Renamed"
+        try rig.store.save(changed)
+        var failedDestination: String?
+        rig.center.onChange = { _, status, name in if case .failed? = status { failedDestination = name } }
+        try #require(rig.center.retry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        try await requireEventually { failedDestination == "Renamed" }
+        #expect(StubURLProtocol.requests(host: rig.host).count == 2)
+        try Data(repeating: 9, count: 2048).write(to: rig.file, options: .atomic)
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+    }
+
+    @Test func replacingAnUntrackedConvertedFileBeforeSnapshotSendsNothing() async throws {
+        let rig = try rig(host: "center-converted-replaced.test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        StubURLProtocol.install(host: rig.host) { _ in (200, [:], "") }
+        let id = UUID()
+        var cancelled = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: id, fileURL: rig.file, originalName: nil) { _, _ in
+            Issue.record("Sent a replacement file")
+        })
+        try Data(repeating: 7, count: 2048).write(to: rig.file, options: .atomic)
+        try await requireEventually { cancelled }
+        #expect(StubURLProtocol.requests(host: rig.host).isEmpty)
+    }
+
+    @Test func webDAVFolderChangesAlterUploadSettingsEvenAtTheSameStorageAddress() throws {
+        var settings = WebDAVSettings(baseURL: URL(string: "https://dav.test/me")!, username: "me", keyPrefix: "private")
+        let original = UploadDestination(name: "Server", configuration: .webDAV(settings))
+        var renamed = original
+        renamed.name = "Home"
+        #expect(renamed.hasSameUploadSettings(as: original))
+        settings.keyPrefix = "shared"
+        renamed.configuration = .webDAV(settings)
+        #expect(renamed.storageIdentity == original.storageIdentity)
+        #expect(!renamed.hasSameUploadSettings(as: original))
+    }
+
+    @Test func changingTheDefaultDuringPreparationLeavesTheNamedAttemptAlone() async throws {
+        let rig = try rig(host: "center-default-change.test")
+        defer { rig.cleanup() }
+        let original = try addDestination(rig)
+        let other = try addDestination(rig, name: "Other")
+        StubURLProtocol.install(host: rig.host) { _ in (200, [:], "") }
+        let automatic = UUID(), named = UUID()
+        var cancelled = false, sentTo: UUID?
+        rig.center.onChange = { id, status, _ in if id == automatic, status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: automatic, fileURL: rig.file, originalName: nil) { _, _ in
+            Issue.record("Unexpected default upload")
+        })
+        try #require(rig.center.start(captureID: named, fileURL: rig.file, originalName: nil, destinationID: original.id) { _, target in
+            sentTo = target.id
+        })
+        rig.store.setDefault(id: other.id)
+        try await requireEventually { cancelled && sentTo == original.id }
+        #expect(StubURLProtocol.requests(host: rig.host).count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aConvertedRetryRejectsAReplacedInputEvenWhenItsHistoryIDSurvives(afterRetryStarts: Bool) async throws {
+        let rig = try rig(host: "center-replaced-input-\(afterRetryStarts).test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        StubURLProtocol.install(host: rig.host) { _ in (503, [:], "") }
+        let id = UUID(), input = rig.file
+        let converted = input.deletingLastPathComponent().appending(path: "export.jpg")
+        let bytes = Data(repeating: 5, count: 1024)
+        try bytes.write(to: converted)
+        let stamp = try #require(RegularFileStamp(input))
+        let sourceIsCurrent: @MainActor () -> Bool = { RegularFileStamp(input) == stamp }
+        rig.center.sourceVersion = { _ in .screenshot(id) }
+        var cancelled = false
+        rig.center.onChange = { _, status, _ in if status == nil { cancelled = true } }
+        try #require(rig.center.start(captureID: id, fileURL: converted, originalName: nil, sourceIsCurrent: sourceIsCurrent) { _, _ in
+            Issue.record("Unexpected success")
+        })
+        try await requireEventually { rig.center.canRetry(captureID: id) }
+        if afterRetryStarts { try #require(rig.center.retry(captureID: id)) }
+        try Data(repeating: 7, count: 2048).write(to: input, options: .atomic)
+        if afterRetryStarts { try await requireEventually { cancelled } }
+        #expect(!rig.center.isCurrent(id))
+        #expect(!rig.center.canRetry(captureID: id))
+        #expect(!rig.center.retry(captureID: id))
+        #expect(rig.center.status(for: id) == nil)
+        #expect(!rig.center.start(captureID: id, fileURL: converted, originalName: nil, sourceIsCurrent: sourceIsCurrent) { _, _ in
+            Issue.record("Accepted a stale input")
+        })
+        #expect(StubURLProtocol.requests(host: rig.host).map(\.body) == [bytes])
+    }
+
+    @Test func aLateSuccessIsRecordedButHasNoLinkForAReplacedInput() async throws {
+        let rig = try rig(host: "center-late-input.test")
+        defer { rig.cleanup() }
+        _ = try addDestination(rig)
+        let gate = UploadResponseGate()
+        gate.install(host: rig.host)
+        defer { gate.open() }
+        let id = UUID(), input = rig.file
+        let converted = input.deletingLastPathComponent().appending(path: "export.jpg")
+        try Data(repeating: 2, count: 1024).write(to: converted)
+        let stamp = try #require(RegularFileStamp(input))
+        var recorded = 0, published = 0
+        rig.center.onChange = { _, status, _ in if case .finished? = status { published += 1 } }
+        try #require(rig.center.start(captureID: id, fileURL: converted, originalName: nil, sourceIsCurrent: {
+            RegularFileStamp(input) == stamp
+        }) { _, _ in recorded += 1 })
+        try await requireEventually { gate.waitingCount == 1 }
+        try Data(repeating: 9, count: 2048).write(to: input, options: .atomic)
+        gate.open()
+        try await requireEventually { recorded == 1 }
+        #expect(published == 0 && !rig.center.isCurrent(id))
+        #expect(rig.center.link(for: id) == nil && rig.center.status(for: id) == nil)
+    }
+
+    @Test(arguments: [false, true])
     func lateUploadIsRecordedWithoutPublishingItsLinkAfterRedaction(recording: Bool) async throws {
         let rig = try rig(host: "center-late-\(recording).test")
         defer { rig.cleanup() }

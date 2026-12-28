@@ -55,6 +55,18 @@ struct OnboardingTests {
         #expect(model.step == .capture)
     }
 
+    @Test func onlyTheVisibleCaptureStepCanClaimAnAreaShortcut() {
+        let model = OnboardingModel(step: .shortcuts, mode: .tour, access: AccessState().access, readHotKeys: { nil },
+                                    bindings: { [] }, stepChanged: { _ in })
+        #expect(!model.acceptsPracticeShortcut(visible: true))
+        model.next()
+        #expect(!model.acceptsPracticeShortcut(visible: false))
+        #expect(model.acceptsPracticeShortcut(visible: true))
+        let repair = OnboardingModel(step: .capture, mode: .permissionRecovery, access: AccessState().access, readHotKeys: { nil },
+                                     bindings: { [] }, stepChanged: { _ in })
+        #expect(!repair.acceptsPracticeShortcut(visible: true))
+    }
+
     @Test func keysSplitIntoOneCapPerModifierAndOneForTheKey() {
         #expect(KeyCaps.parts(of: "⇧⌘4") == ["⇧", "⌘", "4"])
         #expect(KeyCaps.parts(of: "⌃⌥⌘F12") == ["⌃", "⌥", "⌘", "F12"])

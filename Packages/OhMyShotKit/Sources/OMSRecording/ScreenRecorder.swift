@@ -103,6 +103,8 @@ public final class ScreenRecorder {
     private var startedAt: ContinuousClock.Instant?
     private var pausedFor: Duration = .zero
     private var pausedSince: ContinuousClock.Instant?
+    private var starting = false
+    private var requestedStop: CMTime?
     private(set) var pendingWriterFailure: RecordingWriter.Failure?
     private(set) var pendingStreamInterruption: (any Error)?
 
@@ -203,7 +205,9 @@ public final class ScreenRecorder {
     }
 
     func start(beginCapture: (any SCStreamDelegate) async throws -> Void) async throws {
-        guard state == .idle else { return }
+        guard state == .idle, !starting else { return }
+        starting = true
+        defer { starting = false }
         output.onStop = { [weak self] error in
             Task { @MainActor in self?.streamStopped(error) }
         }
@@ -216,6 +220,9 @@ public final class ScreenRecorder {
             }
         )
         do {
+            // Stop can arrive during callback setup or while startCapture is
+            // waiting for the stream to deliver its first samples.
+            guard requestedStop == nil else { throw CancellationError() }
             try await beginCapture(output)
         } catch {
             stopWindowTracking()
@@ -253,7 +260,7 @@ public final class ScreenRecorder {
         queue.async { [writer] in
             writer.assumeIsolated { $0.pause(at: time) }
         }
-        output.pauseWatchingAudio()
+        output.pauseWatchingAudio(at: time.seconds)
     }
 
     public func resume() {
@@ -438,16 +445,35 @@ public final class ScreenRecorder {
         }
     }
 
+    /// Put the cutoff on the stream's serial delivery queue before a UI action
+    /// yields. A second Stop or slow stopCapture must not extend the movie.
+    @discardableResult
+    public func requestStop() -> CMTime {
+        requestStop(at: Self.hostTime())
+    }
+
+    @discardableResult
+    func requestStop(at time: CMTime) -> CMTime {
+        if let requestedStop { return requestedStop }
+        guard starting || state == .recording || state == .paused else { return time }
+        requestedStop = time
+        // A later packet or a slow stream shutdown must not change the decision at Stop.
+        let interrupted = output.hadAudioInterruption(at: time.seconds)
+        queue.async { [writer] in
+            writer.assumeIsolated { $0.stopAcceptingSamples(at: time, hadAudioInterruption: interrupted) }
+        }
+        return time
+    }
+
     /// Stops and closes the movie. Throws `RecordingWriter.WriterError.noFrames` when nothing was recorded.
     @discardableResult
     public func stop() async throws -> RecordingWriter.Statistics {
+        let end = requestStop()
         stopWindowTracking()
         guard state == .recording || state == .paused else { return await writer.currentStatistics }
         state = .finishing
         if let stream { try? await stream.stopCapture() }
         stream = nil
-        // Taken once the stream has stopped, so no frame comes after the end.
-        let end = Self.hostTime()
         defer {
             state = .finished
             release()
@@ -471,7 +497,9 @@ public final class ScreenRecorder {
     /// Stops and throws the movie away.
     public func cancel() async {
         stopWindowTracking()
-        guard state == .recording || state == .paused else { return }
+        // A camera or source can still be preparing after the movie writer
+        // has been created, before the stream ever started.
+        guard (state == .idle && !starting) || state == .recording || state == .paused else { return }
         state = .finished
         if let stream { try? await stream.stopCapture() }
         stream = nil
@@ -530,10 +558,7 @@ public final class ScreenRecorder {
     /// Whether the microphone is muted live without stopping the recording stream.
     public var isMicrophoneMuted: Bool {
         get { writer.isMicrophoneMuted }
-        set {
-            writer.isMicrophoneMuted = newValue
-            output.setMicrophoneMuted(newValue)
-        }
+        set { output.setMicrophoneMuted(newValue, at: Self.hostTime()) }
     }
 
     /// Whether the microphone has stopped sending sound, as when a headset is switched off: nothing has come
@@ -566,8 +591,6 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     let frames: WindowFrameBuffer
     /// The loudest microphone buffer since the meter last read it.
     private var microphoneLevel: Float = 0
-    /// Whether the microphone is currently muted live.
-    private var microphoneMuted = false
     /// Whether each audio track still sends buffers; nil for one that isn't recorded.
     private var microphoneWatch: AudioWatch?
     private var systemAudioWatch: AudioWatch?
@@ -578,9 +601,10 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
         frames = WindowFrameBuffer(admission: blocksWindowFrames ? .blocked : .unrestricted)
     }
 
-    func setMicrophoneMuted(_ muted: Bool) {
+    func setMicrophoneMuted(_ muted: Bool, at time: CMTime) {
         lock.withLock {
-            microphoneMuted = muted
+            writer.setMicrophoneMuted(muted, at: time)
+            microphoneWatch?.setMuted(muted, at: time.seconds)
             if muted { microphoneLevel = 0 }
         }
     }
@@ -602,14 +626,21 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func watchAudio(microphone: Bool, systemAudio: Bool, from time: Double) {
         lock.withLock {
             microphoneWatch = microphone ? AudioWatch(startedAt: time) : nil
+            if writer.isMicrophoneMuted { microphoneWatch?.setMuted(true, at: time) }
             systemAudioWatch = systemAudio ? AudioWatch(startedAt: time) : nil
         }
     }
 
-    func pauseWatchingAudio() {
+    func pauseWatchingAudio(at time: Double) {
         lock.withLock {
-            microphoneWatch?.pause()
-            systemAudioWatch?.pause()
+            microphoneWatch?.pause(at: time)
+            systemAudioWatch?.pause(at: time)
+        }
+    }
+
+    func hadAudioInterruption(at time: Double) -> Bool {
+        lock.withLock {
+            microphoneWatch?.hadInterruption(at: time) == true || systemAudioWatch?.hadInterruption(at: time) == true
         }
     }
 
@@ -661,13 +692,15 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     private func updateMicrophoneLevel(_ sample: CMSampleBuffer, at arrival: Double) {
-        let muted = lock.withLock {
+        let time = sample.presentationTimeStamp
+        let accepted = lock.withLock {
+            guard writer.permitsMicrophone(at: time) else { return false }
             microphoneWatch?.bufferArrived(at: arrival)
-            return microphoneMuted
+            return true
         }
-        guard !muted, let level = AudioLevel.rms(of: sample) else { return }
+        guard accepted, let level = AudioLevel.rms(of: sample) else { return }
         lock.withLock {
-            if !microphoneMuted { microphoneLevel = max(microphoneLevel, level) }
+            if writer.permitsMicrophone(at: time) { microphoneLevel = max(microphoneLevel, level) }
         }
     }
 

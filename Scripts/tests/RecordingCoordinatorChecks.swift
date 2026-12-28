@@ -6,6 +6,7 @@ import Foundation
 import OMSCapture
 import OMSCore
 import OMSStudio
+import OMSStudioUI
 @testable import OMSRecording
 @testable import OhMyShot
 
@@ -100,6 +101,12 @@ enum RecordingCoordinatorChecks {
         print("Stale microphone replies cannot start or cancel a replacement countdown.")
 
         checkDemoOwnership(recorder)
+        checkStopDuringStartup(recorder)
+        checkRestartPermissions()
+        try await checkMicrophoneSelection(
+            settings: settings, defaults: defaults, displays: displays, capturer: capturer, history: history, files: files, drafts: drafts
+        )
+        try await checkFailedEffectDelivery(make: makeRecorder, board: board)
 
         var held = Set<UUID>(), kept = 0, blockProject = false
         let retention = CaptureRetention(
@@ -117,7 +124,7 @@ enum RecordingCoordinatorChecks {
         recorder.onRecordingSaveRecovery = { held.insert($0.id) }
         recorder.onKept = { _ in kept += 1 }
         var uploads: [UUID] = []
-        recorder.uploadKept = { uploads.append($0.id) }
+        recorder.uploadKept = { entry, _, valid in precondition(valid()); uploads.append(entry.id) }
         files.recordingCopied = { _ in preconditionFailure("Recovery copied a file") }
         let before = board.changeCount
         let telemetry = syntheticTelemetry()
@@ -195,11 +202,20 @@ enum RecordingCoordinatorChecks {
         let retained = await recorder.recoverLeftover(retry, on: display.id)
         precondition(retained == .plain && drafts.leftovers().isEmpty && history.items().count == 1)
         precondition(board.changeCount == before && held.isEmpty && uploads.isEmpty)
-        // An ordinary recording can still upload even when the user turns Copy off.
+        // A recovered plain MP4 has no project folder. It still needs explicit
+        // sharing, even when a fresh coordinator makes a GIF after relaunch.
         settings.copyAfterRecording = false
         let entry = history.items().first!
-        let presented = await recorder.present(entry, displayID: display.id)
-        precondition(presented && uploads == [entry.id] && board.changeCount == before)
+        let ordinaryDestination = testDestination()
+        recorder.originalUploadDestination = { ordinaryDestination }
+        let reopened = makeRecorder()
+        reopened.originalUploadDestination = recorder.originalUploadDestination
+        reopened.uploadKept = recorder.uploadKept
+        precondition(!history.hasStudioProject(entry) && reopened.derivativeDelivery(of: entry) == .local)
+        try await reopened.keepGIF(of: history.fileURL(for: entry), as: .init(), madeFrom: entry, uploadPermit: reopened.makeUploadPermit())
+        precondition(uploads.isEmpty && board.changeCount == before && history.items().count == 2)
+        for gif in history.items() where gif.media == .gif { history.delete(gif) }
+        try await checkPlainMovieDelivery(recorder, reopened: reopened, board: board)
         settings.copyAfterRecording = true
         settings.uploadAfterRecording = false
         recorder.uploadKept = nil
@@ -207,6 +223,535 @@ enum RecordingCoordinatorChecks {
         print("Copy-only recovery held MP4, GIF and M4A without copying. Failed Video project persistence left a readable, retryable draft.")
         files.recordingCopied = nil
         try await replayChecks(recorder, capturer: capturer, defaults: defaults, board: board, root: root)
+        try await checkVoiceAndInterruptedDelivery(makeRecorder(), board: board)
+        try await checkUploadOnlyDelivery(makeRecorder(), root: root, board: board)
+    }
+
+    private static func checkPlainMovieDelivery(
+        _ recorder: RecordingCoordinator, reopened: RecordingCoordinator, board: NSPasteboard
+    ) async throws {
+        let settings = recorder.settings, history = recorder.history
+        let existing = Set(history.items().map(\.id))
+        let prior = recorder.uploadKept, copied = recorder.files.recordingCopied
+        defer {
+            recorder.uploadKept = prior
+            recorder.files.recordingCopied = copied
+            settings.copyAfterRecording = false
+            for item in history.items() where !existing.contains(item.id) { history.delete(item) }
+        }
+        var uploads: [UUID] = [], originalVersion = board.changeCount
+        var valid: (@MainActor () -> Bool)?
+        recorder.uploadKept = { item, version, check in
+            precondition(check() && version == originalVersion)
+            valid = check
+            uploads.append(item.id)
+        }
+        reopened.uploadKept = recorder.uploadKept
+        var plan = RecordingCoordinator.Plan(
+            target: .display, display: display, choices: .init(output: .video),
+            appName: "Fixture", showsCursor: false
+        )
+        func finish(interrupted: Bool) async throws -> HistoryItem {
+            let before = Set(history.items().map(\.id))
+            let draft = try recorder.drafts.create(.init(startedAt: .now, appName: nil, output: .video))
+            try await makeMovie(at: draft.movieURL)
+            plan.uploadPermit = recorder.makeUploadPermit()
+            let result = await recorder.keep(
+                draft, plan: plan, displayID: display.id, writer: nil,
+                interruption: interrupted ? .reachedSizeLimit(stoppedAt: .seconds(1), targetBytes: 1000) : nil,
+                salvaged: interrupted, clipboard: originalVersion
+            )
+            precondition(result == .plain)
+            return history.items().first { !before.contains($0.id) }!
+        }
+        let partial = try await finish(interrupted: true)
+        precondition(reopened.derivativeDelivery(of: partial) == .local)
+        try await reopened.keepGIF(of: history.fileURL(for: partial), as: .init(), madeFrom: partial,
+                                   uploadPermit: reopened.makeUploadPermit())
+        precondition(uploads.isEmpty && board.changeCount == originalVersion)
+
+        // An intervening copy owns the board, including during upload preparation.
+        settings.copyAfterRecording = true
+        board.clearContents()
+        precondition(board.setString("newer", forType: .string))
+        let ordinary = try await finish(interrupted: false)
+        precondition(uploads == [ordinary.id] && board.string(forType: .string) == "newer")
+        precondition(!history.hasStudioProject(ordinary) && reopened.derivativeDelivery(of: ordinary) == .ordinary)
+        try history.setFavorite(true, of: ordinary)
+        precondition(reopened.derivativeDelivery(of: ordinary) == .ordinary && valid?() == true)
+        settings.uploadAfterRecording = false
+        settings.uploadAfterRecording = true
+        precondition(valid?() == false)
+        originalVersion = board.changeCount
+        settings.copyAfterRecording = false
+        let file = history.fileURL(for: ordinary)
+        try await reopened.keepGIF(of: file, as: .init(), madeFrom: ordinary, uploadPermit: reopened.makeUploadPermit())
+        precondition(uploads.count == 2 && history.item(id: uploads[1])?.media == .gif)
+        let bytes = try Data(contentsOf: file)
+        try bytes.write(to: file, options: .atomic)
+        precondition(reopened.derivativeDelivery(of: ordinary) == .local)
+        let edited = file.deletingLastPathComponent().appending(path: "\(UUID()).mp4")
+        try bytes.write(to: edited)
+        let revision = try history.replaceRecording(of: ordinary, withFileAt: edited, pixelWidth: 320, pixelHeight: 180, duration: 0.5)
+        precondition(reopened.derivativeDelivery(of: revision) == .local && reopened.derivativeDelivery(of: ordinary) == nil)
+
+        plan.choices.systemAudio = true
+        plan.choices.microphone = true
+        var statistics = RecordingWriter.Statistics()
+        statistics.audioBuffersWritten = 1
+        precondition(plan.delivery(with: statistics) == .local)
+        statistics.microphoneBuffersWritten = 1
+        precondition(plan.delivery(with: statistics) == .ordinary)
+        statistics.hadAudioInterruption = true
+        precondition(plan.delivery(with: statistics) == .local)
+        statistics.hadAudioInterruption = false
+        statistics.audioBuffersWritten = 0
+        precondition(plan.delivery(with: statistics) == .local)
+        plan.choices.systemAudio = false
+        plan.inputInterrupted = true
+        precondition(plan.delivery(with: statistics) == .local)
+        print("Plain movie provenance, missing inputs, new clipboard contents and late upload authorization checked.")
+    }
+
+    private static func checkUploadOnlyDelivery(_ recorder: RecordingCoordinator, root: URL, board: NSPasteboard) async throws {
+        let files = recorder.files, settings = recorder.settings, history = recorder.history
+        let before = board.changeCount, destination = testDestination()
+        settings.historyRetention = .never
+        settings.showRecordingQuickAccess = false
+        settings.copyAfterRecording = false
+        settings.saveAfterRecording = false
+        settings.uploadAfterRecording = true
+        var cards = Set<UUID>(), requests: [UUID] = []
+        let retention = CaptureRetention(
+            settings: settings, history: history, cards: { _ in cards }, editors: { [] },
+            recordingWindows: { [] }, uploads: { [] }, historyChanged: { _ in }
+        )
+        recorder.acquireDeliveryLease = { retention.acquireDeliveryLease($0) }
+        recorder.uploadKept = { entry, _, valid in precondition(valid()); requests.append(entry.id) }
+        recorder.originalUploadDestination = { destination }
+        recorder.onRecordingSaveRecovery = { cards.insert($0.id) }
+        recorder.onRecorded = { retention.releaseIfUnheld($0.id) }
+        defer { files.uploadStarted = nil }
+        enum Response { case refused, failed, cancelled, success }
+        for response in [Response.refused, .failed, .cancelled, .success] {
+            files.uploadStarted = { _ in response != .refused }
+            let draft = try recorder.drafts.create(.init(startedAt: .now, appName: nil, output: .audio))
+            try makeSilentAudio(at: draft.movieURL)
+            var plan = RecordingCoordinator.Plan(
+                target: .display, display: display, choices: .init(output: .audio), appName: nil, showsCursor: false
+            )
+            plan.uploadPermit = recorder.makeUploadPermit()
+            let kept = await recorder.keep(draft, plan: plan, displayID: display.id, writer: nil)
+            let id = requests.removeFirst()
+            precondition(kept == .plain && history.item(id: id) != nil && recorder.hasRecoveryDraft(id))
+            precondition(!files.hasUnreviewedSoleUpload && files.confirmStoppingSoleUploads {
+                preconditionFailure("A playable draft should survive Quit quietly")
+            })
+            if response != .refused {
+                precondition(cards.isEmpty)
+                files.uploadEnded(id, failed: response == .failed, cancelled: response == .cancelled) {
+                    retention.acquireDeliveryLease(id)
+                }
+            }
+            if response == .success {
+                precondition(cards.isEmpty && !recorder.hasRecoveryDraft(id))
+            } else {
+                precondition(cards == [id] && recorder.hasRecoveryDraft(id) && history.item(id: id) != nil)
+                recorder.recoveryFinished(id)
+                cards.remove(id)
+                retention.releaseIfUnheld(id)
+            }
+            precondition(history.item(id: id) == nil && !recorder.drafts.leftovers().contains { $0.id == draft.id })
+        }
+        // A Replay clip has no recoverable draft. Only a completed Quit can
+        // discard it after confirmation. A later veto must leave a working card.
+        files.uploadStarted = { _ in true }
+        for quitting in [false, true] {
+            let url = root.appending(path: "clip-\(UUID()).mov")
+            try await makeMovie(at: url)
+            let bytes = try Data(contentsOf: url)
+            let movie = RecordingFinisher.Movie(
+                url: url, duration: 1, pixelWidth: 320, pixelHeight: 180, byteCount: bytes.count, hasAudio: false
+            )
+            let moved = try await recorder.keepReplay(
+                movie, savedAt: .now, appName: "At Save", displayID: display.id, pixelsPerPoint: 1, uploadPermit: recorder.makeUploadPermit()
+            )
+            guard case let .history(clip) = moved else { preconditionFailure("Missing Replay fixture") }
+            precondition(clip.appName == "At Save")
+            precondition(requests.removeFirst() == clip.id && cards.isEmpty && files.hasUnreviewedSoleUpload)
+            precondition(!files.confirmStoppingSoleUploads { false })
+            precondition(files.confirmStoppingSoleUploads { true })
+            files.uploadEnded(clip.id, failed: false, cancelled: true) { retention.acquireDeliveryLease(clip.id) }
+            files.finishUploadShutdown(quitting: quitting)
+            if !quitting {
+                let recovered = try Data(contentsOf: history.fileURL(for: clip))
+                precondition(cards == [clip.id] && recovered == bytes)
+                recorder.recoveryFinished(clip.id)
+                cards.remove(clip.id)
+                retention.releaseIfUnheld(clip.id)
+            }
+            precondition(history.item(id: clip.id) == nil && !files.hasUnreviewedSoleUpload)
+        }
+        precondition(board.changeCount == before && requests.isEmpty && cards.isEmpty)
+        // A clipboard file URL is not an independent copy. Its replacement
+        // while an upload is pending cannot release the last recording.
+        settings.copyAfterRecording = true
+        let copiedDraft = try recorder.drafts.create(.init(startedAt: .now, appName: nil, output: .audio))
+        try makeSilentAudio(at: copiedDraft.movieURL)
+        var copiedPlan = RecordingCoordinator.Plan(
+            target: .display, display: display, choices: .init(output: .audio, systemAudio: true), appName: nil, showsCursor: false
+        )
+        copiedPlan.uploadPermit = recorder.makeUploadPermit()
+        recorder.uploadKept = { entry, version, valid in
+            precondition(valid() && version == board.changeCount && version != before)
+            requests.append(entry.id)
+        }
+        let result = await recorder.keep(copiedDraft, plan: copiedPlan, displayID: display.id, writer: nil)
+        let id = requests.removeFirst()
+        precondition(result == .plain && cards.isEmpty && recorder.hasRecoveryDraft(id))
+        board.clearContents()
+        retention.releaseIfUnheld(id)
+        files.uploadEnded(id, failed: true) { retention.acquireDeliveryLease(id) }
+        precondition(cards == [id] && recorder.hasRecoveryDraft(id) && history.item(id: id) != nil)
+        recorder.recoveryFinished(id)
+        cards.remove(id)
+        retention.releaseIfUnheld(id)
+        precondition(history.item(id: id) == nil)
+        print("Upload-only recordings kept their draft or exact Replay file until transfer success or confirmed discard.")
+    }
+
+    private static func checkMicrophoneSelection(
+        settings: SettingsStore, defaults: UserDefaults, displays: DisplayTopology, capturer: ScreenCapturer,
+        history: HistoryStore, files: ScreenshotFiles, drafts: RecordingDrafts
+    ) async throws {
+        let oldID = settings.recordingMicrophoneID, oldMic = settings.recordingMicrophone
+        let countdown = settings.recordingCountdown, oldSystem = settings.recordingSystemAudio
+        defer {
+            settings.recordingMicrophoneID = oldID
+            settings.recordingMicrophone = oldMic
+            settings.recordingSystemAudio = oldSystem
+            settings.recordingCountdown = countdown
+        }
+        settings.recordingCountdown = 0
+        settings.recordingMicrophoneID = "A"
+        settings.recordingMicrophone = false
+        settings.recordingSystemAudio = false
+        let overlay = OverlayController(topology: displays, capturer: capturer)
+        let recorder = RecordingCoordinator(
+            settings: settings, displays: displays, capturer: capturer, overlay: overlay, history: history,
+            permissions: PermissionCenter(defaults: defaults), files: files, drafts: drafts,
+            requestMicrophone: { true }
+        )
+        var answer: ((Bool) -> Void)?
+        recorder.confirmReplayMicrophoneChange = { id, done in
+            precondition(id == "B" && settings.recordingMicrophoneID == "A" && !settings.recordingMicrophone)
+            answer = done
+        }
+        func verifyChooser() {
+            var asked = false
+            let result = recorder.audioChoices { _ in asked = true; return .cancel }
+            precondition(asked && result == nil && !settings.recordingMicrophone && settings.recordingMicrophoneID == "A")
+        }
+        overlay.onWillSetUpRecording?()
+        var choice = overlay.recordingChoices
+        choice.microphoneID = "B"
+        choice.microphone = true
+        overlay.onRecordingSetupChange?(.display, display, choice)
+        overlay.onRecordingPickerDismissed?()
+        precondition(settings.recordingMicrophoneID == "A" && answer == nil)
+        verifyChooser()
+        for late in [false, true] {
+            recorder.record(.display, on: display, choices: choice, appName: "Private fixture")
+            let deadline = ContinuousClock.now + .seconds(3)
+            while answer == nil {
+                precondition(ContinuousClock.now < deadline)
+                await Task.yield()
+            }
+            if late { recorder.cancelCountdown() }
+            answer?(late)
+            answer = nil
+            for _ in 0..<10 { await Task.yield() }
+            precondition(!recorder.isRecording && !recorder.isCountingDown && settings.recordingMicrophoneID == "A")
+            verifyChooser()
+        }
+        let plan = RecordingCoordinator.Plan(target: .display, display: display, choices: choice, appName: nil, showsCursor: false)
+        let acceptedID = UUID()
+        recorder.phase = .countingDown(plan, id: acceptedID)
+        recorder.confirmReplayMicrophoneChange = { _, done in
+            settings.recordingMicrophoneID = "newer"
+            done(true)
+        }
+        let stale = await recorder.commitMicrophoneSelection(choice, countdown: acceptedID)
+        precondition(!stale && settings.recordingMicrophoneID == "newer" && !settings.recordingMicrophone)
+        settings.recordingMicrophoneID = "A"
+        recorder.confirmReplayMicrophoneChange = { _, done in done(true) }
+        let accepted = await recorder.commitMicrophoneSelection(choice, countdown: acceptedID)
+        precondition(accepted && settings.recordingMicrophone && settings.recordingMicrophoneID == "B")
+        precondition(recorder.audioChoices()?.microphoneID == "B")
+        choice.microphone = false
+        choice.microphoneID = "unapproved"
+        overlay.onRecordingSetupChange?(.display, display, choice)
+        precondition(settings.recordingMicrophone && settings.recordingMicrophoneID == "B")
+        let disabled = await recorder.commitMicrophoneSelection(choice, countdown: acceptedID)
+        precondition(disabled && !settings.recordingMicrophone && settings.recordingMicrophoneID == "B")
+        recorder.phase = .idle
+        print("Microphone setup, cancelled Record and stale replay confirmation left the device unchanged.")
+    }
+
+    private static func testDestination() -> UploadDestination {
+        UploadDestination(
+            name: "Private fixture", configuration: .webDAV(.init(baseURL: URL(string: "https://invalid.invalid")!, username: "fixture"))
+        )
+    }
+
+    /// The ordinary path is essential here. A launch recovery alone is quiet
+    /// regardless of the renderer result and cannot reproduce this regression.
+    private static func checkFailedEffectDelivery(
+        make: () -> RecordingCoordinator, board: NSPasteboard
+    ) async throws {
+        let recorder = make()
+        let settings = recorder.settings, history = recorder.history
+        let before = board.changeCount
+        settings.copyAfterRecording = false
+        settings.saveAfterRecording = false
+        settings.uploadAfterRecording = true
+        settings.showRecordingQuickAccess = false
+        defer {
+            settings.historyRetention = .never
+            settings.copyAfterRecording = true
+            settings.uploadAfterRecording = false
+        }
+        var held = Set<UUID>(), automatic: [UUID] = [], manual: [UUID] = []
+        let retention = CaptureRetention(
+            settings: settings, history: history, cards: { _ in held }, editors: { [] },
+            recordingWindows: { [weak recorder] in recorder?.openRecordingIDs ?? [] }, uploads: { [] }, historyChanged: { _ in }
+        )
+        recorder.acquireDeliveryLease = { retention.acquireDeliveryLease($0) }
+        recorder.onRecordingSaveRecovery = { held.insert($0.id) }
+        recorder.effectNotices.showPanel = false
+        recorder.uploadKept = { entry, _, valid in precondition(valid()); automatic.append(entry.effectiveContentRevision) }
+        var destination = testDestination()
+        recorder.originalUploadDestination = { destination }
+        recorder.uploadOriginal = { entry, id in
+            precondition(id == destination.id && history.item(id: entry.id)?.effectiveContentRevision == entry.effectiveContentRevision)
+            manual.append(entry.effectiveContentRevision)
+        }
+        let normalRender = recorder.renderCursorMovie
+        var injected = 0
+        recorder.renderCursorMovie = { _, _, _ in injected += 1; throw StudioError.renderFailed }
+        var plan = RecordingCoordinator.Plan(
+            target: .display, display: display, choices: .init(output: .video, followMouse: true), appName: nil, showsCursor: true
+        )
+        plan.uploadPermit = recorder.makeUploadPermit()
+        precondition(plan.uploadPermit != nil)
+        let telemetry = syntheticTelemetry()
+        func create() async throws -> RecordingDrafts.Draft {
+            let draft = try recorder.drafts.create(.init(startedAt: .now, appName: "Private fixture", output: .video))
+            try await makeMovie(at: draft.movieURL)
+            try await StudioDraftCheckpointer().saveFinal(
+                .init(telemetry: telemetry, isRetimed: true, showsClicks: false, showsKeystrokes: false, showsCursor: true),
+                to: draft.telemetryURL
+            )
+            return draft
+        }
+        let draft = try await create()
+        let delivered = await recorder.keep(draft, plan: plan, displayID: display.id, writer: nil, telemetry: telemetry)
+        precondition(delivered == .plain && held.count == 1 && automatic.isEmpty && injected == 1)
+        let id = held.first!
+        precondition(recorder.hasRecoveryDraft(id))
+        let original = history.item(id: id)!
+        precondition(recorder.effectNotices.currentID == id && recorder.pendingRecoveries[id]?.id == draft.id)
+        precondition(recorder.derivativeDelivery(of: original) == .local && !history.hasStudioMovie(original))
+        let pending = history.studioURL(for: original).appending(path: StudioFiles.pendingExport)
+        try Data().write(to: pending, options: .withoutOverwriting)
+        precondition(recorder.derivativeDelivery(of: original) == nil)
+        recorder.effectNotices.perform(.upload, for: id)
+        precondition(manual.isEmpty && recorder.effectNotices.currentID == id)
+        try FileManager.default.removeItem(at: pending)
+        destination.name = "Changed private fixture"
+        recorder.effectNotices.perform(.upload, for: id)
+        precondition(manual.isEmpty && recorder.effectNotices.currentID == id)
+        recorder.effectNotices.perform(.upload, for: id)
+        recorder.effectNotices.perform(.upload, for: id)
+        precondition(manual == [original.effectiveContentRevision] && automatic.isEmpty && held.contains(id))
+        // Simulate quitting with an outstanding recovery. A second coordinator
+        // owns the recovered item, which has a different History ID.
+        held.remove(id)
+        retention.releaseIfUnheld(id)
+        let retry = make()
+        retry.effectNotices.showPanel = false
+        retry.renderCursorMovie = recorder.renderCursorMovie
+        retry.acquireDeliveryLease = recorder.acquireDeliveryLease
+        retry.onRecordingSaveRecovery = recorder.onRecordingSaveRecovery
+        retry.uploadKept = recorder.uploadKept
+        let recovered = await retry.recoverLeftover(recorder.drafts.leftovers().first!, on: display.id)
+        precondition(recovered == .plain && held.count == 1 && injected == 2 && automatic.isEmpty)
+        let freshID = held.first!
+        precondition(retry.hasRecoveryDraft(freshID))
+        precondition(freshID != id && retry.effectNotices.currentID == freshID)
+        await retry.openStudio(history.item(id: freshID)!, shows: false)
+        guard let window = retry.studioWindows[freshID] else { preconditionFailure("Failed to load recovered project") }
+        let exported = await window.debugExport()
+        await retry.waitForFinishing()
+        precondition(exported != nil && automatic.isEmpty && board.changeCount == before)
+        precondition(!retry.hasRecoveryDraft(freshID))
+        precondition(retry.derivativeDelivery(of: history.item(id: freshID)!) == .local)
+        window.debugCloseWithoutExporting()
+        retry.recoveryFinished(freshID)
+        held.remove(freshID)
+        retention.releaseIfUnheld(freshID)
+
+        settings.historyRetention = .oneWeek
+        plan.uploadPermit = recorder.makeUploadPermit()
+        let another = try await create()
+        let closed = await recorder.keep(another, plan: plan, displayID: display.id, writer: nil, telemetry: telemetry)
+        precondition(closed == .plain && injected == 3 && automatic.isEmpty)
+        let closedID = recorder.effectNotices.currentID!
+        await recorder.openStudio(history.item(id: closedID)!, shows: false)
+        guard let editor = recorder.studioWindows[closedID] else { preconditionFailure("Missing Studio retry window") }
+        let saved = await withCheckedContinuation { done in editor.closeIfSaved { done.resume(returning: $0) } }
+        await recorder.waitForFinishing()
+        precondition(saved && history.hasStudioMovie(history.item(id: closedID)!) && automatic.isEmpty)
+        precondition(recorder.effectNotices.currentID == nil)
+
+        plan.uploadPermit = recorder.makeUploadPermit()
+        let toSave = try await create()
+        let saveReady = await recorder.keep(toSave, plan: plan, displayID: display.id, writer: nil, telemetry: telemetry)
+        precondition(saveReady == .plain && injected == 4 && automatic.isEmpty)
+        let saveID = recorder.effectNotices.currentID!
+        var savedOriginal: URL?
+        recorder.onSaved = { savedID, url, current in
+            precondition(savedID == saveID && current)
+            savedOriginal = url
+        }
+        recorder.effectNotices.perform(.save, for: saveID)
+        let originalBytes = try Data(contentsOf: history.fileURL(for: history.item(id: saveID)!))
+        let savedBytes = try Data(contentsOf: savedOriginal!)
+        precondition(savedBytes == originalBytes && automatic.isEmpty && recorder.effectNotices.currentID == nil)
+        recorder.onSaved = nil
+
+        recorder.renderCursorMovie = normalRender
+        // Reconstructing a pointer track from its last checkpoint can produce
+        // a playable render, but it was never a complete live take.
+        let prior = Set(history.items().map(\.id))
+        plan.uploadPermit = recorder.makeUploadPermit()
+        let checkpoint = try await create()
+        let repaired = await recorder.keep(checkpoint, plan: plan, displayID: display.id, writer: nil)
+        precondition(repaired == .plain && automatic.isEmpty && board.changeCount == before)
+        let repairedEntry = history.items().first { !prior.contains($0.id) }!
+        precondition(history.hasStudioMovie(repairedEntry) && recorder.derivativeDelivery(of: repairedEntry) == .local)
+        precondition(recorder.canDeliverRecording(id: repairedEntry.id, at: history.fileURL(for: repairedEntry), notify: false))
+        plan.uploadPermit = recorder.makeUploadPermit()
+        let success = try await create()
+        let normal = await recorder.keep(success, plan: plan, displayID: display.id, writer: nil, telemetry: telemetry)
+        precondition(normal == .plain && automatic.count == 1 && board.changeCount == before)
+        precondition(history.items().contains { $0.effectiveContentRevision == automatic.first && recorder.derivativeDelivery(of: $0) == .ordinary })
+        let source = history.items().first { $0.effectiveContentRevision == automatic.first }!
+        let reused = await recorder.present(source, displayID: display.id, uploadPermit: plan.uploadPermit)
+        precondition(reused && automatic.count == 1)
+        settings.uploadAfterRecording = false
+        let disabled = recorder.makeUploadPermit()
+        settings.uploadAfterRecording = true
+        let enabledLate = await recorder.present(source, displayID: display.id, uploadPermit: disabled)
+        precondition(enabledLate && automatic.count == 1)
+        let revoked = recorder.makeUploadPermit()
+        settings.uploadAfterRecording = false
+        settings.uploadAfterRecording = true
+        let restored = await recorder.present(source, displayID: display.id, uploadPermit: revoked)
+        precondition(restored && automatic.count == 1)
+        let oldDestination = recorder.makeUploadPermit()
+        destination = testDestination()
+        let redirected = await recorder.present(source, displayID: display.id, uploadPermit: oldDestination)
+        precondition(redirected && automatic.count == 1)
+        try await checkGIFRevision(recorder, source: source, board: board)
+        precondition(automatic.count == 1 && board.changeCount == before)
+        for entry in history.items() { history.delete(entry) }
+        precondition(recorder.drafts.leftovers().isEmpty)
+        settings.historyRetention = .never
+        settings.showRecordingQuickAccess = true
+        settings.uploadAfterRecording = false
+        let oldDirectory = settings.exportDirectory
+        for failSave in [false, true] {
+            let plain = try recorder.drafts.create(.init(startedAt: .now, appName: "Private fixture"))
+            try await makeMovie(at: plain.movieURL)
+            settings.saveAfterRecording = failSave
+            if failSave { settings.exportDirectory = plain.movieURL }
+            let ordinary = RecordingCoordinator.Plan(
+                target: .display, display: display, choices: .init(output: .video), appName: nil, showsCursor: false
+            )
+            let kept = await recorder.keep(plain, plan: ordinary, displayID: display.id, writer: nil)
+            precondition(kept == .plain && held.count == 1)
+            let card = held.removeFirst()
+            precondition(recorder.hasRecoveryDraft(card) && recorder.drafts.leftovers().map(\.id) == [plain.id])
+            recorder.recoveryFinished(card)
+            retention.releaseIfUnheld(card)
+            precondition(!recorder.hasRecoveryDraft(card) && recorder.drafts.leftovers().isEmpty)
+        }
+        settings.exportDirectory = oldDirectory
+        settings.saveAfterRecording = false
+        settings.showRecordingQuickAccess = false
+        print("Failed effect, explicit original upload, quiet relaunch, Studio retry, close and ordinary success checked.")
+    }
+
+    private static func checkGIFRevision(
+        _ recorder: RecordingCoordinator, source: HistoryItem, board: NSPasteboard
+    ) async throws {
+        let history = recorder.history, sourceURL = recorder.history.fileURL(for: source)
+        let marker = history.studioURL(for: source).appending(path: StudioFiles.pendingExport)
+        let render = recorder.renderGIF
+        let settings = recorder.settings
+        let prior = (settings.copyAfterRecording, settings.saveAfterRecording)
+        settings.copyAfterRecording = true
+        settings.saveAfterRecording = true
+        defer {
+            recorder.renderGIF = render
+            settings.copyAfterRecording = prior.0
+            settings.saveAfterRecording = prior.1
+        }
+        let files = FileManager.default
+        let before = (board.changeCount, Set(history.items().map(\.id)), Set(try files.contentsOfDirectory(atPath: settings.exportDirectory.path)))
+        enum Change { case review, pending, revision }
+        for change in [Change.review, .pending, .revision] {
+            var ready: CheckedContinuation<Void, Never>?
+            var temporary: URL?
+            var reviewed = true
+            recorder.renderGIF = { movie, destination, options, progress in
+                let gif = try await render(movie, destination, options, progress)
+                temporary = gif.url
+                await withCheckedContinuation { ready = $0 }
+                return gif
+            }
+            let task = Task {
+                try await recorder.keepGIF(of: sourceURL, as: .init(), madeFrom: source, uploadPermit: recorder.makeUploadPermit(),
+                                           stillReviewed: { reviewed })
+            }
+            let deadline = ContinuousClock.now + .seconds(15)
+            while ready == nil {
+                precondition(ContinuousClock.now < deadline)
+                await Task.yield()
+            }
+            switch change {
+            case .review: reviewed = false
+            case .pending: try Data().write(to: marker, options: .withoutOverwriting)
+            case .revision:
+                let replacement = sourceURL.deletingLastPathComponent().appending(path: "\(UUID()).mp4")
+                try files.copyItem(at: sourceURL, to: replacement)
+                _ = try history.replaceStudioMovie(
+                    of: source, withFileAt: replacement, pixelWidth: source.pixelWidth, pixelHeight: source.pixelHeight,
+                    duration: source.duration!, project: history.studioMovieProject(of: source)!
+                )
+            }
+            ready?.resume()
+            do {
+                try await task.value
+                preconditionFailure("A stale GIF reached delivery")
+            } catch is CancellationError {}
+            if change == .pending { try files.removeItem(at: marker) }
+            let exported = Set(try files.contentsOfDirectory(atPath: settings.exportDirectory.path))
+            precondition(!files.fileExists(atPath: temporary!.path) && board.changeCount == before.0)
+            precondition(Set(history.items().map(\.id)) == before.1 && exported == before.2)
+        }
+        print("A stale review, pending export and replaced recording all discarded the temporary GIF before delivery.")
     }
 
     private static func replayChecks(
@@ -221,6 +766,28 @@ enum RecordingCoordinatorChecks {
             settings: settings, displays: recorder.displays, capturer: capturer, permissions: permissions,
             recordings: recorder, history: history, customShortcuts: CustomCaptureShortcutStore(defaults: defaults)
         )
+        precondition(ReplayCoordinator.microphoneAvailable("", devices: ["A"], defaultID: "A"))
+        precondition(!ReplayCoordinator.microphoneAvailable("", devices: [], defaultID: nil))
+        precondition(!ReplayCoordinator.microphoneAvailable("B", devices: ["A"], defaultID: "A"))
+        precondition(ReplayCoordinator.microphoneAvailable("B", devices: ["A", "B"], defaultID: "A"))
+        precondition(ReplayCoordinator.clipDelivery(sound: .none, microphoneMuted: false, audioStalled: false, tracks: []) == .ordinary)
+        precondition(ReplayCoordinator.clipDelivery(sound: .all, microphoneMuted: true, audioStalled: false, tracks: [.systemAudio]) == .ordinary)
+        precondition(ReplayCoordinator.clipDelivery(sound: .all, microphoneMuted: false, audioStalled: false, tracks: [.systemAudio]) == .local)
+        precondition(ReplayCoordinator.clipDelivery(sound: .microphone, microphoneMuted: false, audioStalled: true, tracks: [.microphone]) == .local)
+        precondition(ReplayCoordinator.clipDelivery(sound: .system, microphoneMuted: false, audioStalled: false, tracks: []) == .local)
+        let previousSound = settings.replaySound
+        let previousMute = settings.replayMicrophoneMuted
+        for sound in [ReplaySound.all, .microphone, .system, .none] {
+            settings.replaySound = sound
+            let survived = replay.debugStartSurvives(on: display) {
+                replay.toggleMicrophoneMute()
+                replay.toggleMicrophoneMute()
+            }
+            precondition(settings.replayMicrophoneMuted == previousMute && survived == !sound.keepsMicrophone)
+            precondition(replay.debugStartSurvives(on: display, changes: {}))
+        }
+        settings.replaySound = previousSound
+        print("A mute cycle withdrew only pending Replay starts that could have buffered microphone audio.")
         // An asleep coordinator can reconcile an armed preference without accessing any capture device.
         replay.pauseForSleep()
         for armed in [true, false] {
@@ -321,6 +888,85 @@ enum RecordingCoordinatorChecks {
         print("Demo timers and clipboard suppression stay with their recording across overlaps and restarts.")
     }
 
+    private static func checkStopDuringStartup(_ recorder: RecordingCoordinator) {
+        for output in [RecordingOutput.video, .audio] {
+            let plan = RecordingCoordinator.Plan(
+                target: .display, display: display, choices: .init(output: output, systemAudio: true),
+                appName: nil, showsCursor: false
+            )
+            recorder.phase = .starting(plan, stops: false)
+            precondition(!recorder.cancelStoppedStartup())
+            if output == .audio { recorder.recordAudio() } else { recorder.recordScreen() }
+            precondition(recorder.cancelStoppedStartup() && !recorder.isRecording)
+
+            recorder.phase = .starting(plan, stops: false)
+            var calls = 0
+            recorder.stopStartingStream = { calls += 1 }
+            recorder.stop()
+            recorder.stop()
+            precondition(calls == 1 && recorder.isRecording)
+            recorder.stopStartingStream = nil
+            recorder.phase = .idle
+        }
+        print("Stop cancels pending screen and sound setup and fixes a starting stream’s cutoff exactly once.")
+    }
+
+    private static func checkRestartPermissions() {
+        for microphone in [false, true] {
+            for keys in [false, true] {
+                var plan = RecordingCoordinator.Plan(
+                    target: .display, display: display, choices: .init(output: .video, microphone: microphone, showsKeystrokes: keys),
+                    appName: nil, showsCursor: false
+                )
+                // The first restart still lacks permission. The next one may use the original selection.
+                for allowed in [false, false, true] {
+                    plan.beginTake()
+                    precondition(plan.choices.microphone == microphone && plan.choices.showsKeystrokes == keys)
+                    var checkedKeys = false
+                    func checkMonitoring() -> Bool { checkedKeys = true; return allowed }
+                    plan.applyInputPermissions(microphoneAllowed: allowed, monitoringAllowed: checkMonitoring())
+                    precondition(checkedKeys == keys)
+                    precondition(plan.choices.microphone == (microphone && allowed))
+                    precondition(plan.choices.showsKeystrokes == (keys && allowed))
+                    precondition(plan.delivery == (!allowed && (microphone || keys) ? .local : .ordinary))
+                }
+            }
+        }
+        let window = WindowTarget(id: 55, frame: frame, ownerName: "Fixture", title: nil)
+        var restricted = RecordingCoordinator.Plan(
+            target: .window(window), display: display, choices: .init(output: .video, showsKeystrokes: true),
+            appName: nil, showsCursor: false
+        )
+        restricted.beginTake()
+        precondition(!restricted.choices.showsKeystrokes)
+        var studio = RecordingCoordinator.Plan(
+            target: .window(window), display: display, choices: .init(output: .studio, showsKeystrokes: true),
+            appName: nil, showsCursor: false
+        )
+        studio.applyInputPermissions(microphoneAllowed: true, monitoringAllowed: false)
+        precondition(studio.delivery == .local && !studio.wantsStudioKeys(keepForStudio: true))
+        studio.beginTake()
+        studio.applyInputPermissions(microphoneAllowed: true, monitoringAllowed: true)
+        precondition(studio.delivery == .ordinary && studio.wantsStudioKeys(keepForStudio: false))
+        var live = syntheticTelemetry()
+        precondition(!studio.hasCompleteEffects(for: .studio, live: live, checkpoint: nil))
+        // No key presses with a healthy monitor is a complete take.
+        live.keystrokeMode = .shortcuts
+        precondition(studio.hasCompleteEffects(for: .studio, live: live, checkpoint: nil))
+        studio.choices.camera = true
+        live.cameraFailed = true
+        let checkpoint = StudioDraftTelemetry(
+            telemetry: live, isRetimed: true, movieStart: 0, cameraStart: 0, cameraWanted: true,
+            showsClicks: false, showsKeystrokes: true
+        )
+        let repaired = checkpoint.resolvedTelemetry(movieDuration: 1, hasCameraFile: true)
+        precondition(repaired.camera != nil && repaired.cameraFailed != true)
+        precondition(!studio.hasCompleteEffects(for: .studio, live: live, checkpoint: nil))
+        precondition(!studio.hasCompleteEffects(for: .studio, live: nil, checkpoint: checkpoint))
+        precondition(studio.hasCompleteEffects(for: .studio, live: repaired, checkpoint: nil))
+        print("Restart rechecks only the requested microphone and keystrokes after permission changes.")
+    }
+
     private static func syntheticTelemetry() -> StudioTelemetry {
         let window = WindowTarget(id: 55, frame: frame, ownerName: "Fixture", title: nil, pid: 15)
         func plan(_ target: RecordingTarget, _ choices: RecordingChoices) -> RecordingCoordinator.Plan {
@@ -363,6 +1009,77 @@ enum RecordingCoordinatorChecks {
             try file.write(from: samples)
         }
         try FileManager.default.moveItem(at: temporary, to: url)
+    }
+
+    /// Exercise actual audio finishing with private synthetic input. The
+    /// destination is only a value for permit checks. No network client exists.
+    private static func checkVoiceAndInterruptedDelivery(_ recorder: RecordingCoordinator, board: NSPasteboard) async throws {
+        typealias Delivery = RecordingCoordinator.Delivery
+        let partial: [RecordingCoordinator.Interruption] = [
+            .streamStopped(stoppedAt: .seconds(1), reason: "Fixture"),
+            .writerFailed(stoppedAt: .seconds(2), writtenDuration: .seconds(1)),
+            .lowDiskSpace(stoppedAt: .seconds(1))
+        ]
+        for reason in partial {
+            precondition(Delivery.ordinary.finishing(voiceFailed: false, interruption: reason, salvaged: false) == .local)
+            precondition(Delivery.quiet.finishing(voiceFailed: true, interruption: reason, salvaged: true) == .quiet)
+        }
+        let limit = RecordingCoordinator.Interruption.reachedSizeLimit(stoppedAt: .seconds(1), targetBytes: 5_000_000)
+        precondition(Delivery.ordinary.finishing(voiceFailed: false, interruption: limit, salvaged: false) == .ordinary)
+        precondition(Delivery.ordinary.finishing(voiceFailed: true, interruption: limit, salvaged: false) == .local)
+        precondition(Delivery.ordinary.finishing(voiceFailed: false, interruption: limit, salvaged: true) == .local)
+        let settings = recorder.settings
+        settings.uploadAfterRecording = true
+        settings.copyAfterRecording = false
+        settings.showRecordingQuickAccess = false
+        settings.saveAfterRecording = false
+        let destination = testDestination()
+        recorder.originalUploadDestination = { destination }
+        let changeCount = board.changeCount
+        var uploads: [UUID] = []
+        recorder.uploadKept = { entry, _, valid in precondition(valid()); uploads.append(entry.id) }
+        var recovered: UUID?
+        recorder.onRecordingSaveRecovery = { recovered = $0.id }
+        enum Scenario { case failure, missing, salvage, successful }
+        for scenario in [Scenario.failure, .missing, .salvage, .successful] {
+            settings.historyRetention = scenario == .successful ? .oneWeek : .never
+            recovered = nil
+            var attempts = 0
+            recorder.isolateRecordingVoice = { _, scratch in
+                attempts += 1
+                switch scenario {
+                case .failure:
+                    try Data([1]).write(to: scratch, options: .withoutOverwriting)
+                    throw VoiceIsolation.IsolationError.renderingFailed("Synthetic failure")
+                case .missing: return .noMicrophone
+                case .salvage, .successful: return .alreadyIsolated
+                }
+            }
+            let draft = try recorder.drafts.create(.init(
+                startedAt: .now, appName: "Private voice fixture", output: .audio, isolatesVoice: true
+            ))
+            try makeSilentAudio(at: draft.movieURL)
+            var plan = RecordingCoordinator.Plan(
+                target: .display, display: display, choices: .init(output: .audio, microphone: true), appName: nil, showsCursor: false
+            )
+            plan.uploadPermit = recorder.makeUploadPermit()
+            precondition(plan.uploadPermit != nil)
+            let kept = await recorder.keep(draft, plan: plan, displayID: display.id, writer: nil, salvaged: scenario == .salvage)
+            precondition(kept == .plain && attempts == 1 && board.changeCount == changeCount)
+            precondition(!FileManager.default.fileExists(atPath: draft.voiceURL.path))
+            if scenario == .successful {
+                precondition(uploads.count == 1 && recovered == nil)
+            } else {
+                guard let id = recovered, let entry = recorder.history.item(id: id) else {
+                    preconditionFailure("A local-only recording lost its recovery card")
+                }
+                precondition(uploads.isEmpty && recorder.hasRecoveryDraft(id))
+                precondition(FileManager.default.isReadableFile(atPath: recorder.history.fileURL(for: entry).path))
+                recorder.recoveryFinished(id)
+                recorder.history.delete(entry)
+            }
+        }
+        print("Voice Isolation failures, missing microphone tracks and interrupted recordings stayed local. A normal result uploaded once.")
     }
 
     private static func makeMovie(at url: URL) async throws {

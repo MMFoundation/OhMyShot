@@ -35,6 +35,40 @@
         }
       }
     },
+    "%@ allowed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permiso concedido para %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accès autorisé pour %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を許可済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允许%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允許%@"
+          }
+        }
+      }
+    },
     "%@ available to save" : {
       "localizations" : {
         "es" : {
@@ -1093,6 +1127,7 @@
       }
     },
     "%@ — Keeping Last 15 Seconds" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -2713,6 +2748,7 @@
       }
     },
     "A little more powerful." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -2879,6 +2915,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以 2× 擷取的截圖在離開 App 時會縮小為其點數大小。剪貼簿上的圖片也會照此處理。"
+          }
+        }
+      }
+    },
+    "A shorter buffer will discard older footage. Cancel and save a clip first to keep it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al acortar el búfer se perderá el vídeo más antiguo. Para conservarlo, cancela y guarda un clip primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réduire la mémoire tampon supprimera les images les plus anciennes. Pour les conserver, annulez et enregistrez d’abord un extrait."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッファを短くすると古い映像が失われます。残すにはキャンセルして先にクリップを保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩短缓存时长会丢弃较早的画面。如需保留，请取消并先保存片段。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "縮短暫存時間會捨棄較早的畫面。如需保留，請取消並先儲存片段。"
           }
         }
       }
@@ -4352,6 +4422,40 @@
         }
       }
     },
+    "After the download, this Mac translates the current text offline. New translations use the service selected in Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tras la descarga, este Mac traducirá el texto actual sin conexión. Las traducciones nuevas usarán el servicio elegido en Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Après le téléchargement, ce Mac traduira le texte actuel hors ligne. Les traductions suivantes utiliseront le service choisi dans les réglages."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード後、現在のテキストはこのMacでオフラインで翻訳されます。次の翻訳からは設定で選択したサービスを使います。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载完成后，这台 Mac 会离线翻译当前文本。之后的新翻译将使用“设置”中选择的服务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載完成後，這台 Mac 會離線翻譯目前的文字。之後的新翻譯將使用「設定」中選取的服務。"
+          }
+        }
+      }
+    },
     "After upload" : {
       "localizations" : {
         "es" : {
@@ -4862,6 +4966,40 @@
         }
       }
     },
+    "Allow Microphone…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir el micrófono…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser le micro…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクを許可…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许使用麦克风…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許使用麥克風…"
+          }
+        }
+      }
+    },
     "Allow Screen Recording" : {
       "localizations" : {
         "es" : {
@@ -4892,6 +5030,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許螢幕錄製"
+          }
+        }
+      }
+    },
+    "Allow Screen Recording in System Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite la grabación de pantalla en Ajustes del Sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez l’enregistrement de l’écran dans Réglages Système."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム設定で画面収録を許可してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“系统设置”中允许录制屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在「系統設定」中允許錄製螢幕。"
           }
         }
       }
@@ -12803,6 +12975,74 @@
         }
       }
     },
+    "Computer Audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio del ordenador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio de l’ordinateur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータの音声"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑声音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電腦音訊"
+          }
+        }
+      }
+    },
+    "Computer audio unavailable" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio del ordenador no disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio de l’ordinateur indisponible"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータの音声を使用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑声音不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電腦音訊無法使用"
+          }
+        }
+      }
+    },
     "Conflicts with macOS Screenshots (%@)" : {
       "localizations" : {
         "es" : {
@@ -13272,6 +13512,7 @@
       }
     },
     "Copied Text" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -13306,6 +13547,7 @@
       }
     },
     "Copied text" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -13511,6 +13753,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝 %lld 個項目"
+          }
+        }
+      }
+    },
+    "Copy Again" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a copiar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier à nouveau"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再コピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新拷貝"
           }
         }
       }
@@ -14196,6 +14472,40 @@
         }
       }
     },
+    "Copy Preview" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar vista previa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier l’aperçu"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューをコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制预览内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝預覽內容"
+          }
+        }
+      }
+    },
     "Copy RGB" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -14261,6 +14571,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "複製回放"
+          }
+        }
+      }
+    },
+    "Copy Selection" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar selección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier la sélection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択範囲をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制所选内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝所選內容"
           }
         }
       }
@@ -14984,6 +15328,40 @@
         }
       }
     },
+    "Copy the full text, including the part beyond this preview." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia todo el texto, incluida la parte que queda fuera de esta vista previa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier le texte intégral, y compris la partie absente de l’aperçu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューに表示されていない部分も含め、全文をコピーします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制全部文本，包括预览中未显示的部分。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝全部文字，包括預覽中未顯示的部分。"
+          }
+        }
+      }
+    },
     "Copy the recording (⌘C)" : {
       "localizations" : {
         "es" : {
@@ -15218,6 +15596,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法移到垃圾桶"
+          }
+        }
+      }
+    },
+    "Couldn’t capture the selection" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo capturar la selección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de capturer la sélection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択範囲をキャプチャできませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法截取所选区域"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法擷取所選範圍"
           }
         }
       }
@@ -15833,6 +16245,40 @@
         }
       }
     },
+    "Couldn’t show the overlay. You can copy the translation." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo superponer la traducción. Puedes copiarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de superposer la traduction. Vous pouvez la copier."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訳文を重ねて表示できませんでした。訳文はコピーできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法叠加显示译文。你仍可拷贝译文。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法疊加顯示譯文。你仍可拷貝譯文。"
+          }
+        }
+      }
+    },
     "Couldn’t translate" : {
       "localizations" : {
         "es" : {
@@ -16419,6 +16865,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前時間"
+          }
+        }
+      }
+    },
+    "Current filters: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtros actuales: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtres actuels : %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のフィルタ：%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前筛选条件：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前的篩選條件：%@"
           }
         }
       }
@@ -17547,6 +18027,74 @@
         }
       }
     },
+    "Delete Capture and Saved Copy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar captura y copia guardada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la capture et sa copie enregistrée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと保存済みコピーを削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除捕捉内容及已保存的副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除擷取項目與已儲存的副本"
+          }
+        }
+      }
+    },
+    "Delete Capture and “%@”" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar la captura y «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la capture et « %@ »"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと「%@」を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除捕捉内容和“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除擷取項目與「%@」"
+          }
+        }
+      }
+    },
     "Delete Group" : {
       "localizations" : {
         "es" : {
@@ -17819,6 +18367,40 @@
         }
       }
     },
+    "Delete and Quit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar y salir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer et quitter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除して終了"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除并退出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除並結束"
+          }
+        }
+      }
+    },
     "Delete captures immediately" : {
       "localizations" : {
         "es" : {
@@ -18087,6 +18669,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已刪除 %lld 個擷取內容"
+          }
+        }
+      }
+    },
+    "Deleted capture and “%@”" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminaron la captura y «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture et « %@ » supprimés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと「%@」を削除しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已删除捕捉内容和“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已刪除擷取項目與「%@」"
           }
         }
       }
@@ -18539,6 +19155,40 @@
         }
       }
     },
+    "Discard" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄"
+          }
+        }
+      }
+    },
     "Discard Edits" : {
       "localizations" : {
         "es" : {
@@ -18569,6 +19219,176 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "捨棄更動"
+          }
+        }
+      }
+    },
+    "Discard and Continue" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar y continuar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer et continuer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄して続ける"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃并继续"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄並繼續"
+          }
+        }
+      }
+    },
+    "Discard the only copies of these recordings?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar las únicas copias de estas grabaciones?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer les seules copies de ces enregistrements ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらの収録の唯一のコピーを破棄しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃这些录制内容仅有的副本？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要捨棄這些錄製內容僅有的副本嗎？"
+          }
+        }
+      }
+    },
+    "Discard the only copy of this recording?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar la única copia de esta grabación?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la seule copie de cet enregistrement ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この収録の唯一のコピーを破棄しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃这段录制内容的唯一副本？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要捨棄這段錄製內容的唯一副本嗎？"
+          }
+        }
+      }
+    },
+    "Discard the only copy?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar la única copia?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la seule copie ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唯一のコピーを破棄しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃唯一的副本？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要捨棄唯一的副本嗎？"
+          }
+        }
+      }
+    },
+    "Discard unsaved replay?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar la repetición sin guardar?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la relecture non enregistrée ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存のリプレイを破棄しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃未保存的回放？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄未儲存的重播？"
           }
         }
       }
@@ -19116,6 +19936,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載"
+          }
+        }
+      }
+    },
+    "Download %@ → %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Download %1$@ → %2$@…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar %1$@ → %2$@…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Télécharger %1$@ → %2$@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@をダウンロード…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载%1$@ → %2$@语言包…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載%1$@ → %2$@語言套件…"
           }
         }
       }
@@ -21821,6 +22681,7 @@
       }
     },
     "Finish or cancel trimming first." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -21850,6 +22711,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先完成或取消修剪。"
+          }
+        }
+      }
+    },
+    "Finish pending deletions and quit?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Completar las eliminaciones pendientes y salir?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminer les suppressions en attente et quitter ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留中の削除を完了して終了しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成待处理的删除操作并退出？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要完成待處理的刪除操作並結束嗎？"
           }
         }
       }
@@ -24534,6 +25429,40 @@
         }
       }
     },
+    "Hide All Pins" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar todos los elementos fijados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer tous les éléments épinglés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのピンを非表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏所有贴图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏所有釘選項目"
+          }
+        }
+      }
+    },
     "Hide Group" : {
       "localizations" : {
         "es" : {
@@ -25624,6 +26553,40 @@
         }
       }
     },
+    "If another action uses the shortcut, you can reassign it or keep the current binding." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si otra acción usa el atajo, puedes reasignarlo o mantener la asignación actual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si une autre action utilise ce raccourci, vous pouvez le réattribuer ou conserver l’attribution actuelle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別の操作がこのショートカットを使用している場合は、割り当てを変更するか、そのままにするかを選べます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果其他操作已使用这个快捷键，你可以重新分配，也可以保留原设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果其他動作已使用這個快速鍵，你可以重新指派，也可以保留原設定。"
+          }
+        }
+      }
+    },
     "If captures come out blank, relaunch once." : {
       "localizations" : {
         "es" : {
@@ -25694,6 +26657,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "若 macOS 提示，請選擇「結束並重新打開」。導覽會從中斷處繼續。"
+          }
+        }
+      }
+    },
+    "If you’ve enabled access but it still doesn’t work, relaunch OhMyShot." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si ya has concedido el permiso y sigue sin funcionar, reinicia OhMyShot."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si l’accès ne fonctionne toujours pas après autorisation, relancez OhMyShot."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセスを許可しても動作しない場合は、OhMyShot を再起動してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果已允许访问但仍无法使用，请重新启动 OhMyShot。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果已允許取用但仍無法使用，請重新啟動 OhMyShot。"
           }
         }
       }
@@ -26041,6 +27038,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在鍵盤設定中打開「鍵盤快速鍵」，然後選擇「截圖」。"
+          }
+        }
+      }
+    },
+    "In Mark Up, ⇧⌘B toggles the background when a preset is available. Choose another shortcut to use this action there." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Marcación, ⇧⌘B muestra u oculta el fondo si hay un preajuste disponible. Elige otro atajo para usar esta acción allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans Annotation, ⇧⌘B affiche ou masque l’arrière-plan si un préréglage est disponible. Choisissez un autre raccourci pour y utiliser cette action."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マークアップでは、プリセットがある場合に ⇧⌘B で背景の表示を切り替えます。この操作をマークアップでも使うには、別のショートカットを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地标注时，如果有可用的背景预设，⇧⌘B 会切换背景。要在此使用这项操作，请选择其他快捷键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就地標示時，如果有可用的背景預設，⇧⌘B 會切換背景。若要在此使用這項動作，請選擇其他快速鍵。"
           }
         }
       }
@@ -26495,6 +27526,40 @@
         }
       }
     },
+    "Installed version %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versión %@ instalada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version %@ installée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール済みのバージョン %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装版本 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝版本 %@"
+          }
+        }
+      }
+    },
     "Installed · %@ · %@" : {
       "localizations" : {
         "en" : {
@@ -26604,6 +27669,7 @@
       }
     },
     "It goes at %lld%% of its size." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -26638,6 +27704,7 @@
       }
     },
     "It goes in %lld pieces, at %lld%% of its size." : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -26678,6 +27745,7 @@
       }
     },
     "It goes in %lld pieces." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -28127,6 +29195,7 @@
       }
     },
     "Keys chosen for one action are taken from any other that had them." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -28297,6 +29366,7 @@
       }
     },
     "Language Pack Needed" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -29829,6 +30899,7 @@
       }
     },
     "Made for your next great capture." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -30747,6 +31818,40 @@
         }
       }
     },
+    "Microphone access is off" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acceso al micrófono desactivado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accès au micro désactivé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクへのアクセスがオフです"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风权限已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風權限已關閉"
+          }
+        }
+      }
+    },
     "Microphone access is off, so this recording has no microphone sound. Turn on OhMyShot in System Settings › Privacy & Security › Microphone." : {
       "localizations" : {
         "es" : {
@@ -30811,6 +31916,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "麥克風音量"
+          }
+        }
+      }
+    },
+    "Microphone muted" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono silenciado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micro coupé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクは消音中です"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风已静音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風已靜音"
+          }
+        }
+      }
+    },
+    "Microphone unavailable" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono no disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micro indisponible"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクを使用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麦克风不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "麥克風無法使用"
           }
         }
       }
@@ -31361,6 +32534,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部丟到垃圾桶"
+          }
+        }
+      }
+    },
+    "Move Capture and Saved Copy to Trash" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trasladar captura y copia guardada a la papelera"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placer la capture et sa copie enregistrée dans la corbeille"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと保存済みコピーをゴミ箱に入れる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将捕捉内容及已保存的副本移到废纸篓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將擷取項目與已儲存的副本移到垃圾桶"
+          }
+        }
+      }
+    },
+    "Move Capture and “%@” to Trash" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trasladar la captura y «%@» a la papelera"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placer la capture et « %@ » dans la corbeille"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと「%@」をゴミ箱に入れる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将捕捉内容和“%@”移到废纸篓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將擷取項目與「%@」移到垃圾桶"
           }
         }
       }
@@ -32042,6 +33283,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已將 %lld 個擷取內容丟到垃圾桶"
+          }
+        }
+      }
+    },
+    "Moved capture and “%@” to Trash" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se trasladaron la captura y «%@» a la papelera"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture et « %@ » placés dans la corbeille"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャと「%@」をゴミ箱に入れました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将捕捉内容和“%@”移到废纸篓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已將擷取項目與「%@」移到垃圾桶"
           }
         }
       }
@@ -34820,6 +36095,40 @@
         }
       }
     },
+    "Open System Settings for %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir Ajustes del Sistema para %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir Réglages Système pour %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム設定で「%@」を開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在系统设置中打开“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「系統設定」中開啟「%@」"
+          }
+        }
+      }
+    },
     "Open System Settings…" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -35502,6 +36811,7 @@
       }
     },
     "Or from any app:" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -37197,6 +38507,40 @@
         }
       }
     },
+    "Pins to close, including hidden pins: %lld. Hide all pins to keep their contents and positions." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cerrarán %lld elementos fijados, incluidos los ocultos. Ocúltalos todos para conservar su contenido y posición."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre d’éléments épinglés à fermer, y compris ceux masqués : %lld. Masquez-les tous pour conserver leur contenu et leur position."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非表示のピンを含め、%lld個のピンを閉じます。すべて非表示にすれば、内容と位置を保てます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将关闭 %lld 张贴图，包括隐藏的贴图。隐藏所有贴图可保留其内容和位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將關閉 %lld 個釘選項目，包含已隱藏的項目。隱藏所有釘選項目可保留其內容與位置。"
+          }
+        }
+      }
+    },
     "Pixels" : {
       "localizations" : {
         "es" : {
@@ -37611,6 +38955,40 @@
         }
       }
     },
+    "Practice screenshot ready. Automatic upload was skipped." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captura de práctica lista. No se ha subido automáticamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture d’essai prête. L’envoi automatique a été ignoré."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "練習用のスクリーンショットを撮りました。自動アップロードは行いませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "练习截图已完成，未自动上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "練習截圖已完成，未自動上傳。"
+          }
+        }
+      }
+    },
     "Preparing text recognition…" : {
       "localizations" : {
         "es" : {
@@ -37951,6 +39329,74 @@
         }
       }
     },
+    "Preview only" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo vista previa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçu partiel"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューのみ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅預覽"
+          }
+        }
+      }
+    },
+    "Preview only · Copy All Text" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista parcial · Copiar todo el texto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçu partiel · Tout copier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューのみ · 全文をコピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅预览 · 复制全部文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅預覽 · 拷貝全部文字"
+          }
+        }
+      }
+    },
     "Previous Selection" : {
       "localizations" : {
         "es" : {
@@ -38254,6 +39700,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "將儲存桶放在路徑中（host/bucket/file），而非主機名稱中（bucket.host/file）。大多數自架服務及 127.0.0.1 之類的位址都需要此選項；除非服務另有說明，否則請保持開啟。"
+          }
+        }
+      }
+    },
+    "Putting the file back from the Trash won’t restore its marks or text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si recuperas el archivo de la papelera, no se restaurarán las anotaciones ni el texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La restauration du fichier depuis la corbeille ne rétablira ni les annotations ni le texte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱からファイルを戻しても、注釈やテキストは復元されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从废纸篓放回文件无法恢复其标注或文本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從垃圾桶放回檔案無法復原其標註或文字。"
           }
         }
       }
@@ -38628,6 +40108,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "結束 %@"
+          }
+        }
+      }
+    },
+    "Quitting ends Undo. Captures or editable originals that can’t be restored: %lld." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir ya no podrás deshacer la acción. Capturas u originales editables que no se podrán recuperar: %lld."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitter empêchera toute annulation. Captures ou originaux modifiables irrécupérables : %lld."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了すると取り消せなくなります。復元できないキャプチャまたは編集可能なオリジナルは%lld件あります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出后无法撤销。有 %lld 项捕捉内容或可编辑的原件将无法恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束後無法還原操作。有 %lld 個擷取項目或可編輯的原始檔將無法復原。"
           }
         }
       }
@@ -39433,6 +40947,74 @@
         }
       }
     },
+    "Reassign" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reasignar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réattribuer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "割り当てを変更"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新分配"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新指派"
+          }
+        }
+      }
+    },
+    "Reassign %@?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Reasignar %@?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réattribuer %@ ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の割り当てを変更しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要重新分配 %@ 吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要重新指派 %@ 嗎？"
+          }
+        }
+      }
+    },
     "Recent uploads" : {
       "localizations" : {
         "es" : {
@@ -40227,6 +41809,40 @@
         }
       }
     },
+    "Recording with this microphone will restart Instant Replay. Cancel and save a clip first to keep the current footage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar con este micrófono reiniciará la repetición instantánea. Para conservar el vídeo actual, cancela y guarda un clip primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrer avec ce micro redémarrera la relecture instantanée. Pour conserver les images actuelles, annulez et enregistrez d’abord un extrait."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このマイクで録画するとインスタントリプレイが再起動します。現在の映像を残すにはキャンセルして先にクリップを保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用此麦克风录制会重启即时回放。如需保留当前画面，请取消并先保存片段。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用此麥克風錄製會重新啟動即時重播。如需保留目前的畫面，請取消並先儲存片段。"
+          }
+        }
+      }
+    },
     "Recording, %@" : {
       "localizations" : {
         "es" : {
@@ -40926,7 +42542,42 @@
         }
       }
     },
+    "Relaunch OhMyShot for %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar OhMyShot para %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relancer OhMyShot pour %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を反映するために OhMyShot を再起動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新启动 OhMyShot 以应用“%@”权限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新啟動 OhMyShot 以套用「%@」權限"
+          }
+        }
+      }
+    },
     "Relaunch required after allowing Input Monitoring." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -41878,6 +43529,74 @@
         }
       }
     },
+    "Replay isn’t buffering. Allow Screen Recording in System Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La repetición no está almacenando vídeo. Permite la grabación de pantalla en Ajustes del Sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La relecture ne met aucune vidéo en mémoire tampon. Autorisez l’enregistrement de l’écran dans Réglages Système."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リプレイは映像を保存していません。システム設定で画面収録を許可してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回放未在缓存画面。请在系统设置中允许录屏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重播未在暫存畫面。請在系統設定中允許螢幕錄製。"
+          }
+        }
+      }
+    },
+    "Replay isn’t buffering. Microphone access is required for the selected audio." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La repetición no está almacenando vídeo. El audio seleccionado requiere acceso al micrófono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La relecture ne met aucune vidéo en mémoire tampon. L’audio sélectionné nécessite l’accès au micro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リプレイは映像を保存していません。選択した音声にはマイクへのアクセスが必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回放未在缓存画面。所选音频需要麦克风权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重播未在暫存畫面。所選音訊需要麥克風權限。"
+          }
+        }
+      }
+    },
     "Replay paused" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -42424,6 +44143,7 @@
       }
     },
     "Restart" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -45804,6 +47524,7 @@
       }
     },
     "SEARCH_KEYWORDS_MENU_BAR_BASIC" : {
+      "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -47736,6 +49457,40 @@
         }
       }
     },
+    "Save Again" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a guardar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réenregistrer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再保存"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新保存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新儲存"
+          }
+        }
+      }
+    },
     "Save All" : {
       "localizations" : {
         "es" : {
@@ -48005,6 +49760,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存並關閉"
+          }
+        }
+      }
+    },
+    "Save the recording before closing its recovery card to keep it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para conservar la grabación, guárdala antes de cerrar la tarjeta de recuperación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour conserver l’enregistrement, enregistrez-le avant de fermer la fiche de récupération."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収録を残すには、復元カードを閉じる前に保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需保留录制内容，请先保存再关闭恢复卡片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需保留錄製內容，請先儲存再關閉復原卡片。"
           }
         }
       }
@@ -48702,6 +50491,40 @@
         }
       }
     },
+    "Screenshot wasn’t copied" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha copiado la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La capture n’a pas été copiée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショットをコピーできませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能复制截图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能拷貝截圖"
+          }
+        }
+      }
+    },
     "Screenshot, %lld by %lld pixels" : {
       "localizations" : {
         "en" : {
@@ -48980,6 +50803,40 @@
         }
       }
     },
+    "Search couldn’t finish" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se completó la búsqueda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche n’a pas abouti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索を完了できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索未能完成"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法完成搜尋"
+          }
+        }
+      }
+    },
     "Searchable text" : {
       "localizations" : {
         "es" : {
@@ -49180,6 +51037,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇區域…"
+          }
+        }
+      }
+    },
+    "Select Preview" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionar vista previa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionner l’aperçu"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューを選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择预览内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取預覽內容"
           }
         }
       }
@@ -49565,6 +51456,7 @@
       }
     },
     "Sends this picture to %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -50600,6 +52492,7 @@
       }
     },
     "Show Movie Inspector (⌘I)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -52346,6 +54239,40 @@
         }
       }
     },
+    "Some pins can’t be restored after closing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algunos elementos fijados no se podrán restaurar al cerrarlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certains éléments épinglés ne pourront pas être restaurés une fois fermés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のピンは閉じると復元できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分贴图关闭后无法恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分釘選項目關閉後無法復原。"
+          }
+        }
+      }
+    },
     "Sound" : {
       "localizations" : {
         "es" : {
@@ -52997,6 +54924,7 @@
       }
     },
     "Stop" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -54897,6 +56825,74 @@
         }
       }
     },
+    "The capture changed. Nothing was deleted." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La captura ha cambiado. No se eliminó nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La capture a changé. Rien n’a été supprimé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャが変更されました。何も削除されていません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捕捉内容已更改。未删除任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取項目已變更。未刪除任何內容。"
+          }
+        }
+      }
+    },
+    "The capture’s file is missing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encuentra el archivo de la captura."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le fichier de la capture est introuvable."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャのファイルが見つかりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到捕捉文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到擷取檔案。"
+          }
+        }
+      }
+    },
     "The clipboard changed. No text was copied." : {
       "localizations" : {
         "es" : {
@@ -54966,6 +56962,7 @@
       }
     },
     "The download lets this Mac translate offline. If a translation service is selected, OhMyShot tries it first, including when you retry." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -55476,6 +57473,108 @@
         }
       }
     },
+    "The results changed. Review the captures and try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los resultados han cambiado. Revisa las capturas e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les résultats ont changé. Vérifiez les captures et réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索結果が変わりました。キャプチャを確認してやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结果已更改。请检查捕捉内容后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結果已變更。請檢查擷取項目後再試一次。"
+          }
+        }
+      }
+    },
+    "The saved copy moved or changed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copia guardada se ha movido o modificado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copie enregistrée a été déplacée ou modifiée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存したコピーが移動または変更されました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存的副本已被移动或更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存的副本已移動或變更。"
+          }
+        }
+      }
+    },
+    "The selected audio requires microphone access." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La fuente de audio elegida requiere acceso al micrófono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La source audio choisie nécessite l’accès au micro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した音源にはマイクへのアクセスが必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选音源需要使用麦克风。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選音源需要使用麥克風。"
+          }
+        }
+      }
+    },
     "The selection stays highlighted while its text is read, breathes slowly when that takes a while, and fades once the text is copied. Turn this off to keep it still and have it go as soon as the text is copied or none is found. With Reduce Motion on, it keeps still either way." : {
       "localizations" : {
         "es" : {
@@ -55714,6 +57813,40 @@
         }
       }
     },
+    "This also removes “%@”." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminará «%@»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » sera également supprimé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」も削除されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时也会移除“%@”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時也會移除「%@」。"
+          }
+        }
+      }
+    },
     "This approves every script and command-line tool that sends OhMyShot commands, not just the last request. They can take screenshots, open files, and upload captures to your configured storage. You can remove this approval in Settings › Automation." : {
       "localizations" : {
         "es" : {
@@ -55778,6 +57911,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此擷取內容有標註或背景，它們會保持原樣。"
+          }
+        }
+      }
+    },
+    "This change will clear the replay buffer. Cancel and save a clip first to keep the current footage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este cambio vaciará el búfer de repetición. Para conservar el vídeo actual, cancela y guarda un clip primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce changement effacera la mémoire tampon de relecture. Pour conserver les images actuelles, annulez et enregistrez d’abord un extrait."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この変更によりリプレイのバッファが消去されます。現在の映像を残すにはキャンセルして先にクリップを保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此更改将清空回放缓存。如需保留当前画面，请取消并先保存片段。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此變更將清空重播暫存。如需保留目前的畫面，請取消並先儲存片段。"
           }
         }
       }
@@ -56046,6 +58213,108 @@
         }
       }
     },
+    "This permanently removes the capture, its marks and its text." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán permanentemente la captura, las anotaciones y el texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La capture, ses annotations et son texte seront définitivement supprimés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャプチャとその注釈およびテキストが完全に削除されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捕捉内容及其标注和文本都将被永久删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取項目及其標註和文字都將被永久刪除。"
+          }
+        }
+      }
+    },
+    "This pin can’t be restored after closing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este elemento fijado no se podrá restaurar al cerrarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet élément épinglé ne pourra pas être restauré une fois fermé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このピンは閉じると復元できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此贴图关闭后无法恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此釘選項目關閉後無法復原。"
+          }
+        }
+      }
+    },
+    "This practice screenshot won’t upload automatically." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta captura de práctica no se subirá automáticamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette capture d’essai ne sera pas envoyée automatiquement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この練習用スクリーンショットは自動でアップロードされません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这张练习截图不会自动上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這張練習截圖不會自動上傳。"
+          }
+        }
+      }
+    },
     "This removes all saved links and remote deletion records from OhMyShot. Uploaded files stay on your storage, and you won’t be able to delete them from here." : {
       "localizations" : {
         "es" : {
@@ -56178,6 +58447,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此快速鍵沒有任何輸出。請開啟「拷貝」或「儲存」等動作以保留擷取項目。"
+          }
+        }
+      }
+    },
+    "This shortcut is assigned to “%@”. Reassigning it removes it from that action." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este atajo está asignado a «%@». Si lo reasignas, dejará de activar esa acción."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce raccourci est attribué à « %@ ». Si vous le réattribuez, cette action perdra son raccourci."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このショートカットは「%@」に割り当てられています。変更すると、その操作には使えなくなります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此快捷键已分配给“%@”。重新分配后，原操作将不再使用此快捷键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此快速鍵已指派給「%@」。重新指派後，原動作將不再使用此快速鍵。"
           }
         }
       }
@@ -57970,6 +60273,7 @@
       }
     },
     "Trim the start and end" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -58101,6 +60405,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請嘗試更大的區域，或對比更高的文字。"
+          }
+        }
+      }
+    },
+    "Try again or clear the search to see your captures." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inténtalo de nuevo o borra la búsqueda para ver tus capturas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réessayez ou effacez la recherche pour afficher vos captures."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再試行するか、検索を消去してキャプチャを表示してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重试或清除搜索以查看捕捉内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請再試一次或清除搜尋以檢視擷取項目。"
           }
         }
       }
@@ -58899,6 +61237,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消麥克風靜音"
+          }
+        }
+      }
+    },
+    "Unsaved Replay" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repetición sin guardar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relecture non enregistrée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存のリプレイ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存的回放"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未儲存的重播"
           }
         }
       }
@@ -59834,6 +62206,40 @@
         }
       }
     },
+    "Use Computer Audio Only" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar solo el audio del ordenador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser uniquement l’audio de l’ordinateur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータの音声のみを使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅使用电脑声音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只使用電腦音訊"
+          }
+        }
+      }
+    },
     "Use HEVC (smaller memory buffer)" : {
       "localizations" : {
         "es" : {
@@ -59942,6 +62348,40 @@
         }
       }
     },
+    "Use ⇧⌘B for this action?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Usar ⇧⌘B para esta acción?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser ⇧⌘B pour cette action ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この操作に ⇧⌘B を使用しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要为这项操作使用 ⇧⌘B 吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要為這項動作使用 ⇧⌘B 嗎？"
+          }
+        }
+      }
+    },
     "Used by macOS" : {
       "localizations" : {
         "en" : {
@@ -59978,6 +62418,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "由 macOS 使用"
+          }
+        }
+      }
+    },
+    "Used by macOS. Click to change the shortcut for %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS usa este atajo. Haz clic para cambiar el atajo de %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Raccourci utilisé par macOS. Cliquez pour modifier celui de « %@ »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS が使用中です。クリックして「%@」のショートカットを変更します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 正在使用此快捷键。点按可更改“%@”的快捷键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 正在使用此快速鍵。按一下以更改「%@」的快速鍵。"
           }
         }
       }
@@ -60600,6 +63074,40 @@
         }
       }
     },
+    "Waiting for microphone access" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando acceso al micrófono"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente d’accès au micro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクの許可を待っています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待麦克风授权"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待麥克風授權"
+          }
+        }
+      }
+    },
     "Waiting for the first frame…" : {
       "localizations" : {
         "es" : {
@@ -60885,6 +63393,7 @@
       }
     },
     "What’s New" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -61543,6 +64052,7 @@
       }
     },
     "Will replace the shortcut for %@ when saved." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -61776,6 +64286,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隱藏圖像後，請從 Finder 或 Spotlight 再次打開 OhMyShot 以回到這裡。"
+          }
+        }
+      }
+    },
+    "With this guide visible, press" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con esta guía visible, pulsa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lorsque ce guide est visible, appuyez sur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このガイドの表示中に押すキー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本指南显示时，按下"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本指南顯示時，按下"
           }
         }
       }
@@ -62529,6 +65073,7 @@
       }
     },
     "macOS applies it after a relaunch." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -62779,6 +65324,7 @@
       }
     },
     "“%@” already uses those keys. Choose a different shortcut." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -62808,6 +65354,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」已使用這組按鍵，請選擇其他快捷鍵。"
+          }
+        }
+      }
+    },
+    "“%@” uses these keys. Save to review the reassignment." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» usa estas teclas. Al guardar, podrás revisar la reasignación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » utilise ces touches. Enregistrez pour vérifier la réattribution."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」がこのキーを使用しています。保存時に割り当ての変更を確認できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”已使用这些按键。点按“存储”可确认是否重新分配。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」已使用這些按鍵。按一下「儲存」即可確認是否重新指派。"
           }
         }
       }

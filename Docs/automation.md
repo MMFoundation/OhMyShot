@@ -43,6 +43,11 @@ OhMyShot shows a brief notice and logs the error. Nothing goes to History, the c
 upload destination. If the display layout changes during a countdown, the timer is cancelled. Reconnecting
 the display does not restart it.
 
+To stop an active recording or finish a scrolling capture after the display layout changes, send
+`ohmyshot://record-screen` or `ohmyshot://scrolling-capture` without coordinates or a display.
+Caller approval still applies. If you supply a target, OhMyShot validates it before approval.
+Choosing a second scrolling area in All-In-One leaves the original running until you finish it.
+
 For `capture-fullscreen` and `self-timer`, `cursor=true` includes the pointer when it is inside the capture
 and `cursor=false` leaves it out. Omit `cursor` to use Settings. The option applies to this capture only.
 
@@ -50,6 +55,14 @@ and `cursor=false` leaves it out. Omit `cursor` to use Settings. The option appl
 
 The `action` parameter accepts `copy`, `save`, `annotate`, `upload`, or `pin`. Annotate and Pin skip automatic
 copying, saving, uploading and the Quick Access card. Other actions retain the applicable settings below.
+
+OhMyShot remembers the destination when you start a capture, including a timer or scrolling capture.
+Changing the destination before the transfer starts stops that request. Turning off automatic upload
+also stops a pending automatic request. After changing the folder, access policy or private parameters
+of a custom request, choose Upload again to use the new settings. Retry uses the original target.
+
+Scripts should check their result before continuing. The in-memory recovery notice for failed manual
+screenshots is reserved for interactive use.
 
 | `action`   | What happens                                                                                   |
 |------------|------------------------------------------------------------------------------------------------|

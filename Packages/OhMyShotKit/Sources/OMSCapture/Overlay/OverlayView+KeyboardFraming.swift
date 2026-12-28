@@ -31,7 +31,13 @@ extension OverlayView {
         case .color:
             if let pointer = currentPointer { delegate?.overlayView(self, didPickColorAt: global(pointer), modifiers: event.modifierFlags, keyboard: true) }
         case .measure:
-            if !event.isARepeat, let text = measure?.measurement { delegate?.overlayView(self, didCopyMeasurement: text, ending: true) }
+            guard !event.isARepeat else { return }
+            if event.modifierFlags.intersection([.shift, .option, .command, .control]) == .option,
+               measure?.keepBoxAsDrawn() == true {
+                announceValue()
+                return
+            }
+            if canUseMeasurement(), let text = measure?.measurement { delegate?.overlayView(self, didCopyMeasurement: text, ending: true) }
         case .screenshot, .text, .annotate, .record, .scroll:
             super.keyDown(with: event)
         }
@@ -66,7 +72,7 @@ extension OverlayView {
         }
         guard let rect = selection.rect, !selection.isTooSmall else { return announceMissingCorner() }
         let minimum = delegate?.minimumKeyboardAreaSide(for: self) ?? 0
-        guard min(rect.width, rect.height) >= minimum else {
+        guard minimum == 0 || AreaFrame.fitted(rect, in: display.frame, minimum: minimum, pixelsPerPoint: display.pixelsPerPoint) != nil else {
             showMinimumSize(minimum, under: rect)
             return
         }

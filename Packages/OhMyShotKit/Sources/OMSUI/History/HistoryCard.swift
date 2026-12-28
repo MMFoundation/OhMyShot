@@ -15,6 +15,7 @@ struct HistoryCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let removal = model.trashOffer([item])
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 // The picture fills the card and is cropped to it, like a photo grid; the clear base keeps
@@ -37,7 +38,7 @@ struct HistoryCard: View {
                 if hovering {
                     RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                         .fill(.black.opacity(0.28))
-                    hoverActions
+                    hoverActions(removal)
                 }
                 if item.isFavorite || (hovering && model.canFavorite) {
                     favoriteControl
@@ -143,24 +144,26 @@ struct HistoryCard: View {
                 }
             }
         }
-        .accessibilityAction(named: Text(verbatim: model.deletion.action)) { model.requestTrash([item]) }
+        .accessibilityAction(named: Text(verbatim: removal.deletion.action)) { model.requestTrash(removal) }
     }
 
     private var uploadFailure: String? {
-        if case .failed(let message)? = model.actions.sharing.uploadCenter?.status(for: item.id) { return message }
+        let sharing = model.actions.sharing
+        if let current = sharing.current {
+            if case .failed(let message)? = current(item) { return message }
+        } else if case .failed(let message)? = sharing.uploadCenter?.status(for: item.id) { return message }
         return nil
     }
 
     var sharingEntries: [SharingEntry] {
         let sharing = model.actions.sharing
-        let state: UploadState = switch sharing.uploadCenter?.status(for: item.id) {
-        case .failed: .failed
-        case .uploading: .uploading
-        case .finished, nil: sharing.isUploading(item) ? .uploading : .idle
-        }
-        return sharing.menu().entries(state: state, hasLink: sharing.hasLink(item), canDelete: sharing.canDeleteFromStorage(item),
-                                      offersCurrentVersion: sharing.offersCurrentVersion(item))
-            .filter { $0 != .retryUpload || sharing.uploadCenter?.canRetry(captureID: item.id) == true }
+        let state: UploadState
+        if uploadFailure != nil { state = .failed }
+        else if case .uploading? = sharing.current?(item) { state = .uploading }
+        else { state = sharing.isUploading(item) || sharing.uploadCenter?.isUploading(item.id) == true ? .uploading : .idle }
+        return sharing.menu().deliveryEntries(state: state, hasLink: sharing.hasLink(item),
+            canDelete: sharing.canDeleteFromStorage(item), offersCurrentVersion: sharing.offersCurrentVersion(item),
+            canRetry: sharing.canRetry?(item) ?? sharing.uploadCenter?.canRetry(captureID: item.id) ?? false)
     }
 
     /// Does what an upload entry of the menu or VoiceOver says.
@@ -181,6 +184,7 @@ struct HistoryCard: View {
     }
 
     private func retryUpload(using sharing: HistoryActions.Sharing) {
+        guard sharing.canRetry?(item) ?? sharing.uploadCenter?.canRetry(captureID: item.id) ?? false else { return }
         if let retry = sharing.retry { retry(item) }
         else { _ = sharing.uploadCenter?.retry(captureID: item.id) }
     }
@@ -332,7 +336,7 @@ struct HistoryCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 
-    private var hoverActions: some View {
+    private func hoverActions(_ removal: HistoryModel.TrashOffer) -> some View {
         VStack(spacing: 10) {
             Button {
                 model.actions.restore(item)
@@ -361,7 +365,7 @@ struct HistoryCard: View {
                 ) { model.copy([item]) }
                 iconButton("square.and.arrow.down", Text("Save", bundle: .module)) { model.actions.save(item) }
                 iconButton("folder", Text("Show Original in Finder", bundle: .module)) { model.actions.reveal(item) }
-                iconButton(model.deletion.symbol, Text(verbatim: model.deletion.action)) { model.requestTrash([item]) }
+                iconButton(removal.deletion.symbol, Text(verbatim: removal.deletion.action)) { model.requestTrash(removal) }
             }
         }
     }
@@ -393,6 +397,7 @@ struct HistoryCard: View {
 
     @ViewBuilder private var menu: some View {
         let targets = model.itemsActedOn(from: item)
+        let removal = model.trashOffer(targets)
         let multiple = targets.count > 1
         Button { targets.forEach(model.actions.restore) } label: {
             menuRow(multiple ? Text("Restore \(targets.count) Captures", bundle: .module) : Text("Restore", bundle: .module), "arrow.uturn.backward")
@@ -514,8 +519,8 @@ struct HistoryCard: View {
             }
         }
         Divider()
-        Button(role: .destructive) { model.requestTrash(targets) } label: {
-            let deletion = model.deletion
+        Button(role: .destructive) { model.requestTrash(removal, from: item) } label: {
+            let deletion = removal.deletion
             menuRow(multiple
                 ? (deletion.immediately ? Text("Delete \(targets.count)", bundle: .module) : Text("Move \(targets.count) to Trash", bundle: .module))
                 : Text(verbatim: deletion.action), deletion.symbol)
@@ -536,5 +541,22 @@ private struct HistoryCardDraggableModifier: ViewModifier {
         } else {
             content.onDrag { model.singleDragProvider(for: itemID) }
         }
+    }
+}
+
+extension UploadMenu {
+    /// Retrying is bound to the original storage. If that storage changed or disappeared,
+    /// only a new, explicit upload can target a different destination.
+    func deliveryEntries(state: UploadState, hasLink: Bool, canDelete: Bool,
+                         offersCurrentVersion: Bool, canRetry: @autoclosure () -> Bool) -> [SharingEntry] {
+        var result = entries(state: state, hasLink: hasLink, canDelete: canDelete, offersCurrentVersion: offersCurrentVersion)
+        guard state == .failed, !canRetry() else { return result }
+        result.removeAll { $0 == .retryUpload }
+        switch self {
+        case .hidden: break
+        case .upload: result.insert(.uploadCurrentVersion(named: nil), at: 0)
+        case .uploadWithChoice(let targets): result.insert(.uploadTo(targets), at: 0)
+        }
+        return result
     }
 }

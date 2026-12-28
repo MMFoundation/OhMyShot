@@ -1,3 +1,22 @@
+import CoreMedia
+
+/// A queued microphone packet can arrive after Unmute. Require the whole packet
+/// to have started on or after that click, using its original host-clock timestamp.
+struct MicrophoneMute: Sendable {
+    private(set) var isMuted = false
+    private(set) var resumedAt: CMTime?
+
+    mutating func setMuted(_ muted: Bool, at time: CMTime) {
+        guard muted != isMuted else { return }
+        isMuted = muted
+        if !muted { resumedAt = time }
+    }
+
+    func permits(_ time: CMTime) -> Bool {
+        !isMuted && (resumedAt.map { time >= $0 } ?? true)
+    }
+}
+
 /// Whether a track of sound is still arriving while recording, to notice a microphone that went away (a
 /// headset switched off, a cable pulled) while the recording goes on, silent.
 ///
@@ -11,6 +30,8 @@ public struct AudioWatch: Equatable, Sendable {
     /// When the quiet began: the start, the latest resume, or the latest buffer.
     private var quietSince: Double
     private var isPaused = false
+    private var isMuted = false
+    private var interrupted = false
 
     /// Watches a track that is recorded from `time` on. Nothing is stalled in the first `stallAfter` seconds.
     public init(startedAt time: Double) {
@@ -19,12 +40,22 @@ public struct AudioWatch: Equatable, Sendable {
 
     /// A buffer of sound arrived at `time`.
     public mutating func bufferArrived(at time: Double) {
+        interrupted = hadInterruption(at: time)
         quietSince = max(quietSince, time)
     }
 
     /// Recording is paused: nothing is stalled until it resumes, whatever arrives or not.
-    public mutating func pause() {
+    public mutating func pause(at time: Double? = nil) {
+        if let time { interrupted = hadInterruption(at: time) }
         isPaused = true
+    }
+
+    /// The microphone's mute and the whole recording's pause can overlap.
+    mutating func setMuted(_ muted: Bool, at time: Double) {
+        guard muted != isMuted else { return }
+        interrupted = hadInterruption(at: time)
+        isMuted = muted
+        quietSince = max(quietSince, time)
     }
 
     /// Recording resumed at `time`. The track gets `stallAfter` seconds again to send something.
@@ -35,6 +66,12 @@ public struct AudioWatch: Equatable, Sendable {
 
     /// Whether the track has sent nothing for `stallAfter` seconds or more by `time`, while recording.
     public func isStalled(at time: Double) -> Bool {
-        !isPaused && time - quietSince >= Self.stallAfter
+        !isPaused && !isMuted && time - quietSince >= Self.stallAfter
+    }
+
+    /// The meter may recover between two UI ticks. A completed take still needs
+    /// review for a gap, including one that extends all the way to Stop.
+    func hadInterruption(at time: Double) -> Bool {
+        interrupted || isStalled(at: time)
     }
 }

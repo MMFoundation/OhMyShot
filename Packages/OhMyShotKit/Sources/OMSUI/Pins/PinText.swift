@@ -45,6 +45,10 @@ enum PinText {
         return shown
     }
 
+    static func isTruncated(_ text: String) -> Bool {
+        text.prefix(maxScrollableCharacters + 1).count > maxScrollableCharacters
+    }
+
     /// What the scrollable text view shows: all lines up to `maxScrollableCharacters`, without trailing blank lines.
     static func scrollableDisplayed(_ text: String) -> String {
         var shown = String(text.prefix(maxScrollableCharacters))
@@ -98,16 +102,17 @@ enum PinText {
     /// The card's size at 100 percent: the text and the padding around it.
     static func cardSize(for text: String) -> CGSize {
         let size = textSize(for: text)
-        return CGSize(width: size.width + 2 * padding.width, height: size.height + 2 * padding.height)
+        let truncated = isTruncated(text)
+        return CGSize(width: max(truncated ? 300 : 0, size.width + 2 * padding.width),
+                      height: size.height + 2 * padding.height + (truncated ? 30 : 0))
     }
 
-    /// What copying a selection of `range` in `shown`, the part of `full` the card lays out, takes: the
-    /// selected text, or the whole text when all that the card holds is selected, so Select All and Copy
-    /// still take what was cut. Nil with nothing selected.
+    /// Copy selection always means exactly the highlighted characters, even after Select All.
+    /// Only the explicit Copy All Text action can include text past the preview limit.
     static func copied(selecting range: NSRange, in shown: String, of full: String) -> String? {
         let length = (shown as NSString).length
         guard range.location != NSNotFound, range.length > 0 else { return nil }
-        if range.location == 0, range.length >= length { return full }
+        if range.location == 0, range.length >= length { return shown }
         let kept = NSIntersectionRange(range, NSRange(location: 0, length: length))
         return kept.length > 0 ? (shown as NSString).substring(with: kept) : nil
     }

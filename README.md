@@ -54,16 +54,15 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<!-- Rendered by a Debug build (ohmyshot-dev://debug/updates-menu?render=1&mode=light, and mode=dark) and cropped to the
-     tiles, which leaves out the build's name and its Debug row; the shortcuts are that Mac's. Render both again when the
-     launcher changes. README.zh-CN.md uses the same pictures. -->
+<!-- Render both sections using OMS_INTERFACE_SNAPSHOTS="$PWD/build/ui-review" Scripts/test-capture-delivery.sh --interface.
+     Copy the two capture-launcher-*.png files to Docs/assets. README.zh-CN.md uses the same pictures. -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Docs/assets/capture-launcher-dark.png">
-    <img src="Docs/assets/capture-launcher-light.png" width="420" alt="OhMyShot's capture launcher: a tile for each way to capture, then the tools, each with its shortcut">
+    <img src="Docs/assets/capture-launcher-light.png" width="420" alt="Eight capture cards above two columns of tools, with a separate shortcut button for each command">
   </picture>
   <br>
-  <sub>One click on the menu bar icon opens the capture launcher.</sub>
+  <sub>Click the menu bar icon to capture, open a tool or go straight to Capture History.</sub>
 </p>
 
 ## Why OhMyShot
@@ -286,6 +285,17 @@ Debug builds never check. How releases are made, signed, and notarized is in [Do
 
 **Settings › General › Keep captures** defaults to **1 Week**. Choose **Forever** to keep screenshots and recordings
 until you delete them or shorten the retention period. Check disk usage at the bottom of Capture History.
+
+With History and Quick Access off, a failed manual copy can leave you without a screenshot. In that case
+OhMyShot keeps the rendered image in memory and offers **Copy Again** and **Save As…** without taking focus.
+You can return to it from **Unsaved Screenshots…**. The separate **Copy Without History** action skips this recovery.
+
+OhMyShot skips automatic upload for practice screenshots. Your Copy and Save settings still apply.
+
+Interrupted recordings and recovered clips stay on your Mac for review. If a zoom or pointer-follow
+effect fails, you can retry in Studio or save the original. A GIF made from an older recording stays
+local when OhMyShot can’t verify that the original recording finished as requested. You can still
+choose **Upload** after reviewing the result.
 
 Before opening an older version of OhMyShot, quit the app and back up
 `~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`. Versions up to 0.12.2 read **Forever** as **1 Week**

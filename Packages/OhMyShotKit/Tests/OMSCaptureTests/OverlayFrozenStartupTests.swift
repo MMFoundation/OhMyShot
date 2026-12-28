@@ -30,6 +30,35 @@ struct OverlayFrozenStartupTests {
         return CapturedFrame(image: try #require(context.makeImage()), hdrImage: nil, displayID: display.id, frame: display.frame)
     }
 
+    @Test(arguments: [CGFloat(340), 800])
+    func frozenChoicesFitAndLiveRequiresAnExplicitPress(width: CGFloat) throws {
+        let host = NSView(frame: CGRect(x: 0, y: 0, width: width, height: 480))
+        let prompt = FrozenAreaPrompt()
+        host.addSubview(prompt)
+        func buttons(in view: NSView) -> [NSButton] {
+            view.subviews.compactMap { $0 as? NSButton } + view.subviews.flatMap { buttons(in: $0) }
+        }
+        var choices: [FrozenAreaPrompt.Choice] = []
+        prompt.onChoice = { choices.append($0) }
+        prompt.show(waiting: true)
+        prompt.keyDown(with: try OverlayPanelTestFixtures.key(36, "\r"))
+        #expect(choices.isEmpty)
+        #expect(host.bounds.contains(prompt.frame))
+        prompt.show(waiting: false)
+        host.layoutSubtreeIfNeeded()
+        let actions = buttons(in: prompt)
+        #expect(host.bounds.contains(prompt.frame))
+        #expect(actions.count == 3 && choices.isEmpty)
+        for button in actions {
+            let shown = prompt.convert(button.bounds, from: button)
+            #expect(!button.isHidden && !shown.isEmpty && prompt.bounds.contains(shown))
+        }
+        let live = try #require(actions.first { $0.title == "Capture Live" })
+        #expect(live.keyEquivalent.isEmpty)
+        live.performClick(nil)
+        #expect(choices == [.live])
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
     func panelsWaitForTheRequiredStartupFrame(captureSuspends: Bool, holdsStill: Bool) async throws {
         let controller = makeController()
@@ -86,6 +115,39 @@ struct OverlayFrozenStartupTests {
             hasInput: hasInput, hasNativeWindowSnapshot: hasNativeWindowSnapshot
         )
         #expect(dismiss == (holdsStill || !hasInput || !hasNativeWindowSnapshot))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unrelatedDisplayCannotDelayTheSelectedArea() async throws {
+        let displays = OverlayPanelTestFixtures.displays().map { item in
+            DisplayInfo(id: item.id, name: item.name, frame: item.frame.offsetBy(dx: 100_000, dy: 0),
+                        pixelSize: item.pixelSize, backingScale: 1, maximumPotentialEDR: 1)
+        }
+        let first = displays[0], unrelated = displays[1], selected = displays[2]
+        let controller = OverlayController(layoutProvider: { DisplayLayout(displays: displays) },
+                                           capturer: ScreenCapturer(content: ShareableContentCache()),
+                                           spaceNotifications: NotificationCenter())
+        controller.presentsPanels = false
+        controller.freezesScreen = true
+        controller.disablesStartupWatchdogForTesting = true
+        controller.injectHoverWindows([])
+        let (stream, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish(); controller.cancel() }
+        let frames = try OverlayPanelTestFixtures.frameDictionary(for: displays)
+        var requested: [CGDirectDisplayID] = []
+        controller.injectedDisplayCapture = { target in
+            requested.append(target.id)
+            if target.id == unrelated.id { for await _ in stream {} }
+            return try #require(frames[target.id])
+        }
+        var result: OverlayController.Outcome?
+        controller.begin { result = $0 }
+        for _ in 0..<200 where requested.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(requested == [first.id, unrelated.id])
+        controller.select(selected.frame, startingOn: selected, modifiers: [])
+        for _ in 0..<200 where result == nil { try await Task.sleep(for: .milliseconds(5)) }
+        guard case .region(_, _, _, let frozen?) = result else { Issue.record("Waited for an unrelated screen"); return }
+        #expect(frozen.displayID == selected.id && requested == displays.map(\.id))
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -144,7 +144,7 @@ extension CaptureCoordinator {
         context: OverlayCaptureContext, desktopHide: TemporaryDesktopHide?
     ) {
         if choice != .copyWithoutHistory { previousArea = area }
-        let followUp = context.followUp.doing(choice)
+        let followUp = acceptingScreenshot(context.followUp.doing(choice))
         if !windows.isEmpty {
             desktopHide?.release()
             captureAllInOneWindows(windows, display: display, copiesToClipboard: context.copiesToClipboard, followUp: followUp)

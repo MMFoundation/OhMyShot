@@ -48,11 +48,23 @@ public final class StatusItemController {
         public let perform: () -> Void
         /// Stop can revoke a live output on this event, before a subsequent render tick.
         private let immediate: Bool
+        /// A presented toggle must not silently change from Stop to Start, or vice versa,
+        /// before its click is delivered after dismissal.
+        var presentedActiveStatus: Bool?
+        /// Two consecutive captures can both offer the same Finish or Cancel title.
+        let activeRequestID: (() -> UUID?)?
+        var presentedRequestID: UUID?
+
+        var representsCurrentAction: Bool {
+            guard activeRequestID?() == presentedRequestID else { return false }
+            guard let presentedActiveStatus else { return true }
+            return isActiveStatus?() == presentedActiveStatus
+        }
 
         func invokeFromMenu() {
             // Availability can change during menu tracking or while the popover is being dismissed.
             func invokeIfAvailable() {
-                guard isHidden?() != true, isEnabled?() != false else { return }
+                guard representsCurrentAction, isHidden?() != true, isEnabled?() != false else { return }
                 perform()
             }
             if immediate { invokeIfAvailable() }
@@ -73,6 +85,7 @@ public final class StatusItemController {
             isHidden: (() -> Bool)? = nil,
             isChecked: (() -> Bool)? = nil,
             isActiveStatus: (() -> Bool)? = nil,
+            activeRequestID: (() -> UUID?)? = nil,
             immediate: Bool = false,
             perform: @escaping () -> Void
         ) {
@@ -90,6 +103,7 @@ public final class StatusItemController {
             self.isHidden = isHidden
             self.isChecked = isChecked
             self.isActiveStatus = isActiveStatus
+            self.activeRequestID = activeRequestID
             children = nil
             self.immediate = immediate
             self.perform = perform
@@ -111,6 +125,7 @@ public final class StatusItemController {
             self.isHidden = isHidden
             isChecked = nil
             isActiveStatus = nil
+            activeRequestID = nil
             self.children = children
             immediate = false
             perform = {}
@@ -131,6 +146,7 @@ public final class StatusItemController {
             isHidden = nil
             isChecked = nil
             isActiveStatus = nil
+            activeRequestID = nil
             children = nil
             immediate = false
             perform = {}
@@ -161,6 +177,7 @@ public final class StatusItemController {
         public var togglePause: (() -> Void)?
         public var toggleMicrophone: (() -> Void)?
         public var microphoneMuted: Bool
+        public var audioStatus: String?
         public var drawOnScreen: (() -> Void)?
         public var isDrawing: Bool
         /// Fills what is recorded with the camera, or brings its bubble back; nil while no camera shows.
@@ -173,6 +190,7 @@ public final class StatusItemController {
             togglePause: (() -> Void)? = nil,
             toggleMicrophone: (() -> Void)? = nil,
             microphoneMuted: Bool = false,
+            audioStatus: String? = nil,
             drawOnScreen: (() -> Void)? = nil,
             isDrawing: Bool = false,
             toggleCameraFill: (() -> Void)? = nil,
@@ -183,6 +201,7 @@ public final class StatusItemController {
             self.togglePause = togglePause
             self.toggleMicrophone = toggleMicrophone
             self.microphoneMuted = microphoneMuted
+            self.audioStatus = audioStatus
             self.drawOnScreen = drawOnScreen
             self.isDrawing = isDrawing
             self.toggleCameraFill = toggleCameraFill
@@ -234,7 +253,7 @@ public final class StatusItemController {
     private let toolEntries: [Entry]
     /// Pictures already on disk or on the clipboard, and the pins.
     private let imageEntries: [Entry]
-    /// The pin commands that take a shortcut, tiles in the launcher; the status menu has them in `imageEntries`' menus.
+    /// The pin commands that take a shortcut, rows in Tools; the status menu has them in `imageEntries`' menus.
     private let pinEntries: [Entry]
     private let historyEntries: [Entry]
     /// The app's own entries above Settings…, such as Check for Updates….
@@ -358,7 +377,9 @@ public final class StatusItemController {
     /// For scripted captures: the launcher's own view in a plain window behind the desktop picture, never in front of
     /// anyone. The popover's material is the system's and is not drawn here; its layout and states are. `keys` are
     /// key codes pressed first, as the open launcher takes them (125 is Down, 124 Right), to show where they lead.
-    public func launcherWindowForDebugging(dark: Bool, keys: [UInt16] = []) -> NSWindow {
+    public func launcherWindowForDebugging(
+        dark: Bool, keys: [UInt16] = [], readHotKeys: @escaping () -> [String: Any]? = SystemScreenshotKeys.readHotKeys
+    ) -> NSWindow {
         debugLauncherWindow?.close()
         let model = makeLauncherModel()
         launcherHighlight.clear()
@@ -368,7 +389,12 @@ public final class StatusItemController {
             _ = handleLauncherKey(code: key, modifiers: [])
         }
         launcherModel = nil
-        let view = CaptureLauncherView(model: model, highlight: launcherHighlight, perform: { _ in }, showMenu: { _, _ in })
+        let shortcuts = LauncherShortcutSession()
+        shortcuts.readHotKeys = readHotKeys
+        shortcuts.customShortcuts = customShortcuts
+        let view = CaptureLauncherView(
+            model: model, highlight: launcherHighlight, shortcutSession: shortcuts, perform: { _ in }, showMenu: { _, _ in }
+        )
             .background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingController(rootView: view)
         let window = LauncherPreviewWindow.make(host, dark: dark)
@@ -566,7 +592,10 @@ public final class StatusItemController {
         if let streamControl, streamControl.isHidden?() != true {
             menu.addItem(activeItem(for: streamControl))
         }
-        if menu.numberOfItems > 0, actions.togglePause != nil || actions.toggleMicrophone != nil ||
+        if let status = actions.audioStatus, !status.isEmpty {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            menu.addItem(.sectionHeader(title: status))
+        } else if menu.numberOfItems > 0, actions.togglePause != nil || actions.toggleMicrophone != nil ||
             actions.drawOnScreen != nil || actions.toggleCameraFill != nil {
             menu.addItem(.separator())
         }

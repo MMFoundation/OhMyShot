@@ -106,6 +106,8 @@ public struct SettingsDependencies {
     /// All-In-One's modes and the buttons under its area, each in their own order, for Settings › Capture › All-In-One ›
     /// Customize Toolbar…; nil leaves the row out.
     public let allInOneToolbar: (() -> AllInOneToolbarChoices)?
+    /// A deferred confirmation returns false and applies the approved edit after revalidating its source.
+    public let approveReplayChange: @MainActor (ReplaySettingsChange) -> Bool
 
     /// Read on demand so a pack installed or disabled while Settings stays open applies to both search and the pane.
     var hasFormulaPack: Bool {
@@ -218,7 +220,8 @@ public struct SettingsDependencies {
         updates: UpdateStatus? = nil,
         acknowledgments: URL? = nil,
         launcherTiles: (() -> LauncherTileChoices)? = nil,
-        allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil
+        allInOneToolbar: (() -> AllInOneToolbarChoices)? = nil,
+        approveReplayChange: @escaping @MainActor (ReplaySettingsChange) -> Bool = { _ in true }
     ) {
         self.settings = settings
         self.customShortcuts = customShortcuts ?? CustomCaptureShortcutStore()
@@ -238,6 +241,7 @@ public struct SettingsDependencies {
         self.acknowledgments = acknowledgments
         self.launcherTiles = launcherTiles
         self.allInOneToolbar = allInOneToolbar
+        self.approveReplayChange = approveReplayChange
     }
 }
 
@@ -470,7 +474,10 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         case .quickAccess:
             host(QuickAccessSettingsView(settings: dependencies.settings))
         case .recording:
-            host(RecordingSettingsView(settings: dependencies.settings, destinations: dependencies.destinations, permissions: dependencies.permissions))
+            host(RecordingSettingsView(
+                settings: dependencies.settings, destinations: dependencies.destinations,
+                permissions: dependencies.permissions, approveReplayChange: dependencies.approveReplayChange
+            ))
         case .text:
             host(TextSettingsView(settings: dependencies.settings, permissions: dependencies.permissions, modelPacks: dependencies.modelPacks, cloudModels: dependencies.cloudModels))
         case .tools:

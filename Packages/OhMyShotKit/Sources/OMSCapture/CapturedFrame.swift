@@ -84,6 +84,25 @@ public struct CapturedFrame: Sendable {
         cropped(to: rect, mappedFrom: frame, pixelsPerPoint: pixelsPerPoint)
     }
 
+    /// A cross-display selection can start or end partway through a coarser pixel.
+    /// Keep every touched source pixel at its native position. The stitcher's canvas clips
+    /// the extra fraction, leaving no transparent row or column at the selection's edges.
+    func croppedForStitching(to rect: CGRect) -> CapturedFrame? {
+        let requested = rect.standardized
+        let area = requested.intersection(frame)
+        let scale = pixelsPerPoint
+        guard !area.isEmpty, scale.isFinite, scale > 0 else { return nil }
+        if area == requested, min(area.width, area.height) * scale >= 1 { return cropped(to: area) }
+        let left = ((area.minX - frame.minX) * scale).rounded(.down)
+        let right = ((area.maxX - frame.minX) * scale).rounded(.up)
+        let top = ((frame.maxY - area.maxY) * scale).rounded(.down)
+        let bottom = ((frame.maxY - area.minY) * scale).rounded(.up)
+        return cropped(to: CGRect(
+            x: frame.minX + left / scale, y: frame.maxY - bottom / scale,
+            width: (right - left) / scale, height: (bottom - top) / scale
+        ))
+    }
+
     /// Round each global edge to its nearest pixel, flipping Y about the top of the mapped image.
     private nonisolated static func pixelRect(_ rect: CGRect, in imageFrame: CGRect, scale: CGFloat, bitmap: CGRect) -> CGRect? {
         let area = rect.standardized.intersection(imageFrame)
@@ -226,7 +245,11 @@ public struct CapturedFrame: Sendable {
     public static func stitched(_ parts: [CapturedFrame], covering area: CGRect, pixelsPerPoint scale: CGFloat) -> CapturedFrame? {
         let width = Int((area.width * scale).rounded())
         let height = Int((area.height * scale).rounded())
-        guard let largest = parts.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
+        func coveredArea(_ part: CapturedFrame) -> CGFloat {
+            let covered = part.frame.intersection(area)
+            return covered.isEmpty ? 0 : covered.width * covered.height
+        }
+        guard let largest = parts.max(by: { coveredArea($0) < coveredArea($1) }),
               width > 0, height > 0 else { return nil }
         let spaces = parts.map { $0.image.colorSpace }
         let shared = spaces.allSatisfy { $0 == spaces[0] } ? spaces[0].flatMap { $0.model == .rgb ? $0 : nil } : nil

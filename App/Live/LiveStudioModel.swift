@@ -8,7 +8,7 @@ import OMSLive
 @MainActor @Observable
 final class LiveStudioModel {
     enum Work: Hashable { case video, computer, microphone, recording, streaming, camera, key }
-    enum Notice: CaseIterable { case stream, recording, credential, desk }
+    enum Notice: CaseIterable { case stream, recording, incompleteMovie, credential, desk }
     private(set) var desk: LiveDesk
     private(set) var titles: [UUID: String] = [:]
     private(set) var enabledAudio: Set<LiveAudioInput> = []
@@ -46,7 +46,7 @@ final class LiveStudioModel {
     private(set) var reconnectable: Set<LiveAudioInput> = []
     @ObservationIgnored var recordingFinish: Task<Bool, Never>?
     @ObservationIgnored var lastRecordingFailed = false
-    @ObservationIgnored var failedMovieFolder: URL?
+    var failedMovieFolder: URL?
 
     @ObservationIgnored let hub: LiveInputHub
     @ObservationIgnored let camera: LiveVirtualCamera

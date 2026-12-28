@@ -24,6 +24,17 @@ struct StudioView: View {
                     .overlay { StudioRedactionCanvas(document: document, model: model) }
                     .padding(20)
                     .overlay { previewState }
+                    .overlay(alignment: .bottom) {
+                        if let explanation = model.splitFeedback {
+                            Text(verbatim: explanation)
+                                .font(.callout)
+                                .multilineTextAlignment(.center)
+                                .padding(10)
+                                .windowNoticeCard()
+                                .padding(12)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .background(Color(nsColor: .underPageBackgroundColor))
                 Divider()
                 TransportBar(document: document, model: model)
@@ -319,8 +330,8 @@ struct TransportBar: View {
             } label: {
                 Label { Text("Split", bundle: .module) } icon: { Image(systemName: "rectangle.split.2x1") }
             }
-            .disabled(conversionIssue != nil || (!document.isMultiClip && document.duration < StudioProject.TimelineClip.minimumDuration * 2))
-            .help(conversionIssue.map { Text(verbatim: $0) } ?? Text("Split the clip at the playhead (⌘B)", bundle: .module))
+            .disabled(document.splitIssue != nil)
+            .help(document.splitIssue.map { Text(verbatim: $0) } ?? Text("Split the clip at the playhead (⌘B)", bundle: .module))
             Menu {
                 Button {
                     _ = document.addTextOverlay()
@@ -1350,6 +1361,21 @@ struct StudioInspector: View {
                             range: StudioProject.TimelineClip.transitionDurationRange,
                             reading: { "\($0.formatted(.number.precision(.fractionLength(1...2)))) s" }, document: document
                         )
+                        let used = clip.effectiveTransitionDuration(after: document.project.clips[index - 1])
+                        if used < clip.transitionDuration {
+                            Group {
+                                if used == 0 {
+                                    Text("Transition skipped. One clip is too short.", bundle: .module)
+                                } else {
+                                    let seconds = used.formatted(.number.precision(.fractionLength(1...2)))
+                                    Text("The shorter clip limits this transition to \(seconds) s.", bundle: .module)
+                                }
+                            }
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("studio-effective-transition")
+                        }
                     }
                 }
                 HStack(spacing: 6) {

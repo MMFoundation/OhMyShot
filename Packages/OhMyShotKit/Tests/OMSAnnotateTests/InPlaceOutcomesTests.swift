@@ -33,9 +33,9 @@ struct InPlaceOutcomesTests {
     }
 
     @Test func pinAndUploadStandBetweenSaveAndCancelOnlyWhenOffered() throws {
-        #expect(try view().toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .cancel, .copy])
-        #expect(try view(pin: { _ in }).toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .pin, .cancel, .copy])
-        #expect(try view(pin: { _ in }, upload: { _ in }).toolbar.shownActions == [.undo, .redo, .openInEditor, .save, .pin, .upload, .cancel, .copy])
+        #expect(try view().toolbar.shownActions == [.undo, .redo, .moveControls, .openInEditor, .save, .cancel, .copy])
+        #expect(try view(pin: { _ in }).toolbar.shownActions == [.undo, .redo, .moveControls, .openInEditor, .save, .pin, .cancel, .copy])
+        #expect(try view(pin: { _ in }, upload: { _ in }).toolbar.shownActions == [.undo, .redo, .moveControls, .openInEditor, .save, .pin, .upload, .cancel, .copy])
     }
 
     @Test func screenshotBackgroundCanBeTurnedOffForJustThisSelection() async throws {
@@ -115,6 +115,26 @@ struct InPlaceOutcomesTests {
         #expect(!uploading.performKeyEquivalent(with: try key("p", keyCode: 35)))
         #expect(uploading.performKeyEquivalent(with: try key("u", keyCode: 32)))
         #expect(uploads == 1)
+    }
+
+    @Test func theUploadKeyCannotFinishAMaskBeforeMouseUp() throws {
+        var uploaded: [AnnotationDocument] = []
+        let annotator = try view(upload: { uploaded.append($0.document) })
+        let window = mountInPlace(annotator)
+        defer { window.close() }
+        annotator.begin()
+        annotator.session.tool = .redact
+        let canvas = annotator.canvas
+        let upload = try key("u", keyCode: 32)
+        let start = CGPoint(x: 175, y: 95), end = CGPoint(x: 265, y: 150)
+        canvas.mouseDown(with: try canvas.documentMouse(.leftMouseDown, at: start))
+        #expect(annotator.performKeyEquivalent(with: upload))
+        canvas.mouseDragged(with: try canvas.documentMouse(.leftMouseDragged, at: end))
+        #expect(annotator.performKeyEquivalent(with: upload))
+        #expect(uploaded.isEmpty && canvas.isDragging)
+        canvas.mouseUp(with: try canvas.documentMouse(.leftMouseUp, at: end))
+        #expect(annotator.performKeyEquivalent(with: upload))
+        #expect(uploaded.count == 1 && uploaded.first?.redactedRects.count == 1)
     }
 
     /// Caps Lock leaves the keys as they are, as on a card; Option or Control makes them other keys.

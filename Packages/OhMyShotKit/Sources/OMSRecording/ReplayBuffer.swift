@@ -95,7 +95,7 @@ public final class ReplayBuffer {
     private var stream: SCStream?
     private var ring: ReplayRingBuffer?
     private let exports = ReplayExports()
-    private let output = ReplayOutput()
+    private var output: ReplayOutput?
     private let worker = ReplayCaptureWorker()
     private var leases: [ActiveResources.Lease] = []
     private var activity: (any NSObjectProtocol)?
@@ -143,6 +143,11 @@ public final class ReplayBuffer {
             videoSampleCount: 0,
             hasVideo: false
         )
+    }
+
+    public var hasStalledAudio: Bool {
+        let stats = stats
+        return request.capturesSystemAudio && stats.systemAudioStalled || request.microphone != nil && stats.microphoneStalled
     }
 
     /// Loudest microphone meter reading (`0...1`) since last call; nil when the microphone is not buffered.
@@ -198,6 +203,12 @@ public final class ReplayBuffer {
 
     /// Starts buffering if the display is still wanted after preparation. A failed or withdrawn start leaves no stream running.
     public func start(whileWanted wanted: @MainActor () -> Bool = { true }) async throws {
+        try await start(whileWanted: wanted) { stream, _ in try await stream.startCapture() }
+    }
+
+    func start(
+        whileWanted wanted: @MainActor () -> Bool, beginCapture: @MainActor (SCStream, any SCStreamDelegate) async throws -> Void
+    ) async throws {
         guard !isRunning, !isStarting, !isStopping, wanted() else { return }
         isStarting = true
         stopRequestedWhileStarting = false
@@ -207,6 +218,9 @@ public final class ReplayBuffer {
         }
 
         let format = encodingFormat
+        // ScreenCaptureKit can report a stop before startCapture returns. Keep
+        // that error on the individual attempt, including across retries.
+        let output = ReplayOutput()
         nonisolated(unsafe) let filter = request.filter
         let (ringBuffer, stream) = try await worker.prepare(
             format: format, duration: request.duration, filter: filter,
@@ -224,8 +238,11 @@ public final class ReplayBuffer {
             await self.stopped(.bufferFailed, ReplayRingBuffer.ExportError.encoderUnavailable(status))
         }
         output.attach(ring: ringBuffer)
-        output.onStop = { [weak self] error in
-            Task { @MainActor in await self?.stopped(.streamStopped, error) }
+        output.onStop = { [weak self, weak output] error in
+            Task { @MainActor in
+                guard let self, let output, self.output === output else { return }
+                await self.stopped(.streamStopped, error)
+            }
         }
 
         do {
@@ -236,8 +253,9 @@ public final class ReplayBuffer {
             if request.microphone != nil {
                 try stream.addStreamOutput(output, type: .microphone, sampleHandlerQueue: worker.queue)
             }
-            try await stream.startCapture()
+            try await beginCapture(stream, output)
             try Task.checkCancellation()
+            if let failure = output.streamFailure { throw failure }
             if let status = ringBuffer.encoderFailure {
                 throw ReplayRingBuffer.ExportError.encoderUnavailable(status)
             }
@@ -257,6 +275,7 @@ public final class ReplayBuffer {
         }
 
         self.ring = ringBuffer
+        self.output = output
         self.stream = stream
         isRunning = true
         leases = [ActiveResources.shared.acquire(.captureStream)]
@@ -276,16 +295,18 @@ public final class ReplayBuffer {
         return try await withTaskCancellationHandler { try await export.value } onCancel: { export.cancel() }
     }
 
-    /// Reserve the ring synchronously, even if a display disappears before the export task can run.
+    /// Reserve the ring and its host-clock cutoff synchronously, even if a display
+    /// disappears or new content arrives before the export task can run.
     public func beginSaving(
-        to url: URL, duration: TimeInterval?, sound: ReplaySound
+        to url: URL, duration: TimeInterval?, sound: ReplaySound,
+        endingAt cutoff: CMTime = CMClockGetTime(CMClockGetHostTimeClock())
     ) -> Task<ReplayRingBuffer.ExportOutcome, any Error> {
         guard isRunning, let ring, ring.encoderFailure == nil else { return Task { throw ReplayError.notRunning } }
         let system = request.capturesSystemAudio && sound.keepsSystem
         let mic = request.microphone != nil && sound.keepsMicrophone
         return exports.begin {
             do {
-                return try await ring.export(to: url, duration: duration, includeSystemAudio: system, includeMicrophone: mic)
+                return try await ring.export(to: url, duration: duration, now: cutoff, includeSystemAudio: system, includeMicrophone: mic)
             } catch ReplayRingBuffer.ExportError.noFrames {
                 throw ReplayError.nothingChanged
             }
@@ -314,7 +335,8 @@ public final class ReplayBuffer {
         isRunning = false
         isStopping = true
         defer { isStopping = false }
-        output.detach()
+        output?.detach()
+        output = nil
         if stopStream, let stream { try? await stream.stopCapture() }
         stream = nil
         release()
@@ -376,6 +398,8 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
     var onStop: (@Sendable (any Error) -> Void)?
     private let lock = NSLock()
     private var ring: ReplayRingBuffer?
+    private var failure: (any Error)?
+    var streamFailure: (any Error)? { lock.withLock { failure } }
 
     func attach(ring: ReplayRingBuffer) {
         lock.withLock { self.ring = ring }
@@ -401,6 +425,7 @@ nonisolated private final class ReplayOutput: NSObject, SCStreamOutput, SCStream
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        lock.withLock { failure = error }
         onStop?(error)
     }
 }

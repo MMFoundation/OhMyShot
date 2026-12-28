@@ -103,6 +103,14 @@ public struct DisplayLayout: Sendable, Equatable {
         displays.first { $0.id == id }
     }
 
+    /// A captured area belongs to this device and pixel grid. macOS can reuse a numeric
+    /// display ID or rename a monitor when a second one of the same model is connected.
+    public func containsCaptureSource(_ source: DisplayInfo) -> Bool {
+        guard let current = display(id: source.id) else { return false }
+        return current.identity == source.identity && current.frame == source.frame
+            && current.pixelSize == source.pixelSize && current.backingScale == source.backingScale
+    }
+
     /// The middle of the part of `rect` the displays show, on the display showing most of it; nil when none shows any.
     public func visibleCenter(of rect: CGRect) -> CGPoint? {
         let shown = displays.map { $0.frame.intersection(rect) }.filter { !$0.isEmpty }

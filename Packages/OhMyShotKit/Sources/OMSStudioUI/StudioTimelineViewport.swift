@@ -37,6 +37,18 @@ nonisolated struct StudioTimelineViewport: Equatable, Sendable {
         span = duration
     }
 
+    /// Fit follows the full movie. A detailed edit keeps its seconds per point
+    /// and playhead position, even when the new end cuts through the viewport.
+    mutating func updateDuration(_ newDuration: Double, playhead: Double, previousPlayhead: Double? = nil) {
+        var updated = Self(duration: newDuration)
+        if !isFit, span > 0 {
+            let anchor = min(max(playhead, 0), updated.duration)
+            let fraction = min(max(((previousPlayhead ?? playhead) - start) / span, 0), 1)
+            updated.setSpan(span, around: anchor, anchorFraction: fraction)
+        }
+        self = updated
+    }
+
     /// Keep the playhead at the same place on screen while zooming. An offscreen playhead is centered first.
     mutating func zoom(by factor: Double, around time: Double) {
         guard duration > 0, factor.isFinite, factor > 0 else { return }

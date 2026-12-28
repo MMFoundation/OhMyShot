@@ -4475,6 +4475,7 @@
       }
     },
     "Drag along the clip to choose what to cut" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -7231,6 +7232,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移動遮蔽區域"
+          }
+        }
+      }
+    },
+    "Move the playhead so each side has at least 0.05 seconds of source footage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mueve el cursor de reproducción para que queden al menos 0,05 segundos de vídeo original a cada lado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplacez la tête de lecture pour laisser au moins 0,05 seconde de vidéo source de chaque côté."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前後に元の映像がそれぞれ0.05秒以上残る位置に再生ヘッドを移動してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请移动播放头，确保两侧各有至少 0.05 秒的原始素材。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請移動播放磁頭，確保兩側各有至少 0.05 秒的原始素材。"
           }
         }
       }
@@ -12396,6 +12431,40 @@
         }
       }
     },
+    "The shorter clip limits this transition to %@ s." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El clip más corto limita esta transición a %@ s."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le plan le plus court limite cette transition à %@ s."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短い方のクリップに合わせて、トランジションは%@秒に制限されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受较短片段限制，转场实际时长为 %@ 秒。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受較短片段限制，轉場實際長度為 %@ 秒。"
+          }
+        }
+      }
+    },
     "The video clip couldn’t be added" : {
       "localizations" : {
         "es" : {
@@ -12902,6 +12971,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "轉場"
+          }
+        }
+      }
+    },
+    "Transition skipped. One clip is too short." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha omitido la transición. Un clip es demasiado corto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transition ignorée. L’un des plans est trop court."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップが短すぎるため、トランジションは適用されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片段太短，已跳过转场。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片段太短，已略過轉場。"
           }
         }
       }

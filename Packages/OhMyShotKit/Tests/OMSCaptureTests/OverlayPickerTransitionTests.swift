@@ -181,6 +181,8 @@ struct OverlayPickerTransitionTests: OverlayControllerTestSupport {
     func captureMethodMatchesTheRestoredSelection(remembers: Bool, selectsOnScreen: Bool) throws {
         let controller = try fixture()
         defer { controller.cancel() }
+        var ended = 0
+        controller.onDidEnd = { ended += 1 }
         var methods: [CaptureMethod] = []
         controller.onCaptureMethodChange = { methods.append($0) }
         controller.begin(options: .init(remembersMethod: remembers)) { _ in }
@@ -191,6 +193,9 @@ struct OverlayPickerTransitionTests: OverlayControllerTestSupport {
         exit()
         #expect(methods.last == (remembers ? (selectsOnScreen ? .window : .area) : nil))
         #expect(controller.isActive && controller.activeWindowPicker == nil)
+        #expect(ended == 0, "The initiating shortcut still owns this selection")
+        controller.cancel()
+        #expect(ended == 1)
     }
 
     @Test(arguments: [true, false], [true, false])

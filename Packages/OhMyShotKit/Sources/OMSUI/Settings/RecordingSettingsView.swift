@@ -51,10 +51,22 @@ struct RecordingSettingsView: View {
     @Bindable var settings: SettingsStore
     let destinations: UploadDestinationStore
     let permissions: PermissionCenter
+    var approveReplayChange: @MainActor (ReplaySettingsChange) -> Bool = { _ in true }
     @State private var permissionTick = 0
     @State private var sizeInput = RecordingSizeInput()
     @FocusState private var sizeFocused: Bool
     private var hasDestination: Bool { destinations.defaultDestination != nil }
+
+    /// The running replay owns unsaved frames. Leave the stored selection alone during confirmation.
+    func replayBinding<Value>(
+        _ path: KeyPath<SettingsStore, Value>, change: @escaping (Value) -> ReplaySettingsChange
+    ) -> Binding<Value> {
+        Binding(get: { settings[keyPath: path] }, set: { value in
+            let proposed = change(value)
+            guard proposed != proposed.current(in: settings), approveReplayChange(proposed) else { return }
+            proposed.apply(to: settings)
+        })
+    }
 
     private var targetSizeSelection: Binding<Int> {
         Binding(
@@ -98,17 +110,17 @@ struct RecordingSettingsView: View {
                     Toggle(isOn: $settings.recordingShowsControls) {
                         Text("Show controls", bundle: .module)
                     }
-                    Toggle(isOn: $settings.recordingShowsCursor) {
+                    Toggle(isOn: replayBinding(\.recordingShowsCursor, change: ReplaySettingsChange.cursor)) {
                         Text("Show the pointer", bundle: .module)
                     }
                 }
             }
             SettingsRow(String(localized: "Hide", bundle: .module)) {
                 HStack(spacing: 12) {
-                    Toggle(isOn: $settings.recordingsHideMenuBar) {
+                    Toggle(isOn: replayBinding(\.recordingsHideMenuBar, change: ReplaySettingsChange.hideMenuBar)) {
                         Text("Menu bar", bundle: .module)
                     }
-                    Toggle(isOn: $settings.recordingsHideDock) {
+                    Toggle(isOn: replayBinding(\.recordingsHideDock, change: ReplaySettingsChange.hideDock)) {
                         Text("Dock", bundle: .module)
                     }
                 }
@@ -173,6 +185,8 @@ struct RecordingSettingsView: View {
                                     ? Text("Open System Settings", bundle: .module)
                                     : Text("Allow…", bundle: .module)
                             }
+                            .accessibilityLabel(Text(verbatim: permissions.hasAsked(.inputMonitoring)
+                                ? Permission.inputMonitoring.openSettingsLabel : Permission.inputMonitoring.allowLabel))
                             .controlSize(.small)
                         }
                     }
@@ -275,12 +289,19 @@ struct RecordingSettingsView: View {
                 HelpTopic(String(localized: "Replay quality", bundle: .module), Text("Changing resolution, frame rate, codec, or audio sources restarts buffering. Clips already saved are kept.", bundle: .module)),
                 HelpTopic(String(localized: "Replay display", bundle: .module), Text("Choose specific displays in the replay panel. Each display saves a separate clip.", bundle: .module)),
             ]) {
-                Toggle(isOn: $settings.replayEnabled) {
-                    Text("Keep Instant Replay on", bundle: .module)
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $settings.replayEnabled) {
+                        Text("Keep Instant Replay on", bundle: .module)
+                    }
+                    if settings.replayEnabled,
+                       let blocked = ReplayPermissionHint.blockedSource(permissions.statuses, sound: settings.replaySound) {
+                        ReplayPermissionHint(permission: blocked, permissions: permissions,
+                                             sound: replayBinding(\.replaySound, change: ReplaySettingsChange.sound))
+                    }
                 }
             }
             SettingsRow(String(localized: "Buffer length", bundle: .module)) {
-                Picker(selection: $settings.replayDuration) {
+                Picker(selection: replayBinding(\.replayDuration, change: ReplaySettingsChange.duration)) {
                     ForEach(ReplayDuration.allCases) { duration in
                         Text(verbatim: duration.localizedTitle).tag(duration)
                     }
@@ -305,9 +326,9 @@ struct RecordingSettingsView: View {
             SettingsRow(String(localized: "Replay quality", bundle: .module)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        resolutionPicker($settings.replayResolution, label: Text("Replay resolution", bundle: .module))
+                        resolutionPicker(replayBinding(\.replayResolution, change: ReplaySettingsChange.resolution), label: Text("Replay resolution", bundle: .module))
 
-                        Picker(selection: $settings.replayFrameRate) {
+                        Picker(selection: replayBinding(\.replayFrameRate, change: ReplaySettingsChange.frameRate)) {
                             ForEach(SettingsStore.replayFrameRates, id: \.self) { rate in
                                 Text("\(rate) fps", bundle: .module).tag(rate)
                             }
@@ -317,13 +338,13 @@ struct RecordingSettingsView: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Toggle(isOn: $settings.replayPrefersHEVC) {
+                    Toggle(isOn: replayBinding(\.replayPrefersHEVC, change: ReplaySettingsChange.hevc)) {
                         Text("Use HEVC (smaller memory buffer)", bundle: .module)
                     }
                 }
             }
             SettingsRow(String(localized: "Replay audio", bundle: .module)) {
-                Picker(selection: $settings.replaySound) {
+                Picker(selection: replayBinding(\.replaySound, change: ReplaySettingsChange.sound)) {
                     Text("System and Microphone", bundle: .module).tag(ReplaySound.all)
                     Text("System Only", bundle: .module).tag(ReplaySound.system)
                     Text("Microphone Only", bundle: .module).tag(ReplaySound.microphone)
@@ -335,7 +356,7 @@ struct RecordingSettingsView: View {
                 .fixedSize()
             }
             SettingsRow(String(localized: "Replay display", bundle: .module)) {
-                Picker(selection: $settings.replayTargetMode) {
+                Picker(selection: replayBinding(\.replayTargetMode, change: ReplaySettingsChange.target)) {
                     ForEach(ReplayTargetMode.allCases) { mode in
                         Text(verbatim: mode.localizedTitle).tag(mode)
                     }
@@ -363,7 +384,7 @@ struct RecordingSettingsView: View {
                     Toggle(isOn: $settings.replayPlaysSaveSound) {
                         Text("Play confirmation sound after saving", bundle: .module)
                     }
-                    Toggle(isOn: $settings.replayPauseInLowPowerMode) {
+                    Toggle(isOn: replayBinding(\.replayPauseInLowPowerMode, change: ReplaySettingsChange.pauseForLowPower)) {
                         Text("Pause in Low Power Mode", bundle: .module)
                     }
                 }
@@ -384,6 +405,8 @@ struct RecordingSettingsView: View {
             }
         }
         .onAppear { refreshInputMonitoring() }
+        .onChange(of: settings.replayEnabled, initial: true) { _, _ in refreshReplayAccess() }
+        .onChange(of: settings.replaySound) { _, _ in refreshReplayAccess() }
         .onDisappear { finishSizeEdit() }
         .onChange(of: settings.recordingTargetSizeMB) { _, limit in sizeInput.reconcile(limit) }
         .onChange(of: settings.recordingStopsAtTargetSize) { finishSizeEdit() }
@@ -392,7 +415,14 @@ struct RecordingSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshInputMonitoring()
+            refreshReplayAccess()
         }
+    }
+
+    /// Observe an external revocation even when the warning itself is absent.
+    private func refreshReplayAccess() {
+        guard settings.replayEnabled else { return }
+        permissions.refresh(settings.replaySound.keepsMicrophone ? [.screenRecording, .microphone] : [.screenRecording])
     }
 
     private func finishSizeEdit() {
@@ -456,5 +486,42 @@ struct RecordingSettingsView: View {
                 permissionTick += 1
             }
         }
+    }
+}
+
+/// A persisted request to keep Replay on does not imply that any frames are being buffered.
+/// Mounted only while armed. The coordinator owns first-time prompts for newly enabled sources.
+struct ReplayPermissionHint: View {
+    let permission: Permission
+    let permissions: PermissionCenter
+    @Binding var sound: ReplaySound
+
+    static func blockedSource(_ statuses: [Permission: PermissionStatus], sound: ReplaySound) -> Permission? {
+        if let screen = statuses[.screenRecording], screen != .granted { return .screenRecording }
+        if sound.keepsMicrophone, let mic = statuses[.microphone], mic != .granted { return .microphone }
+        return nil
+    }
+
+    var body: some View {
+        SettingsWarning(permission == .screenRecording
+            ? Text("Replay isn’t buffering. Allow Screen Recording in System Settings.", bundle: .module)
+            : Text("Replay isn’t buffering. Microphone access is required for the selected audio.", bundle: .module))
+            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 4) {
+            if permission == .screenRecording || permissions.status(of: permission) == .denied {
+                Button {
+                    permissions.openSystemSettings(for: permission)
+                } label: {
+                    Text("Open System Settings", bundle: .module)
+                }
+                .accessibilityLabel(Text(verbatim: permission.openSettingsLabel))
+            }
+            if permission == .microphone {
+                Button { sound = .system } label: {
+                    Text("Use Computer Audio Only", bundle: .module)
+                }
+            }
+        }
+        .buttonStyle(.link)
     }
 }

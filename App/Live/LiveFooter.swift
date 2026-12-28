@@ -65,6 +65,11 @@ struct LiveFooter: View {
                         Text(verbatim: notice)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if scope == .incompleteMovie && model.canOpenRecordingFolder {
+                            Button("Open Recording Folder") { model.openRecordingFolder() }
+                                .buttonStyle(.link)
+                                .accessibilityIdentifier("live.recording.openFolder")
+                        }
                         Button("Dismiss", systemImage: "xmark") { model.notices[scope] = nil }
                             .labelStyle(.iconOnly).buttonStyle(.borderless).help("Dismiss")
                     }

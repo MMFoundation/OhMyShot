@@ -97,7 +97,7 @@ final class LiveStudioWindow: NSWindowController, NSWindowDelegate {
             let finished = await model.shutdown()
             if !finished && !forced {
                 let alert = NSAlert()
-                alert.messageText = String(localized: "Couldn’t finish the recording. Check the file before closing this window.")
+                alert.messageText = LiveStudioModel.incompleteRecordingMessage
                 alert.addButton(withTitle: String(localized: "Close"))
                 if let folder = model.failedMovieFolder {
                     alert.addButton(withTitle: String(localized: "Show in Finder"))

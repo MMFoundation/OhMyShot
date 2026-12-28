@@ -17,7 +17,6 @@ struct CaptureDeliveryPlan {
     let opensEditor: Bool
     let pins: Bool
     let carded: Bool
-    let showsQuickAccessOverride: Bool?
     let profile: ScreenshotFiles.OutputProfile
     let hasCustomProfile: Bool
 
@@ -54,7 +53,6 @@ struct CaptureDeliveryPlan {
             opensEditor: false,
             pins: false,
             carded: false,
-            showsQuickAccessOverride: nil,
             profile: profile,
             hasCustomProfile: hasCustomProfile
         )
@@ -66,11 +64,10 @@ struct CaptureDeliveryPlan {
         return CaptureDeliveryPlan(
             copies: resolvesCopy(action == .copy ? .always : request.copy, allowed: request.copiesToClipboard, defaultCopy: options.copies),
             saves: request.savesCopy || options.saves || action == .save,
-            uploads: options.uploads || action == .upload,
+            uploads: action == .upload || (request.followUp.origin != .practice && options.uploads),
             opensEditor: options.annotate == .editor || action == .annotate,
             pins: options.pins || action == .pin,
             carded: request.showsCard && options.showsQuickAccess,
-            showsQuickAccessOverride: options.showsQuickAccess,
             profile: profile,
             hasCustomProfile: true
         )
@@ -82,16 +79,19 @@ struct CaptureDeliveryPlan {
         defaultProfile: ScreenshotFiles.OutputProfile
     ) -> CaptureDeliveryPlan {
         let action = request.followUp.action
-        let carded = request.showsCard && action != .annotate && action != .pin
-        let copying = effectiveCopyMode(action: action, requested: request.copy, copyLinkAfterUpload: settings.copyLinkAfterUpload)
+        // Saving and uploading can be enabled even when the user hides Quick Access.
+        let appliesDefaults = request.showsCard && action != .annotate && action != .pin
+        let carded = appliesDefaults && (settings.showQuickAccess || request.followUp.deliverCard != nil)
+        let copying = effectiveCopyMode(action: action, requested: request.copy,
+                                        copyLinkAfterUpload: request.followUp.intent?.wantsLink ?? settings.copyLinkAfterUpload)
         return CaptureDeliveryPlan(
             copies: resolvesCopy(copying, allowed: request.copiesToClipboard, defaultCopy: settings.copyAfterCapture),
-            saves: request.savesCopy || action == .save || (settings.saveAfterCapture && carded),
-            uploads: action == .upload || (settings.uploadAfterCapture && carded),
+            saves: request.savesCopy || action == .save || (settings.saveAfterCapture && appliesDefaults),
+            uploads: action == .upload || (request.followUp.origin != .practice && appliesDefaults
+                && (request.followUp.intent?.uploadsAutomatically ?? settings.uploadAfterCapture)),
             opensEditor: action == .annotate,
             pins: action == .pin,
             carded: carded,
-            showsQuickAccessOverride: nil,
             profile: defaultProfile,
             hasCustomProfile: false
         )

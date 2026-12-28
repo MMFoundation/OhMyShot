@@ -54,6 +54,7 @@ final class PinTextScrollView: NSScrollView {
 final class PinTextView: NSTextView {
     /// The whole text, past what the card lays out.
     let fullText: String
+    let isTruncated: Bool
     /// Unscaled height required to display all laid-out lines at 100 percent zoom.
     let contentHeight: CGFloat
     /// Copies the selection's text, through the pin, which says "Copied".
@@ -64,6 +65,7 @@ final class PinTextView: NSTextView {
 
     init(text: String) {
         fullText = text
+        isTruncated = PinText.isTruncated(text)
         let size = PinText.textSize(for: text)
         let storage = NSTextStorage(attributedString: PinText.scrollableAttributed(text))
         // TextKit 1, as the card's size is measured, so the lines break where the measure said.

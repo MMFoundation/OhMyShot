@@ -31,6 +31,31 @@ struct TranslationFeedbackTests {
         #expect(clipboard.text == "Second")
     }
 
+    @Test func overlayFailureKeepsCompletedTranslationCopyableWithoutResending() throws {
+        let model = TranslationCardModel()
+        let clipboard = Clipboard()
+        clipboard.accepts = true
+        let target = Locale.Language(identifier: "ja")
+        var outcome = Translator.Outcome(target: target)
+        outcome.translations = [0: "完了"]
+        var result = TranslationCard.Result(outcome: outcome, text: "完了")
+        result.overlayUnavailable = true
+        model.fill("Done", target: "ja", languages: [target], completed: result) { _, _, _ in
+            Issue.record("Rendering failure must not submit another request")
+            throw CancellationError()
+        }
+        defer { model.stop() }
+        #expect(model.phase == .translated(result))
+        #expect(!model.isTranslating && model.translation == nil)
+        model.copy(to: clipboard)
+        #expect(clipboard.text == "完了")
+        let issues: [TranslationProblem] = [.capture, .recognition, .empty, .skipped, .translation, .rendering]
+        #expect(Set(issues.map(\.message)).count == issues.count)
+        for issue in issues {
+            #expect(LiveTranslationToolbar.Status.failure(issue).title == issue.message)
+        }
+    }
+
     @Test func copyFeedbackBelongsOnlyToTheVisibleTranslation() async throws {
         let model = TranslationCardModel(typingPause: .zero)
         let clipboard = Clipboard()

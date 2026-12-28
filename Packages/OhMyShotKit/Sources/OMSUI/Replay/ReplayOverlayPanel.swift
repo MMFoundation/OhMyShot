@@ -49,6 +49,9 @@ public struct ReplayDisplayChoice: Identifiable, Equatable, Sendable {
 public final class ReplayOverlayModel {
     public enum Phase: Equatable { case off, starting, waiting, ready, saving, paused, unavailable }
     public enum Feedback: Equatable { case success(String), warning(String) }
+    public enum PermissionAction: Equatable {
+        case screenSettings, microphoneSettings, requestMicrophone, requestingMicrophone, microphoneUnavailable
+    }
 
     public var isEnabled = false
     public var isRunning = false
@@ -57,6 +60,7 @@ public final class ReplayOverlayModel {
     public var isPausedLowPower = false
     public var displayPause: String?
     public var accessWarning: String?
+    public var permissionAction: PermissionAction?
     public var hasDisconnectedDisplays = false
     public var hasTemporaryDisplay = false
 
@@ -68,9 +72,10 @@ public final class ReplayOverlayModel {
         didSet { discardUnavailableLength() }
     }
     public var quickSaveDuration: ReplayDuration = .seconds30
-    var shortcutConflict: String?
     public var microphoneMuted = false
     public var microphoneAvailable = true
+    public var microphoneStalled = false
+    public var systemAudioStalled = false
 
     public var sound: ReplaySound = .all
     public var targetMode: ReplayTargetMode = .activeDisplay
@@ -83,6 +88,8 @@ public final class ReplayOverlayModel {
     public var recentClips: [ReplayRecentClip] = []
     public var thumbnails: [UUID: NSImage] = [:]
     @ObservationIgnored public var onSetEnabled: ((Bool) -> Void)?
+    @ObservationIgnored public var onOpenPermission: ((Permission) -> Void)?
+    @ObservationIgnored public var onUseComputerAudio: (() -> Void)?
     @ObservationIgnored public var onSave: ((TimeInterval?) -> Void)?
     @ObservationIgnored public var onSetQuickSaveDuration: ((ReplayDuration) -> Void)?
     @ObservationIgnored public var customShortcuts: () -> [CustomCaptureShortcut] = { [] }
@@ -108,6 +115,14 @@ public final class ReplayOverlayModel {
         if isRunning { return hasVideo ? .ready : .waiting }
         if isStarting { return .starting }
         return isEnabled ? .unavailable : .off
+    }
+
+    var visibleFeedback: Feedback? {
+        if case .warning(let message) = feedback {
+            if phase == .unavailable && message == accessWarning { return nil }
+            if phase == .paused && message == displayPause { return nil }
+        }
+        return feedback
     }
 
     public var clipLengths: [ReplayDuration] {
@@ -136,6 +151,12 @@ public final class ReplayOverlayModel {
 
     public func performPrimaryAction() {
         switch phase {
+        case .unavailable where permissionAction == .screenSettings:
+            onOpenPermission?(.screenRecording)
+        case .unavailable where permissionAction == .microphoneSettings:
+            onOpenPermission?(.microphone)
+        case .unavailable where permissionAction == .requestingMicrophone:
+            break
         case .off, .unavailable:
             feedback = nil
             onSetEnabled?(true)
@@ -151,7 +172,6 @@ public final class ReplayOverlayModel {
         selectedLength = nil
         feedback = nil
         pendingDisplayChange = nil
-        shortcutConflict = nil
         onWillShow?()
     }
 
@@ -198,6 +218,9 @@ public final class ReplayOverlayPanel {
     public var isVisible: Bool {
         panel?.isVisible == true
     }
+
+    public var hasPendingDisplayChange: Bool { model.pendingDisplayChange != nil }
+    public func cancelPendingDisplayChange() { model.pendingDisplayChange = nil }
 
     public func toggle(on screenFrame: CGRect? = nil) {
         if isVisible {

@@ -114,6 +114,253 @@ struct OverlayMultiDisplayAndAllInOneTests: OverlayControllerTestSupport {
     }
 
     #if DEBUG
+    /// The rightmost column or bottom row of the 1× display contributes just one 2× output
+    /// pixel. Its neighbour is green, so a shifted source pixel is also a test failure.
+    @Test(arguments: [true, false], [OverlayController.Purpose.screenshot, .text])
+    func aHalfPointDisplayEdgeUsesTheNearestFrozenPixel(vertical: Bool, purpose: OverlayController.Purpose) async throws {
+        let origin = Self.displayA.frame
+        let low = DisplayInfo(id: 302, name: "1×", frame: origin.offsetBy(dx: 0, dy: vertical ? origin.height : 0),
+                              pixelSize: origin.size, backingScale: 1, maximumPotentialEDR: 1)
+        let high = vertical ? Self.displayA : Self.displayB
+        let layout = DisplayLayout(displays: [low, high])
+        let controller = OverlayController(layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache()),
+                                           spaceNotifications: NotificationCenter())
+        defer { controller.cancel() }
+        controller.presentsPanels = false
+        controller.injectHoverWindows([])
+        controller.freezesScreen = true
+        let image = try OverlayPanelTestFixtures.filledContext(width: 800, height: 600,
+                                                              color: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        image.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        image.fill(vertical ? CGRect(x: 0, y: 0, width: 800, height: 1) : CGRect(x: 799, y: 0, width: 1, height: 600))
+        let edge = CapturedFrame(image: try #require(image.makeImage()), hdrImage: nil, displayID: low.id, frame: low.frame)
+        let blue = try Self.solidFrame(on: high, red: 0, green: 0, blue: 1)
+        controller.injectedFrames = [low.id: edge, high.id: blue]
+        var result: OverlayController.Outcome?
+        controller.begin(purpose: purpose) { result = $0 }
+        try await waitUntil(200, interval: .milliseconds(5)) { controller.hasFrames }
+        try #require(controller.hasFrames)
+        let area = vertical
+            ? CGRect(x: origin.midX, y: low.frame.minY - 9.5, width: 20, height: 10)
+            : CGRect(x: low.frame.maxX - 0.5, y: origin.midY, width: 10, height: 20)
+        #expect(edge.cropped(to: area) == nil, "Single-image cropping still rounds both edges independently")
+        controller.select(area, startingOn: high, modifiers: [])
+        guard case .region(let rect, _, _, let frozen?) = result else {
+            Issue.record("Both displays are ready and should complete without a retry"); return
+        }
+        #expect(!controller.isActive && rect == area && frozen.frame == area)
+        #expect(frozen.image.width == Int(area.width * 2) && frozen.image.height == Int(area.height * 2))
+        let red = edge.color(atPixel: vertical ? 400 : 799, vertical ? 599 : 300)?.hex
+        #expect(frozen.color(atPixel: 0, 0)?.hex == red)
+        #expect(frozen.color(atPixel: vertical ? 39 : 0, vertical ? 0 : 39)?.hex == red)
+        #expect(frozen.color(atPixel: vertical ? 0 : 1, vertical ? 1 : 0)?.hex == blue.color(atPixel: 0, 0)?.hex)
+    }
+
+    /// The secondary display can be suspended beyond the timeout and even beyond a retry.
+    /// The first display changes from red to green as soon as it has been read once.
+    @Test(.timeLimit(.minutes(1)), arguments: ["ready", "late", "cancel", "retry", "live", "allInOne"])
+    func onlyAnExplicitLiveChoiceMayReplaceFrozenPixels(action: String) async throws {
+        let left = Self.displayA
+        let right = DisplayInfo(id: 110, name: "1×", frame: Self.displayB.frame, pixelSize: Self.displayB.frame.size,
+                                backingScale: 1, maximumPotentialEDR: 1)
+        let layout = DisplayLayout(displays: [left, right])
+        let controller = OverlayController(layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache()),
+                                           spaceNotifications: NotificationCenter())
+        controller.presentsPanels = false
+        controller.disablesStartupWatchdogForTesting = true
+        controller.injectHoverWindows([])
+        controller.freezesScreen = true
+        controller.frozenAreaDeadline = ["retry", "live"].contains(action) ? .milliseconds(5) : .seconds(5)
+        let red = try Self.solidFrame(on: left, red: 1, green: 0, blue: 0)
+        let green = try Self.solidFrame(on: left, red: 0, green: 1, blue: 0)
+        let blue = try Self.solidFrame(on: right, red: 0, green: 0, blue: 1)
+        let stale = try Self.solidFrame(on: right, red: 0, green: 1, blue: 0)
+        var blocked: CheckedContinuation<CapturedFrame, Never>?
+        defer {
+            controller.cancel()
+            blocked?.resume(returning: stale)
+        }
+        var requested: [CGDirectDisplayID] = []
+        controller.injectedDisplayCapture = { display in
+            requested.append(display.id)
+            if display.id == left.id { return requested.count == 1 ? red : green }
+            if requested.count > 2 { return blue }
+            return await withCheckedContinuation { blocked = $0 }
+        }
+        var outcomes: [OverlayController.Outcome] = []
+        controller.begin(options: .init(allInOne: action == "allInOne" ? .init() : nil)) { outcomes.append($0) }
+        try await waitUntil(200, interval: .milliseconds(5)) { blocked != nil }
+        try #require(blocked != nil && requested == [left.id, right.id])
+        let area = CGRect(x: left.frame.maxX - (action == "ready" ? 160 : 50), y: 220, width: 100, height: 60)
+        if action == "allInOne" {
+            controller.endAllInOne(.copyWithoutHistory, right.frame, on: right)
+        } else {
+            controller.select(area, startingOn: left, modifiers: .option)
+        }
+        if action == "ready" {
+            guard case .region(_, _, _, let frozen?) = outcomes.first else { Issue.record("A ready area must deliver synchronously"); return }
+            #expect(frozen.color(atPixel: 5, 5)?.hex == red.color(atPixel: 5, 5)?.hex)
+            return
+        }
+        try #require(outcomes.isEmpty && controller.isActive)
+        let host = try #require(controller.overlayView(for: action == "allInOne" ? right.id : left.id))
+        let prompt = try #require(host.subviews.compactMap { $0 as? FrozenAreaPrompt }.first)
+        if action == "retry" || action == "live" {
+            try await waitUntil(100, interval: .milliseconds(5)) { !prompt.isWaiting }
+            try #require(!prompt.isWaiting && controller.isActive && outcomes.isEmpty)
+            controller.frozenAreaDeadline = .seconds(5)
+            if action == "retry" {
+                prompt.keyDown(with: try key("\r", code: 36))
+                #expect(prompt.isWaiting)
+            } else {
+                prompt.onChoice?(.live)
+            }
+        } else if action == "cancel" {
+            prompt.keyDown(with: try key("", code: 53))
+        }
+        blocked?.resume(returning: action == "retry" ? stale : blue)
+        blocked = nil
+        try await waitUntil(200, interval: .milliseconds(5)) { !outcomes.isEmpty }
+        await Task.yield()
+        try #require(outcomes.count == 1 && !controller.isActive)
+        #expect(requested == (action == "retry" ? [left.id, right.id, right.id] : [left.id, right.id]))
+        switch (action, outcomes[0]) {
+        case ("cancel", .cancelled): break
+        case ("live", .region(let rect, _, let modifiers, nil)):
+            #expect(rect == area && modifiers == .option)
+        case ("allInOne", .allInOne(.copyWithoutHistory, _, _, let frozen?)):
+            #expect(frozen.color(atPixel: 5, 5)?.hex == blue.color(atPixel: 5, 5)?.hex)
+        case ("late", .region(_, _, let modifiers, let frozen?)), ("retry", .region(_, _, let modifiers, let frozen?)):
+            #expect(modifiers == .option && frozen.image.width == 200 && frozen.image.height == 120)
+            #expect(frozen.color(atPixel: 5, 5)?.hex == red.color(atPixel: 5, 5)?.hex)
+            #expect(frozen.color(atPixel: 155, 5)?.hex == blue.color(atPixel: 5, 5)?.hex)
+        default: Issue.record("Unexpected result after \(action)")
+        }
+    }
+
+    /// The outcome is the handoff to OCR. Never invoke it with a live fallback while a
+    /// frozen frame is outstanding, even if the old request returns during a slow retry.
+    @Test(.timeLimit(.minutes(1)), arguments: ["captureText", "text", "translate"], ["late", "cancel", "retry", "live"])
+    func frozenTextWaitsForTheSelectedPixels(route: String, action: String) async throws {
+        let controller = try makeController()
+        let left = Self.displayA, right = Self.displayB
+        let first = try #require(controller.injectedFrames?[left.id])
+        let second = try #require(controller.injectedFrames?[right.id])
+        let stale = try Self.solidFrame(on: right, red: 0, green: 1, blue: 0)
+        controller.injectedFrames = nil
+        controller.disablesStartupWatchdogForTesting = true
+        controller.freezesScreen = true
+        controller.frozenAreaDeadline = ["retry", "live"].contains(action) ? .milliseconds(10) : .seconds(5)
+        var waiting: [CheckedContinuation<CapturedFrame, Never>] = []
+        defer {
+            controller.cancel()
+            for read in waiting { read.resume(returning: stale) }
+        }
+        var leftReads = 0
+        controller.injectedDisplayCapture = { display in
+            if display.id == left.id { leftReads += 1; return first }
+            return await withCheckedContinuation { waiting.append($0) }
+        }
+        let direct = route == "captureText"
+        let choice: AllInOneChoice = route == "translate" ? .translate : .text
+        var outcomes: [OverlayController.Outcome] = []
+        controller.begin(purpose: direct ? .text : .screenshot, options: .init(allInOne: direct ? nil : .init())) {
+            outcomes.append($0)
+        }
+        try await waitUntil(200, interval: .milliseconds(5)) { !waiting.isEmpty }
+        try #require(waiting.count == 1 && controller.isActive)
+        let area = CGRect(x: right.frame.minX + (direct ? -40 : 30), y: 200, width: 100, height: 50)
+        let host = try #require(controller.overlayView(for: direct ? left.id : right.id))
+        if direct {
+            controller.overlayView(host, didPressAt: area.origin)
+            controller.overlayView(host, didDragTo: CGPoint(x: area.maxX, y: area.maxY), modifiers: .option)
+            controller.overlayView(host, didReleaseWith: .option)
+        } else {
+            controller.select(area, startingOn: right, modifiers: [])
+            let setup = try #require(controller.allInOneSetup)
+            _ = setup.debugAct(choice == .text ? "o" : "t")
+        }
+        try #require(controller.isActive && outcomes.isEmpty)
+        controller.begin { outcome in
+            if case .cancelled = outcome { return }
+            Issue.record("A second request took the pending selection")
+        }
+        #expect(controller.isActive && outcomes.isEmpty)
+        let prompt = try #require(host.subviews.compactMap { $0 as? FrozenAreaPrompt }.first)
+        if action == "retry" || action == "live" {
+            try await waitUntil(200, interval: .milliseconds(5)) { !prompt.isWaiting }
+            try #require(!prompt.isWaiting && outcomes.isEmpty && controller.isActive)
+            if action == "retry" {
+                controller.frozenAreaDeadline = .seconds(5)
+                prompt.keyDown(with: try key("\r", code: 36))
+                try await waitUntil(200, interval: .milliseconds(5)) { waiting.count == 2 }
+                try #require(waiting.count == 2 && prompt.isWaiting)
+                waiting.removeFirst().resume(returning: stale)
+                try await Task.sleep(for: .milliseconds(30))
+                try #require(controller.isActive && outcomes.isEmpty && host.window?.firstResponder === prompt)
+            } else {
+                prompt.onChoice?(.live)
+            }
+        } else if action == "cancel" {
+            prompt.keyDown(with: try key("", code: 53))
+        }
+        waiting.removeFirst().resume(returning: second)
+        try await waitUntil(200, interval: .milliseconds(5)) { !outcomes.isEmpty }
+        await Task.yield()
+        try #require(outcomes.count == 1 && !controller.isActive && leftReads == 1)
+        if action == "cancel" {
+            guard case .cancelled = outcomes[0] else { Issue.record("Canceled selection reached OCR"); return }
+            return
+        }
+        let delivered: CapturedFrame?
+        switch outcomes[0] {
+        case .region(let rect, _, let modifiers, let frozen):
+            #expect(direct && rect == area && modifiers == .option)
+            delivered = frozen
+        case .allInOne(let operation, let rect, let display, let frozen):
+            #expect(!direct && rect == area && display == right && operation == choice)
+            delivered = frozen
+        default: Issue.record("Wrong OCR handoff"); return
+        }
+        if action == "live" { #expect(delivered == nil); return }
+        let pixels = try #require(delivered)
+        if direct { #expect(pixels.color(atPixel: 4, 4)?.hex == first.color(atPixel: 4, 4)?.hex) }
+        #expect(pixels.color(atPixel: 175, 4)?.hex == second.color(atPixel: 4, 4)?.hex)
+    }
+
+    @Test(arguments: ["liveText", "liveTranslate", "timer", "windowText", "windowTranslate", "allInOneLive"])
+    func selectionsThatDoNotConsumeFrozenAreaPixelsNeverWait(route: String) throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        let target = Self.displayA
+        let area = target.frame.insetBy(dx: 250, dy: 210)
+        let windows = route.hasPrefix("window")
+        let direct = route.hasPrefix("live")
+        let timer = route == "timer"
+        controller.freezesScreen = windows || timer
+        var result: OverlayController.Outcome?
+        controller.begin(purpose: direct ? .text : .screenshot,
+                         options: .init(allInOne: windows || route == "allInOneLive" ? .init() : nil,
+                                        recapturesLive: timer, selectsLiveTranslation: route == "liveTranslate")) { result = $0 }
+        try #require(controller.isActive && !controller.hasFrames)
+        if windows {
+            let window = WindowTarget(id: 89, frame: area, ownerName: "Test", title: nil)
+            let choice: AllInOneChoice = route == "windowText" ? .text : .translate
+            controller.endAllInOne(choice, area, on: target, targets: [window])
+            guard case .allInOneWindows(let action, let targets, _, _, nil) = result else {
+                Issue.record("Expected isolated window"); return
+            }
+            #expect(action == choice && targets == [window])
+        } else if route == "allInOneLive" {
+            controller.endAllInOne(.translate, area, on: target)
+            guard case .allInOne(.translate, _, _, nil) = result else { Issue.record("Expected live translation"); return }
+        } else {
+            controller.select(area, startingOn: target, modifiers: [])
+            guard case .region(_, _, _, nil) = result else { Issue.record("Expected live selection"); return }
+        }
+        #expect(!controller.isActive)
+    }
+
     @Test func cancelledFrameTaskDoesNotPresentCapturedPixels() async throws {
         let controller = try makeController()
         defer { controller.cancel() }

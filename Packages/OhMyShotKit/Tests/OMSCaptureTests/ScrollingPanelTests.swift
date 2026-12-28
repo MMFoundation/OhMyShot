@@ -94,6 +94,22 @@ struct ScrollingPanelTests {
     }
 
     @MainActor
+    @Test func finishingOnePanelLeavesTheNextCaptureIndependent() {
+        let first = ScrollingPanel(hasPendingPicture: { true })
+        let second = ScrollingPanel(hasPendingPicture: { true })
+        var results: [Int] = []
+        first.onDone = { results.append(1) }
+        second.onDone = { results.append(2) }
+        first.debugPressDone()
+        first.close()
+        first.debugPressDone()
+        #expect(results == [1])
+        second.debugPressDone()
+        #expect(results == [1, 2])
+        second.close()
+    }
+
+    @MainActor
     @Test func closingThePanelDoesNotArmTheNextCapture() {
         let first = ScrollingPanel(hasPendingPicture: { true })
         first.debugPressCancel()

@@ -54,6 +54,18 @@ final class HistoryModel {
         let id = UUID()
         let item: HistoryItem
         let immediately: Bool
+        let expectedPrimary: RegularFileStamp?
+    }
+
+    /// The identities and wording offered by a menu, hover button or VoiceOver action.
+    /// A replacement on disk can leave the capture ID and its JSON revision unchanged.
+    struct TrashOffer {
+        let items: [HistoryItem]
+        let deletion: CaptureDeletionWording
+        let selection: Set<UUID>
+        let queryRevision: UInt64
+        let filterRevision: UInt64
+        let primaries: [UUID: RegularFileStamp]
     }
 
     struct TrashFailure {
@@ -66,18 +78,20 @@ final class HistoryModel {
     }
     private(set) var isReloading = false
     private(set) var isSearchPending = false
+    private(set) var searchFailed = false
+    private var filterRevision: UInt64 = 0
     private(set) var isIndexing = false
     private(set) var searchResultRevision: UInt64 = 0
     var thumbnails = HistoryThumbnailCache()
     private(set) var failedThumbnails: Set<UUID> = []
     var filter: Filter = .all {
-        didSet { if filter != oldValue { reconcileSelectionToVisible() } }
+        didSet { if filter != oldValue { filterRevision &+= 1; reconcileSelectionToVisible() } }
     }
     var appFilter: String? {
-        didSet { if appFilter != oldValue { reconcileSelectionToVisible() } }
+        didSet { if appFilter != oldValue { filterRevision &+= 1; reconcileSelectionToVisible() } }
     }
     var dateFilter: DateFilter = .any {
-        didSet { if dateFilter != oldValue { reconcileSelectionToVisible() } }
+        didSet { if dateFilter != oldValue { filterRevision &+= 1; reconcileSelectionToVisible() } }
     }
     /// The captures selected, as in Finder: a click selects one, ⌘-click adds one or takes it away, ⇧-click selects
     /// the run from the capture clicked last, and ⌘A every capture shown.
@@ -90,11 +104,10 @@ final class HistoryModel {
     private(set) var copyFeedback: CopyFeedback?
     @ObservationIgnored private var copyFeedbackReset: Task<Void, Never>?
     /// LIFO stack of single captures hidden immediately and waiting to move to Trash unless Undo is clicked.
-    private(set) var pendingTrashes: [PendingTrash] = []
+    private let undo: CaptureUndoController
+    var pendingTrashes: [PendingTrash] { undo.historyPending }
     /// Most recently staged capture waiting to move to Trash.
     var pendingTrash: PendingTrash? { pendingTrashes.last }
-    @ObservationIgnored private var pendingTrashTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var isPendingTrashHovered = false
     @ObservationIgnored private let trashDelay: Duration
     /// Captures waiting for the user to confirm they go to the Trash.
     var trashRequest: TrashRequest?
@@ -182,6 +195,8 @@ final class HistoryModel {
         self.searchDelay = searchDelay
         self.thumbnailLoader = thumbnailLoader ?? { url in await HistoryStore.cardThumbnail(of: url, maxPixels: 520) }
         self.trashDelay = trashDelay
+        self.undo = actions.undo ?? CaptureUndoController()
+        undo.attach(self)
     }
 
     var resolvedTranslate: ((HistoryItem) -> Void)? {
@@ -190,8 +205,8 @@ final class HistoryModel {
 
     /// Loaded captures excluding any captures currently staged in the Undo Trash stack.
     var activeItems: [HistoryItem] {
-        guard !pendingTrashes.isEmpty else { return items }
-        let stagedIDs = Set(pendingTrashes.map(\.item.id))
+        guard undo.canUndo else { return items }
+        let stagedIDs = undo.pendingIDs
         return items.filter { !stagedIDs.contains($0.id) }
     }
 
@@ -387,7 +402,7 @@ final class HistoryModel {
     /// Captures the search found that the active filters leave out.
     var foundElsewhere: Int {
         guard let matches, hasActiveFilters else { return 0 }
-        let stagedIDs = Set(pendingTrashes.map(\.item.id))
+        let stagedIDs = undo.pendingIDs
         let activeMatches = stagedIDs.isEmpty ? matches.count : matches.keys.filter { !stagedIDs.contains($0) }.count
         return max(0, activeMatches - visibleItems.count)
     }
@@ -574,16 +589,8 @@ final class HistoryModel {
         pendingText.formIntersection(ids)
         failedIndexingIDs.subtract(removed.union(changed))
         if let appFilter, !items.contains(where: { Self.filterName(of: $0) == appFilter }) { self.appFilter = nil }
-        if !pendingTrashes.isEmpty {
-            let stale = pendingTrashes.filter { !ids.contains($0.item.id) }
-            for entry in stale {
-                pendingTrashTasks.removeValue(forKey: entry.id)?.cancel()
-            }
-            if !stale.isEmpty {
-                pendingTrashes.removeAll { !ids.contains($0.item.id) }
-                if pendingTrashes.isEmpty { isPendingTrashHovered = false }
-            }
-        }
+        // A listing can be empty on a transient read error. Only Undo or the original
+        // deadline may release a staged file. Under Never this may be its last hold.
         if !removed.isEmpty { forgetText(of: removed) }
         invalidateThumbnails(removed.union(changed))
         if !changed.isEmpty {
@@ -616,7 +623,7 @@ final class HistoryModel {
         while !isReleased, !Task.isCancelled, requested == queryRevision {
             // A completed directory scan can start text loads, each of which may replace the search.
             let text = isSearching ? textLoads.values.first : nil
-            guard let task = reloadTask ?? text ?? searchTask else { return !isSearchPending }
+            guard let task = reloadTask ?? text ?? searchTask else { return !isSearchPending && !searchFailed }
             await task.value
         }
         return false
@@ -723,6 +730,7 @@ final class HistoryModel {
         excerptLoaded = []
         searchResultRevision &+= 1
         let query = query
+        searchFailed = false
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             matches = nil
             searchTerms = []
@@ -750,10 +758,13 @@ final class HistoryModel {
             } catch {
                 guard let self, !isReleased, mine == searchRevision else { return }
                 isSearchPending = false
+                searchFailed = true
                 searchTask = nil
             }
         }
     }
+
+    func retrySearch() { if searchFailed { search() } }
 
     /// Only visible grid cards ask for excerpts. Membership matching and excerpt construction both stay
     /// on the index actor; stale cards cannot publish text for a different query or picture.
@@ -815,10 +826,11 @@ final class HistoryModel {
         }
     }
 
-    /// The window has closed: commit any deferred single-item trash, release its pictures and search text, and cancel pending reads.
+    /// Release the entire window. The application’s Undo controller retains only pending operations.
     func release() {
         isReleased = true
-        commitPendingTrash()
+        if actions.undo == nil { commitPendingTrash() }
+        undo.detach(self)
         retention.cancel()
         for task in textLoads.values { task.cancel() }
         textLoads = [:]
@@ -911,38 +923,54 @@ final class HistoryModel {
         }
     }
 
-    private func attemptRemoval(_ item: HistoryItem, immediately: Bool) -> TrashFailure? {
+    private func attemptRemoval(_ item: HistoryItem, immediately: Bool, expectedPrimary: RegularFileStamp?) -> TrashFailure? {
         let wording = CaptureDeletionWording(immediately: immediately)
+        func changedFile() -> TrashFailure? {
+            if let current = store.item(id: item.id), current.effectiveContentRevision != item.effectiveContentRevision {
+                if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = current }
+            } else if RegularFileStamp(store.fileURL(for: item)) != expectedPrimary {
+                // A replacement outside the app can still have the old sidecar and thumbnail.
+                invalidateThumbnails([item.id])
+                refreshThumbnails(for: [item.id])
+                forgetText(of: [item.id])
+                loadText(of: [item.id])
+            } else {
+                return nil
+            }
+            return TrashFailure(deletion: wording, message: String(localized: "The capture changed. Nothing was deleted.", bundle: .module))
+        }
+        if let failure = changedFile() { return failure }
         guard !actions.isBeingEdited(item) else {
             return TrashFailure(deletion: wording, message: String(localized: "Close the capture’s editor first.", bundle: .module))
         }
         do {
-            let remove = immediately ? actions.deleteImmediately ?? actions.moveToTrash : actions.moveToTrash
-            try remove(item)
+            try actions.removal(immediately: immediately, expectedPrimary: expectedPrimary)(item)
             return nil
         } catch {
-            return TrashFailure(deletion: wording, message: error.localizedDescription)
+            return changedFile() ?? TrashFailure(deletion: wording, message: error.localizedDescription)
         }
     }
 
     /// Confirmed batches use the request's disposition. A direct call takes one snapshot for the whole batch.
-    func moveToTrash(_ gone: [HistoryItem], immediately: Bool? = nil) {
+    func moveToTrash(_ gone: [HistoryItem], immediately: Bool? = nil, expectedPrimaries: [UUID: RegularFileStamp]? = nil) {
         guard !isReleased else { return }
         let immediately = immediately ?? deletion.immediately
         let requestedIDs = Set(gone.map(\.id))
         var staged: [UUID: PendingTrash] = [:]
-        if !pendingTrashes.isEmpty {
-            for pending in pendingTrashes where requestedIDs.contains(pending.item.id) {
-                staged[pending.item.id] = pending
-                pendingTrashTasks.removeValue(forKey: pending.id)?.cancel()
-            }
-            pendingTrashes.removeAll { requestedIDs.contains($0.item.id) }
-            if pendingTrashes.isEmpty { isPendingTrashHovered = false }
+        var releases: [() -> Void] = []
+        defer { for release in releases { release() } }
+        for pending in pendingTrashes where requestedIDs.contains(pending.item.id) {
+            staged[pending.item.id] = pending
+            if let release = undo.takeHistoryRelease(pending.id) { releases.append(release) }
         }
         var ids: Set<UUID> = []
         for item in gone {
             let pending = staged[item.id]
-            if let failure = attemptRemoval(pending?.item ?? item, immediately: pending?.immediately ?? immediately) {
+            let expected: RegularFileStamp?
+            if let pending { expected = pending.expectedPrimary }
+            else if let expectedPrimaries { expected = expectedPrimaries[item.id] }
+            else { expected = RegularFileStamp(store.fileURL(for: item)) }
+            if let failure = attemptRemoval(pending?.item ?? item, immediately: pending?.immediately ?? immediately, expectedPrimary: expected) {
                 trashFailure = failure
                 if let pending { restorePendingTrash(pending.item) }
             } else {
@@ -957,92 +985,41 @@ final class HistoryModel {
 
     /// Hides a single capture immediately and defers moving it to Trash for `trashDelay` (5 s) on a LIFO Undo stack.
     func stageTrash(_ item: HistoryItem) {
-        guard !isReleased, !pendingTrashes.contains(where: { $0.item.id == item.id }) else { return }
+        stageTrash(item, expectedPrimary: RegularFileStamp(store.fileURL(for: item)))
+    }
+
+    private func stageTrash(_ item: HistoryItem, expectedPrimary: RegularFileStamp?) {
+        guard !isReleased, !undo.contains(item.id) else { return }
         let wording = deletion
         guard !actions.isBeingEdited(item) else {
             trashFailure = TrashFailure(deletion: wording, message: String(localized: "Close the capture’s editor first.", bundle: .module))
             return
         }
-        actions.sharing.cancel(item)
         advanceSelection(removing: [item.id])
         if previewURL == store.fileURL(for: item) {
             previewURL = nil
         }
-        let pending = PendingTrash(item: item, immediately: wording.immediately)
-        pendingTrashes.append(pending)
+        let pending = PendingTrash(item: item, immediately: wording.immediately, expectedPrimary: expectedPrimary)
+        let remove = actions.removal(immediately: wording.immediately, expectedPrimary: pending.expectedPrimary)
+        undo.stageHistory(pending, store: store, delay: trashDelay, isBeingEdited: actions.isBeingEdited, remove: remove)
+        // Cancelling a failed upload can synchronously release its last hold under Never.
+        actions.sharing.cancel(item)
         recomputeDiskUsage()
         VoiceOver.announce(wording.done, from: window)
-        if !isPendingTrashHovered {
-            schedulePendingTrashCommit(for: pending)
-        }
     }
 
-    private func schedulePendingTrashCommit(for pending: PendingTrash) {
-        pendingTrashTasks[pending.id]?.cancel()
-        let delay = trashDelay
-        pendingTrashTasks[pending.id] = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, self.pendingTrashes.contains(where: { $0.id == pending.id }) else { return }
-            self.commitPendingTrash(id: pending.id)
-        }
-    }
+    func setPendingTrashHovered(_ hovered: Bool) { undo.setHistoryHovered(hovered) }
 
-    /// Freezes all staged Trash countdowns while the pointer hovers the Undo toast, and resumes on exit.
-    func setPendingTrashHovered(_ hovered: Bool) {
-        guard hovered != isPendingTrashHovered else { return }
-        isPendingTrashHovered = hovered
-        if hovered {
-            for task in pendingTrashTasks.values { task.cancel() }
-            pendingTrashTasks.removeAll()
-        } else {
-            for pending in pendingTrashes {
-                schedulePendingTrashCommit(for: pending)
-            }
-        }
-    }
-
-    /// Cancels the most recently staged single-item trash and restores the capture immediately into the visible grid.
     @discardableResult
-    func undoPendingTrash() -> Bool {
-        while let pending = pendingTrashes.popLast() {
-            pendingTrashTasks.removeValue(forKey: pending.id)?.cancel()
-            if pendingTrashes.isEmpty { isPendingTrashHovered = false }
-            let fileURL = store.fileURL(for: pending.item)
-            guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else {
-                items.removeAll { $0.id == pending.item.id }
-                continue
-            }
-            restorePendingTrash(pending.item)
-            VoiceOver.announce(String(localized: "Restored", bundle: .module), from: window)
-            return true
-        }
-        return false
-    }
+    func undoPendingTrash() -> Bool { undo.undoHistory() }
 
-    /// Commits every staged single-item trash immediately (window close or app quit).
-    func commitPendingTrash() {
-        let staged = pendingTrashes
-        guard !staged.isEmpty else { return }
-        for task in pendingTrashTasks.values { task.cancel() }
-        pendingTrashTasks.removeAll()
-        pendingTrashes.removeAll()
-        isPendingTrashHovered = false
-        commit(staged)
-    }
+    func commitPendingTrash() { undo.commitHistory() }
 
-    private func commitPendingTrash(id: UUID) {
-        pendingTrashTasks.removeValue(forKey: id)?.cancel()
-        guard let index = pendingTrashes.firstIndex(where: { $0.id == id }) else { return }
-        let pending = pendingTrashes.remove(at: index)
-        if pendingTrashes.isEmpty { isPendingTrashHovered = false }
-        commit([pending])
-    }
-
-    private func commit(_ staged: [PendingTrash]) {
+    func commit(_ staged: [PendingTrash]) -> Bool {
         var removedIDs: Set<UUID> = []
         var lastFailure: TrashFailure?
         for pending in staged {
-            if let failure = attemptRemoval(pending.item, immediately: pending.immediately) {
+            if let failure = attemptRemoval(pending.item, immediately: pending.immediately, expectedPrimary: pending.expectedPrimary) {
                 lastFailure = failure
                 restorePendingTrash(pending.item)
             } else {
@@ -1060,10 +1037,15 @@ final class HistoryModel {
             items.removeAll { removedIDs.contains($0.id) }
             reload()
         }
+        return lastFailure == nil
     }
 
-    private func restorePendingTrash(_ item: HistoryItem) {
+    func restorePendingTrash(_ item: HistoryItem) {
         guard !isReleased else { return }
+        if !items.contains(where: { $0.id == item.id }) {
+            reload()
+            return
+        }
         if visibleItems.contains(where: { $0.id == item.id }) {
             selection = [item.id]
             focus = item.id
@@ -1087,13 +1069,37 @@ final class HistoryModel {
         }
     }
 
-    /// Moves captures to the Trash: a single capture stages a 5-second undoable delete; several ask confirmation first.
-    func requestTrash(_ targets: [HistoryItem]) {
-        guard !targets.isEmpty else { return }
+    func trashOffer(_ targets: [HistoryItem]) -> TrashOffer {
+        TrashOffer(items: targets, deletion: deletion, selection: selection, queryRevision: queryRevision,
+                   filterRevision: filterRevision, primaries: removalStamps(targets))
+    }
+
+    /// A keyboard command is offered and invoked in one step.
+    func requestTrash(_ targets: [HistoryItem], from menuItem: HistoryItem? = nil) {
+        requestTrash(trashOffer(targets), from: menuItem)
+    }
+
+    /// A single capture stages an undoable delete. Several ask for confirmation first.
+    func requestTrash(_ offer: TrashOffer, from menuItem: HistoryItem? = nil) {
+        let targets = offer.items
+        guard !targets.isEmpty, canTrashShown else { return }
+        // A system context menu can outlive the grid that built it. A completed search
+        // or a different selection must not authorize the old menu's targets.
+        let ids = Set(targets.map(\.id))
+        let current = visibleItems.filter { ids.contains($0.id) }
+        guard offer.selection == selection, offer.queryRevision == queryRevision, offer.filterRevision == filterRevision,
+              offer.deletion.immediately == deletion.immediately, sameCaptures(current, targets),
+              offer.primaries == removalStamps(current),
+              menuItem.map({ sameCaptures(itemsActedOn(from: $0), targets) }) ?? true else {
+            resultsChanged(immediately: offer.deletion.immediately)
+            return
+        }
         if targets.count == 1 {
-            stageTrash(targets[0])
+            stageTrash(targets[0], expectedPrimary: offer.primaries[targets[0].id])
         } else {
-            trashRequest = TrashRequest(items: targets, isEverything: targets.count == activeItems.count, immediately: deletion.immediately)
+            trashRequest = TrashRequest(items: targets, isEverything: targets.count == activeItems.count, immediately: offer.deletion.immediately,
+                                        shownScope: shownScope, queryRevision: offer.queryRevision, filterRevision: offer.filterRevision,
+                                        selectedIDs: offer.selection, expectedPrimaries: offer.primaries)
         }
     }
 
@@ -1102,11 +1108,57 @@ final class HistoryModel {
         requestTrash(selectedItems)
     }
 
-    /// Asks before moving every capture the window shows to the Trash.
+    /// Keep old results visible while editing the search. They are not the scope of the new query.
+    var canTrashShown: Bool { !isReleased && !isReloading && !isUpdatingSearch && !searchFailed && !visibleItems.isEmpty }
+
+    private var shownScope: String {
+        let kind: String = switch filter {
+        case .all: ""
+        case .screenshots: String(localized: "Screenshots", bundle: .module)
+        case .recordings: String(localized: "Recordings", bundle: .module)
+        case .favorites: String(localized: "Favorites", bundle: .module)
+        }
+        return [query.trimmingCharacters(in: .whitespacesAndNewlines), kind, appFilter ?? "", dateFilter == .any ? "" : dateFilter.title]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func removalStamps(_ items: [HistoryItem]) -> [UUID: RegularFileStamp] {
+        var stamps = [UUID: RegularFileStamp]()
+        for item in items { stamps[item.id] = RegularFileStamp(store.fileURL(for: item)) }
+        return stamps
+    }
+
+    private func sameCaptures(_ current: [HistoryItem], _ requested: [HistoryItem]) -> Bool {
+        current.elementsEqual(requested) {
+            $0.id == $1.id && $0.fileName == $1.fileName && $0.effectiveContentRevision == $1.effectiveContentRevision
+        }
+    }
+
+    private func resultsChanged(immediately: Bool) {
+        trashFailure = TrashFailure(deletion: .init(immediately: immediately),
+                                    message: String(localized: "The results changed. Review the captures and try again.", bundle: .module))
+    }
+
     func trashShown() {
+        guard canTrashShown else { return }
         let shown = visibleItems
-        guard !shown.isEmpty else { return }
-        trashRequest = TrashRequest(items: shown, isEverything: shown.count == activeItems.count, immediately: deletion.immediately)
+        trashRequest = TrashRequest(items: shown, isEverything: shown.count == activeItems.count, immediately: deletion.immediately,
+                                    shownScope: shownScope, queryRevision: queryRevision, filterRevision: filterRevision,
+                                    expectedPrimaries: removalStamps(shown))
+    }
+
+    func confirmRemoval(_ request: TrashRequest) {
+        if let revision = request.queryRevision {
+            let ids = Set(request.items.map(\.id))
+            let current = request.selectedIDs == nil ? visibleItems : visibleItems.filter { ids.contains($0.id) }
+            guard canTrashShown, revision == queryRevision, request.filterRevision == filterRevision,
+                  request.selectedIDs == nil || request.selectedIDs == selection, sameCaptures(current, request.items),
+                  request.expectedPrimaries == nil || removalStamps(current) == request.expectedPrimaries else {
+                resultsChanged(immediately: request.immediately)
+                return
+            }
+        }
+        moveToTrash(request.items, immediately: request.immediately, expectedPrimaries: request.expectedPrimaries)
     }
 
     /// Copies one capture as Copy always has; several as their files, as Finder's Copy does.

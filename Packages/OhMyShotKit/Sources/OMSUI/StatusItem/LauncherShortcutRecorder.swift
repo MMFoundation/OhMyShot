@@ -7,7 +7,7 @@ import OMSCore
 import OMSDesign
 
 /// Drives inline keyboard-shortcut recording directly inside the menu bar launcher popover so users can click
-/// "Set Shortcut" or an existing shortcut pill on any card or list row without leaving the menu bar.
+/// the keyboard symbol or an existing shortcut on any card or tool without leaving the menu bar.
 @MainActor
 @Observable
 final class LauncherShortcutSession {
@@ -17,8 +17,24 @@ final class LauncherShortcutSession {
     var pendingModifier: ModifierDoubleTap? { doubleTapRecorder.pendingModifier }
     /// Brief inline status message shown when an assignment clears another command's keys.
     private(set) var notice: String?
-    /// Incremented whenever any shortcut assignment changes so SwiftUI re-reads `HotkeyCenter.displayKeys`.
+    /// Incremented whenever an assignment changes so the open launcher refreshes `HotkeyCenter.displayKeys`.
     private(set) var revision = 0
+    private(set) var systemConflicts = Set<CaptureShortcut>()
+    @ObservationIgnored var readHotKeys: () -> [String: Any]? = SystemScreenshotKeys.readHotKeys
+
+    func assignment(for shortcut: CaptureShortcut) -> AssignedShortcut? {
+        HotkeyCenter.assignedShortcut(for: shortcut.name, in: defaults, keyboard: keyboard)
+    }
+
+    /// Read the system preferences once per opening or change, never per tile or countdown tick.
+    func refreshSystemConflicts() {
+        let bindings = CaptureShortcut.allCases.compactMap { shortcut in
+            assignment(for: shortcut).map { SystemScreenshotKeys.Binding(shortcut, $0) }
+        }
+        let clashes = SystemScreenshotKeys.clashes(hotKeys: readHotKeys(), bindings: bindings)
+        systemConflicts = Set(clashes.filter(\.takenByMacOS).map(\.shortcut))
+        revision &+= 1
+    }
 
     var isRecording: Bool { editing != nil }
 
@@ -27,6 +43,7 @@ final class LauncherShortcutSession {
     /// Backing defaults store, injectable for unit tests.
     @ObservationIgnored var defaults: UserDefaults = .standard
     @ObservationIgnored var keyboard = ShortcutKeyboard.system
+    @ObservationIgnored var confirmReassignment: ((String) -> Bool)?
     @ObservationIgnored var watchKeys: (@escaping (NSEvent) -> NSEvent?) -> Any? = {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged], handler: $0)
     }
@@ -82,7 +99,7 @@ final class LauncherShortcutSession {
     func clear(_ shortcut: CaptureShortcut) {
         if editing == shortcut { stop() }
         HotkeyCenter.setAssignedShortcut(nil, for: shortcut.name, in: defaults, keyboard: keyboard)
-        revision &+= 1
+        refreshSystemConflicts()
         showNotice(String(localized: "Cleared shortcut for \(shortcut.title).", bundle: .module))
     }
 
@@ -140,16 +157,14 @@ final class LauncherShortcutSession {
     }
 
     private func commit(_ assigned: AssignedShortcut?, for target: CaptureShortcut) {
-        HotkeyCenter.setAssignedShortcut(assigned, for: target.name, in: defaults, keyboard: keyboard)
-        let custom = customShortcuts()
-        let cleared = HotkeyCenter.clearOtherAssignments(
-            of: assigned,
-            keeping: target.name,
-            among: HotkeyCenter.allShortcutNames(customShortcuts: custom),
-            in: defaults, keyboard: keyboard
-        )
-        revision &+= 1
+        // The transient popover can close during confirmation. Restore the event monitors first.
         stop()
+        guard let cleared = ShortcutReassignment.commit(
+            assigned, for: target.name, customShortcuts: customShortcuts, defaults: defaults, keyboard: keyboard,
+            confirm: confirmReassignment
+        ) else { return }
+        let custom = customShortcuts()
+        refreshSystemConflicts()
         if let clearedMessage = ShortcutsSettingsView.clearedNoticeText(for: cleared, customShortcuts: custom) {
             showNotice(clearedMessage)
         } else if let keys = assigned?.displayString {

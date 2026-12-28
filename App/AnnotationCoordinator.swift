@@ -16,6 +16,13 @@ final class AnnotationCoordinator {
     private var opening: [UUID: Task<Bool, Never>] = [:]
     /// Editors of project files, by file.
     private var projectEditors: [URL: AnnotationEditorWindowController] = [:]
+    /// A standalone project's upload has no History revision. Keep the editor's revision
+    /// check only while the editor is open. Its old token never matches an untracked file.
+    private var projectUploadSources: [UUID: @MainActor () -> UploadSourceVersion] = [:]
+
+    func projectUploadVersion(for id: UUID) -> UploadSourceVersion? {
+        projectUploadSources[id]?()
+    }
     /// Saves a copy of a project's picture to the export location, with the scale it was made at; returns where it went.
     var saveFile: ((URL, Double) async -> URL?)?
     /// A capture's picture changed: its record, and the picture's encoded data.
@@ -30,7 +37,7 @@ final class AnnotationCoordinator {
     var saveAs: ((URL, HistoryItem?, Double?) async -> URL?)?
     /// The file to hand to another app when an editor's picture is dragged out, from the picture's file and its scale
     /// (nil when unknown); nil when it could not be made, and then nothing goes.
-    var fileToHandOver: ((URL, Double?) -> URL?)?
+    var fileToHandOver: ((URL, Double?, HistoryItem?) -> URL?)?
     /// Puts an editor's picture on the clipboard and reports success: the picture, its PNG, its name, and its scale (nil when unknown).
     var copyPicture: ((CGImage, Data, String, Double?) async -> Bool)?
     /// As copyPicture, with the capture's id when it has one so its output profile follows it into the editor.
@@ -39,9 +46,10 @@ final class AnnotationCoordinator {
     var pinPicture: ((CGImage, CGFloat, HistoryItem?) -> Void)?
     /// What an editor offers for uploading: the destinations as cards list them.
     var uploadMenu: (() -> UploadMenu)?
-    /// Uploads an editor's picture file as a card's Upload does: the upload's identity (the capture's, or one of the
-    /// project's editor), the file, the destination (nil for the default), and its scale (nil when unknown).
-    var uploadFile: ((UUID, URL, UUID?, Double?) -> Void)?
+    var uploadDestination: ((UUID?) -> UploadDestination?)?
+    /// The editor pins the destination and rendered revision before handing off the file.
+    /// The upload coordinator rechecks authorization after asynchronous conversion.
+    var uploadFile: ((UUID, URL, UUID, Double?, @escaping @MainActor () -> Bool) -> Void)?
     /// Whether the upload of that identity is under way.
     var isUploading: ((UUID) -> Bool)?
     /// Opens text recognition on an editor's rendered capture: the picture, its pixels per point, and its title.
@@ -67,6 +75,8 @@ final class AnnotationCoordinator {
         // Opened again while loading: the editor on its way is the one.
         guard !bringOpenEditorForward(id), entry.kind == .screenshot, opening[id] == nil else { return }
         let history = history
+        // Bind the visible rendition before loading the original and editable marks off-main.
+        let openingFile = try? HistoryImageBatch([entry], store: history)
         opening[id] = Task { [weak self] in
             guard let self else { return false }
             defer {
@@ -75,7 +85,7 @@ final class AnnotationCoordinator {
             }
             let loaded = await AnnotationCaptureSource.load(entry, from: history)
             if bringOpenEditorForward(id) { return true }
-            guard let loaded else {
+            guard let loaded, let openingFile, (try? openingFile.validate()) != nil else {
                 Log.capture.error("Could not read \(entry.fileName, privacy: .private) to annotate it")
                 NSApp.activate()
                 NSAlert(error: CocoaError(.fileReadCorruptFile)).runModal()
@@ -92,12 +102,13 @@ final class AnnotationCoordinator {
                 guard alert.runModal() == .alertFirstButtonReturn else { return false }
             }
             do {
-                let item = try await loaded.itemForEditing(entry, in: history)
+                let (item, file) = try await loaded.fileForEditing(entry, in: history, original: openingFile)
+                try file.validate()
                 if item.id != id {
                     onEditing?(item.id, true)
                     onAdded?(item)
                 }
-                if !bringOpenEditorForward(item.id) { showEditor(for: item, source: loaded, scale: scale) }
+                if !bringOpenEditorForward(item.id) { showEditor(for: item, file: file, source: loaded, scale: scale) }
                 return true
             } catch {
                 NSAlert(error: error).runModal()
@@ -126,8 +137,21 @@ final class AnnotationCoordinator {
         if inHistory, opening[id] == nil { onEditing?(id, false) }
     }
 
-    private func showEditor(for entry: HistoryItem, source loaded: AnnotationCaptureSource, scale: CGFloat) {
+    /// A confirmed write or rollback can replace the inode. Only the code that
+    /// committed that replacement can rebind the editor to the new file.
+    private final class EditorFile {
+        var current: HistoryImageBatch?
+        init(_ current: HistoryImageBatch?) { self.current = current }
+
+        func matches(_ file: URL) -> Bool {
+            guard let current else { return false }
+            return (try? current.file(at: 0)) == file
+        }
+    }
+
+    private func showEditor(for entry: HistoryItem, file: HistoryImageBatch, source loaded: AnnotationCaptureSource, scale: CGFloat) {
         let id = entry.id
+        let source = EditorFile(file)
         let editor = AnnotationEditorWindowController(
             image: loaded.image,
             scale: loaded.document?.scale ?? entry.pixelsPerPoint.map { CGFloat($0) } ?? scale,
@@ -135,13 +159,13 @@ final class AnnotationCoordinator {
             title: (entry.fileName as NSString).deletingPathExtension,
             fileURL: history.fileURL(for: entry),
             actions: Self.editorActions(
-                keep: { [weak self] document, png, image in self?.keep(id, document: document, png: png, image: image) },
+                keep: { [weak self] document, png, image in self?.keep(id, source: source, document: document, png: png, image: image) },
                 save: { [weak self] file in
                     guard let self, let entry = self.history.item(id: id) else { return nil }
                     return await self.saveCopy?(entry, file)
                 },
                 coordinator: self, name: (entry.fileName as NSString).deletingPathExtension, scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint },
-                entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }
+                entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
             )
         )
         editor.onClose = MemoryRelief.releasingOnNextTurn { [weak self, weak editor] in
@@ -172,6 +196,7 @@ final class AnnotationCoordinator {
         // editor; without one a key of its own, so quitting asks about this editor too, until History has the capture.
         var id = record?.id ?? UUID()
         var inHistory = record != nil
+        let source = EditorFile(record.flatMap { try? HistoryImageBatch([$0], store: history) })
         if inHistory { onEditing?(id, true) }
         let editor = AnnotationEditorWindowController(
             image: image, scale: scale, document: document, title: title, fileURL: nil,
@@ -184,22 +209,24 @@ final class AnnotationCoordinator {
                             editors[entry.id] = editors.removeValue(forKey: id)
                             id = entry.id
                             inHistory = true
+                            source.current = try HistoryImageBatch([entry], store: history)
                             onEditing?(id, true)
                             onAdded?(entry)
-                            return history.fileURL(for: entry)
+                            let file = history.fileURL(for: entry)
+                            return source.matches(file) ? file : nil
                         } catch {
                             Log.capture.error("Adding a capture to the history from its editor failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
                             return nil
                         }
                     }
-                    return keep(id, document: document, png: png, image: picture)
+                    return keep(id, source: source, document: document, png: png, image: picture)
                 },
                 save: { [weak self] file in
                     guard let self, let entry = history.item(id: id) else { return nil }
                     return await saveCopy?(entry, file)
                 },
                 coordinator: self, name: title, scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint ?? Double(scale) },
-                entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }
+                entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
             )
         )
         editor.onClose = MemoryRelief.releasingOnNextTurn { [weak self, weak editor] in
@@ -215,13 +242,22 @@ final class AnnotationCoordinator {
     /// does them. `uploadID` names the editor's uploads: the capture's own, or one a project's editor keeps.
     private static func editorActions(
         keep: @escaping (AnnotationDocument, Data, CGImage) -> URL?, save: @escaping (URL) async -> URL?,
-        coordinator: AnnotationCoordinator, name: String, scale: @escaping () -> Double?, entry: @escaping () -> HistoryItem?, uploadID: @escaping () -> UUID
+        coordinator: AnnotationCoordinator, name: String, scale: @escaping () -> Double?, entry: @escaping () -> HistoryItem?,
+        uploadID: @escaping () -> UUID, historyFile: EditorFile?
     ) -> AnnotationEditorWindowController.Actions {
         var actions = AnnotationEditorWindowController.Actions(keep: keep, save: save)
+        if let historyFile {
+            actions.isCurrentHistoryFile = historyFile.matches
+        } else {
+            actions.exportProjectImage = { [weak coordinator] file, scale, saveAs in
+                if saveAs { return await coordinator?.saveAs?(file, nil, scale) }
+                return await coordinator?.saveFile?(file, scale)
+            }
+        }
         actions.saveAs = { [weak coordinator] file in await coordinator?.saveAs?(file, entry(), scale()) }
         actions.fileToHandOver = { [weak coordinator] file in
             guard let fileToHandOver = coordinator?.fileToHandOver else { return file }
-            return fileToHandOver(file, scale())
+            return fileToHandOver(file, scale(), entry())
         }
         actions.copy = { [weak coordinator] image, png, pictureScale in
             // The picture copied is rendered now, before it is kept: its own scale, not the last kept one, which
@@ -235,7 +271,13 @@ final class AnnotationCoordinator {
         // doesn't show them, a redaction among them.
         actions.pin = { [weak coordinator] image, pixelsPerPoint, kept in coordinator?.pinPicture?(image, pixelsPerPoint, kept ? entry() : nil) }
         actions.uploadMenu = { [weak coordinator] in coordinator?.uploadMenu?() ?? .hidden }
-        actions.upload = { [weak coordinator] file, destination in coordinator?.uploadFile?(uploadID(), file, destination, scale()) }
+        actions.uploadDestination = { [weak coordinator] destination in coordinator?.uploadDestination?(destination) }
+        actions.uploadPrepared = { [weak coordinator] upload in
+            guard let coordinator, upload.whileAuthorized() else { return }
+            let id = uploadID()
+            if historyFile == nil { coordinator.projectUploadSources[id] = upload.sourceVersion }
+            coordinator.uploadFile?(id, upload.file, upload.destinationID, scale(), upload.whileAuthorized)
+        }
         actions.isUploading = { [weak coordinator] in coordinator?.isUploading?(uploadID()) ?? false }
         if coordinator.tell != nil {
             actions.tell = { [weak coordinator] sentence in coordinator?.tell?(sentence) }
@@ -336,11 +378,13 @@ final class AnnotationCoordinator {
                         }
                     },
                     save: { [weak self] picture in await self?.saveFile?(picture, currentScale()) },
-                    coordinator: self, name: file.deletingPathExtension().lastPathComponent, scale: currentScale, entry: { nil }, uploadID: { uploadID }
+                    coordinator: self, name: file.deletingPathExtension().lastPathComponent, scale: currentScale,
+                    entry: { nil }, uploadID: { uploadID }, historyFile: nil
                 )
             )
             editor.confirmsSaveOnClose = true
             editor.onClose = MemoryRelief.unlinkOnClose(editor) { [weak self] closing in
+                self?.projectUploadSources[uploadID] = nil
                 if self?.projectEditors[file] === closing { self?.projectEditors[file] = nil }
                 ProjectPicture.remove(picture)
                 MemoryRelief.endEventWait()
@@ -360,8 +404,8 @@ final class AnnotationCoordinator {
         return (project, try await ProjectPicture.make(for: project, from: file))
     }
 
-    private func keep(_ id: UUID, document: AnnotationDocument, png: Data, image: CGImage) -> URL? {
-        guard let entry = history.item(id: id) else { return nil }
+    private func keep(_ id: UUID, source: EditorFile, document: AnnotationDocument, png: Data, image: CGImage) -> URL? {
+        guard let entry = history.item(id: id), source.matches(history.fileURL(for: entry)) else { return nil }
         do {
             // The document's scale is the picture's: a resize scales it with the pixels, and undoing one scales it back. A
             // capture that had no scale (a picture from a file that gave none) is not given the one the editor guessed.
@@ -369,13 +413,16 @@ final class AnnotationCoordinator {
             let updated = try history.keepAnnotatedImage(
                 of: entry, with: png, pixelWidth: image.width, pixelHeight: image.height,
                 annotations: document.isEmpty ? nil : try JSONEncoder().encode(document), pixelsPerPoint: scale
-            )
+            ) {
+                source.current = try? HistoryImageBatch([entry], store: history)
+            }
+            source.current = try HistoryImageBatch([updated], store: history)
             let file = history.fileURL(for: updated)
             if let onChange {
                 onChange(updated, document.isEmpty ? (try? Data(contentsOf: file)) ?? png : png)
             }
             Log.capture.notice("Kept the marks on \(entry.fileName, privacy: .private): \(document.items.count, privacy: .public) mark(s)")
-            return file
+            return source.matches(file) ? file : nil
         } catch {
             Log.capture.error("Keeping the marks failed: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
             return nil
@@ -388,12 +435,13 @@ extension HistoryStore {
     /// Removes the previous marks before changing the visible picture and restores them only after rolling its pixels back.
     /// Nil annotations put the capture back as taken.
     @MainActor func keepAnnotatedImage(
-        of item: HistoryItem, with png: Data, pixelWidth: Int, pixelHeight: Int, annotations: Data?, pixelsPerPoint: Double? = nil
+        of item: HistoryItem, with png: Data, pixelWidth: Int, pixelHeight: Int, annotations: Data?, pixelsPerPoint: Double? = nil,
+        onRollback: () -> Void = {}
     ) throws -> HistoryItem {
         let files = AnnotationFiles(picture: fileURL(for: item), original: originalURL(for: item), marks: annotationsURL(for: item))
         let hadOriginal = try files.hasFile(at: files.original)
         guard annotations != nil || hadOriginal else { return item }
-        return try files.withBackup(hadOriginal: hadOriginal, restoringOriginal: annotations == nil) {
+        return try files.withBackup(hadOriginal: hadOriginal, restoringOriginal: annotations == nil, onRollback: onRollback) {
             if let annotations {
                 return try replaceImage(
                     of: item, with: png, pixelWidth: pixelWidth, pixelHeight: pixelHeight, annotations: annotations, pixelsPerPoint: pixelsPerPoint
@@ -420,7 +468,7 @@ private struct AnnotationFiles {
         }
     }
 
-    func withBackup(hadOriginal: Bool, restoringOriginal: Bool, write: () throws -> HistoryItem) throws -> HistoryItem {
+    func withBackup(hadOriginal: Bool, restoringOriginal: Bool, onRollback: () -> Void, write: () throws -> HistoryItem) throws -> HistoryItem {
         let manager = FileManager.default
         let hadMarks = try hasFile(at: marks)
         let directory = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: picture, create: true)
@@ -439,6 +487,7 @@ private struct AnnotationFiles {
             canRemoveBackup = false
             try rollBack(from: backup, hadOriginal: hadOriginal, hadMarks: hadMarks, restoringOriginal: restoringOriginal)
             canRemoveBackup = true
+            onRollback()
             throw error
         }
     }

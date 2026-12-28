@@ -289,6 +289,35 @@ struct TranslationCardModelTests {
         #expect(translations.asked.count == (change == .close ? 1 : 2))
     }
 
+    @Test func partialTranslationSurvivesRefusalAndAStaleCompletion() async throws {
+        let model = TranslationCardModel(typingPause: .zero)
+        let translations = Translations()
+        let french = Locale.Language(identifier: "fr")
+        var outcome = Translator.Outcome(target: hans)
+        outcome.translations = [0: "开发者"]
+        outcome.needsDownload = [french]
+        let result = TranslationCard.Result(outcome: outcome, text: "开发者\nBonjour")
+        var finish: ((Bool) -> Void)?
+        model.onDownload = { source, target, finished in
+            #expect(source == french && target == self.hans)
+            finish = finished
+        }
+        model.fill("Developer\nBonjour", target: "zh-Hans", languages: [hans, french], completed: result) {
+            try await translations.translate($0, from: $1, to: $2)
+        }
+        model.download()
+        let refusal = try #require(finish)
+        refusal(false)
+        #expect(model.phase == .translated(result) && translations.asked.isEmpty)
+        model.download()
+        let late = try #require(finish)
+        model.edit("Replacement")
+        #expect(model.downloadPair == nil)
+        late(true)
+        await model.translation?.value
+        #expect(translations.asked.map(\.text) == ["Replacement"])
+    }
+
     @Test func aDownloadRetriesOnlyItsOwnUnchangedTranslationOnce() async throws {
         let translations = Translations()
         translations.needs = english
@@ -310,6 +339,25 @@ struct TranslationCardModelTests {
         await model.translation?.value
         #expect(translations.asked.map(\.text) == ["First", "First"])
         #expect(model.summary != nil)
+    }
+
+    @Test func languageDownloadContinuesLocallyAndAnExplicitEditUsesTheSelectedProvider() async throws {
+        let provider = Translations(), local = Translations()
+        let model = TranslationCardModel(typingPause: .zero)
+        var pending = Translator.Outcome(target: hans)
+        pending.needsDownload = [english]
+        let completed = TranslationCard.Result(outcome: pending, text: "First")
+        model.fill("First", target: "zh-Hans", languages: [hans, english], completed: completed, translateAfterDownload: {
+            try await local.translate($0, from: $1, to: $2)
+        }, translate: { try await provider.translate($0, from: $1, to: $2) })
+        model.onDownload = { _, _, finished in finished(true) }
+        model.download()
+        await model.translation?.value
+        #expect(local.asked.map(\.text) == ["First"] && provider.asked.isEmpty)
+        #expect(local.asked.first?.target == hans)
+        model.edit("Edited")
+        await model.translation?.value
+        #expect(provider.asked.map(\.text) == ["Edited"] && local.asked.count == 1)
     }
 }
 
@@ -342,6 +390,19 @@ struct TranslationDownloadRequestTests {
             model.translates = true
             model.translates = false
             #expect(told == [false, false])
+        }
+    }
+
+    @Test func aTargetChangeRetiresThePendingDownloadBeforeALateCompletion() throws {
+        try withDownload { model, french, hans in
+            var completions: [Bool] = []
+            model.translates = true
+            model.requestDownload(french, into: hans) { completions.append($0) }
+            let stale = model.downloadRequestID
+            model.translationChoice = "it"
+            #expect(model.download == nil && model.downloadRequestID == nil)
+            model.prepared(stale, succeeded: true)
+            #expect(completions == [false])
         }
     }
 

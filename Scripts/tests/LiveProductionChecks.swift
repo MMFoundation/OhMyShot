@@ -129,6 +129,14 @@ enum LiveProductionChecks {
         precondition(!model.recording && model.savedFile == file)
         let duration = try await AVURLAsset(url: file).load(.duration)
         precondition(duration.seconds > 0.7)
+        try await checkFailedMovieFolder(model, folder: folder)
+        let resumed = folder.appending(path: "Retry.mov")
+        model.beginRecording(to: resumed)
+        await model.work[.recording]?.value
+        try await wait { model.monitor.movieDuration > 0.3 }
+        model.endRecording()
+        await model.work[.recording]?.value
+        precondition(!model.canOpenRecordingFolder && model.savedFile == resumed)
         try await checkInterruptedDissolve(model, target: original)
         let document = String(decoding: defaults.data(forKey: LiveStudioModel.defaultsKey)!, as: UTF8.self)
         precondition(!document.contains(key) && !document.contains(first.lastPathComponent) && !document.contains(folder.path))
@@ -243,6 +251,25 @@ enum LiveProductionChecks {
         camera.contentView = NSView()
         try await wait { camera.identifier != WindowCatalog.cameraSetupID }
         precondition(!CaptureFollowUp.none.manualScreenshotWindowIDs.contains(CGWindowID(camera.windowNumber)))
+    }
+
+    private static func checkFailedMovieFolder(_ model: LiveStudioModel, folder: URL) async throws {
+        let output = folder.appending(path: "Bad-\(UUID()).mov")
+        let stream = model.streamSession
+        model.beginRecording(to: output)
+        await model.work[.recording]?.value
+        try await wait { model.recording && model.monitor.movieDuration > 0.3 }
+        try FileManager.default.moveItem(at: output, to: folder.appending(path: "Kept-\(UUID()).mov"))
+        let replacement = Data("unrelated replacement".utf8)
+        try replacement.write(to: output, options: .withoutOverwriting)
+        model.endRecording()
+        await model.work[.recording]?.value
+        precondition(model.canOpenRecordingFolder && model.savedFile == nil && !model.recording)
+        var opened: [URL] = []
+        model.openRecordingFolder { opened.append($0); return true }
+        let remaining = try Data(contentsOf: output)
+        precondition(opened.map(\.path) == [folder.path] && remaining == replacement)
+        precondition(model.streamSession === stream && !model.closing)
     }
 
     private static func closeDuringFailedSave(model: LiveStudioModel, image: URL, directory: URL) async throws {
@@ -413,7 +440,8 @@ extension LiveProductionChecks {
         }
         model.endRecording()
         await model.work[.recording]?.value
-        precondition(model.savedFile == movie)
+        let expectedMovie = interop ? folder.appending(path: "After Failure.mov") : movie
+        precondition(model.savedFile == expectedMovie)
         if interop {
             // A delayed Save must never recreate the credential after Forget returns.
             model.forgetKey(for: profile)
@@ -477,6 +505,16 @@ extension LiveProductionChecks {
         let summary = model.streamReport!.summary
         precondition(!summary.contains(server) && !summary.contains(candidate) && !summary.contains(profile.name))
         precondition(!String(decoding: model.defaults.data(forKey: LiveStudioModel.defaultsKey)!, as: UTF8.self).contains(candidate))
+        if index == 3 {
+            model.endRecording()
+            await model.work[.recording]?.value
+            precondition(model.streaming && model.savedFile != nil)
+            try await checkFailedMovieFolder(model, folder: folder)
+            precondition(model.isSendingStreamVideo && model.canStopStream)
+            model.beginRecording(to: folder.appending(path: "After Failure.mov"))
+            await model.work[.recording]?.value
+            try await wait { model.recording && model.monitor.movieDuration > 0.3 }
+        }
         model.endStream()
         precondition(model.isStoppingStream && !model.canStopStream && model.streamStatusTitle == String(localized: "Stopping…"))
         precondition(!model.isSendingStreamVideo && model.hasActivePictureOutput)

@@ -27,14 +27,15 @@ public final class UploadCenter {
         let originalName: String?
         let destinationID: UUID
         let version: UploadSourceVersion
+        /// A converted image may survive replacement of the input at its History path.
+        let sourceIsCurrent: (@MainActor () -> Bool)?
         /// The particular file handed to the uploader (possibly a converted copy).
-        let fileRevision: String?
+        let fileRevision: RegularFileStamp?
         let finished: @MainActor (UploadResult, UploadDestination) -> Void
 
         var stillHasFile: Bool {
-            guard version.isVersioned else { return true }
             guard let fileRevision else { return false }
-            return (try? ExportedFiles.revision(of: fileURL)) == fileRevision
+            return RegularFileStamp(fileURL) == fileRevision
         }
     }
 
@@ -62,31 +63,39 @@ public final class UploadCenter {
     /// - Parameters:
     ///   - originalName: The name the person knows the capture by; history files are stored under others.
     ///   - destinationID: nil for the default destination.
+    ///   - sourceIsCurrent: Tracks the original input across conversion, transfer, retry and link presentation.
+    ///   - whileAuthorized: Permission for this attempt, checked at acceptance and after snapshotting.
+    ///     A manual retry makes its own decision using the original file and destination.
     ///   - finished: Runs once, on the main actor, when the file is up, with its result and destination. It
     ///     also records a completed transfer of an older version for removal from storage.
-    /// - Returns: false when there is no such destination, or the capture is already uploading.
+    /// - Returns: false for a revoked request, unavailable source, missing destination or active upload.
     @discardableResult
     public func start(
         captureID: UUID,
         fileURL: URL,
         originalName: String?,
         destinationID: UUID? = nil,
+        sourceIsCurrent: (@MainActor () -> Bool)? = nil,
+        whileAuthorized: (@MainActor () -> Bool)? = nil,
         finished: @escaping @MainActor (UploadResult, UploadDestination) -> Void
     ) -> Bool {
+        guard sourceIsCurrent?() != false, whileAuthorized?() != false else { return false }
         guard let destination = destinationID.flatMap(store.destination(id:)) ?? (destinationID == nil ? store.defaultDestination : nil) else {
             return false
         }
         let version = sourceVersion(captureID)
         guard version != .unavailable else { return false }
-        let revision = version.isVersioned ? try? ExportedFiles.revision(of: fileURL) : nil
-        return begin(captureID, Request(fileURL: fileURL, originalName: originalName, destinationID: destination.id,
-                                        version: version, fileRevision: revision, finished: finished), destination)
+        let request = Request(fileURL: fileURL, originalName: originalName, destinationID: destination.id, version: version,
+                              sourceIsCurrent: sourceIsCurrent, fileRevision: RegularFileStamp(fileURL), finished: finished)
+        return begin(captureID, request, destination, whileAuthorized: { [store] in
+            (destinationID != nil || store.defaultDestinationID == destination.id) && whileAuthorized?() != false
+        })
     }
 
     public func isCurrent(_ captureID: UUID) -> Bool {
         guard let entry = entries[captureID] else { return false }
         if case .failed = entry.job.state, entry.request.fileRevision != nil, !entry.request.stillHasFile { return false }
-        return entry.request.version.matches(sourceVersion(captureID))
+        return entry.request.version.matches(sourceVersion(captureID)) && entry.request.sourceIsCurrent?() != false
     }
 
     public func canRetry(captureID: UUID) -> Bool {
@@ -96,8 +105,7 @@ public final class UploadCenter {
     private func retryDestination(_ entry: Entry) -> UploadDestination? {
         guard case .failed = entry.job.state, entry.request.stillHasFile,
               let current = store.destination(id: entry.request.destinationID) else { return nil }
-        if let identity = entry.job.destination.storageIdentity { return current.storageIdentity == identity ? current : nil }
-        return current.configuration == entry.job.destination.configuration ? current : nil
+        return current.hasSameUploadSettings(as: entry.job.destination) ? current : nil
     }
 
     /// Runs a failed upload again, to the same destination, as a new job.
@@ -109,17 +117,21 @@ public final class UploadCenter {
         return begin(captureID, entry.request, destination, multipartSource: entry.job.multipartSource)
     }
 
-    private func begin(_ captureID: UUID, _ request: Request, _ destination: UploadDestination, multipartSource: MultipartSource = MultipartSource()) -> Bool {
+    private func begin(
+        _ captureID: UUID, _ request: Request, _ destination: UploadDestination,
+        multipartSource: MultipartSource = MultipartSource(), whileAuthorized: (@MainActor () -> Bool)? = nil
+    ) -> Bool {
         if let running = entries[captureID], !running.job.state.isFinal { return false }
         let job = UploadJob(fileURL: request.fileURL, destination: destination, originalName: request.originalName, uploader: uploader, multipartSource: multipartSource)
         entries[captureID] = Entry(job: job, request: request, observer: nil)
-        if request.version.isVersioned {
-            job.start(ifCurrent: { [weak self] in
-                self?.isCurrent(captureID) == true && request.stillHasFile
-            })
-        } else {
-            job.start()
-        }
+        // The snapshot is asynchronous even for a converted file with no History entry.
+        // Recheck the selected destination on both the initial handoff and a manual retry.
+        job.start(ifCurrent: { [weak self, weak job] in
+            guard let self, let job, entries[captureID]?.job === job, isCurrent(captureID), request.stillHasFile,
+                  let current = store.destination(id: request.destinationID),
+                  current.hasSameUploadSettings(as: destination) else { return false }
+            return whileAuthorized?() != false
+        })
         entries[captureID]?.observer = Task { [weak self] in
             // Ends with the job: the observation finishes once the state is final.
             let progress = observeValuesUntilNil { () -> UploadStatus? in

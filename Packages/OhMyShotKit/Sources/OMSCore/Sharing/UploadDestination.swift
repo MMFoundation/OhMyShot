@@ -20,6 +20,15 @@ public struct UploadDestination: Codable, Identifiable, Equatable, Sendable {
     public var fileNaming: FileNaming
     public var configuration: Configuration
 
+    // Custom HTTP can select a different folder or account through a query,
+    // header or form value. Keep only an opaque change marker for pending
+    // requests. Neither the values nor this session's marker enter defaults.
+    var requestRevision: UUID?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, fileNaming, configuration
+    }
+
     public enum Configuration: Codable, Equatable, Sendable {
         case s3(S3Settings)
         case webDAV(WebDAVSettings)
@@ -36,6 +45,13 @@ public struct UploadDestination: Codable, Identifiable, Equatable, Sendable {
         self.name = name
         self.fileNaming = fileNaming
         self.configuration = configuration
+    }
+
+    /// A storage identity is enough to delete an existing object. A new upload must also
+    /// keep the selected folder, access policy, link settings and filename policy.
+    public func hasSameUploadSettings(as original: UploadDestination) -> Bool {
+        id == original.id && configuration == original.configuration && fileNaming == original.fileNaming
+            && requestRevision == original.requestRevision
     }
 
     /// The names of this destination's secrets, so they can be written, shown as set, and all removed when

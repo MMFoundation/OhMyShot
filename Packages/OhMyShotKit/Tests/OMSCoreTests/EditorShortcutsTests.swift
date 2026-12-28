@@ -15,6 +15,18 @@ struct EditorShortcutsTests {
         ))
     }
 
+    @Test func inPlaceBackgroundDoesNotEraseTheWindowEditorBinding() throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let binding = EditorKey("B", modifiers: [.command, .shift])
+        #expect(EditorShortcuts.isInPlaceBackgroundKey(binding))
+        #expect(!EditorShortcuts.isKept(binding))
+        #expect(!EditorShortcuts.isInPlaceBackgroundKey(EditorKey("b", modifiers: [.command])))
+        let shortcuts = EditorShortcuts(defaults: defaults)
+        shortcuts.setKey(binding, for: .arrow)
+        #expect(EditorShortcuts(defaults: defaults).action(for: binding) == .arrow)
+    }
+
     @Test func theDefaultsAreTheKeysTheEditorAlwaysHad() {
         let shown = Dictionary(uniqueKeysWithValues: EditorShortcut.allCases.map { ($0, $0.defaultKey.displayString) })
         #expect(shown == [

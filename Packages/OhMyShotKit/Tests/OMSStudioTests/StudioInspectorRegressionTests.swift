@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -72,6 +73,50 @@ struct StudioInspectorRegressionTests {
             cuts: [0...2], speeds: [.init(start: 2, end: 4, rate: 2)], freezeFrames: [.init(at: 6, duration: 2)]
         )).document
         #expect(TransportBar.movieDuration(of: single) == 9)
+    }
+
+    @Test func transitionReadingFollowsTheExportClockThroughTrimmingRetimingAndUndo() async throws {
+        let folder = try StudioSoundTests.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await StudioMCPTests().writeSyntheticMovie(to: folder.appending(path: "source.mp4"), duration: 4)
+        for style in [StudioProject.TransitionStyle.crossfade, .fadeBlack] {
+            let doc = inspector(.init(clips: [
+                .init(sourceStart: 0, sourceEnd: 1),
+                .init(sourceStart: 1, sourceEnd: 4, transitionIn: style, transitionDuration: 1)
+            ]), duration: 4, folder: folder).document
+            doc.compositionLoader = nil // Exercise the real export path with the synthetic source.
+            defer { doc.releasePreview() }
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            doc.undoManagerProvider = { undo }
+            let id = doc.project.clips[0].id
+            func verify(_ expected: Double) async throws {
+                let clips = doc.project.clips
+                let used = clips[1].effectiveTransitionDuration(after: clips[0])
+                #expect(abs(used - expected) < 1e-8 && clips[1].transitionDuration == 1)
+                let composition = try await doc.makeExportComposition()
+                let instruction = try #require(composition.videoComposition.instructions.first as? StudioInstruction)
+                let actual = instruction.transitions.first.map { $0.end - $0.start } ?? 0
+                #expect(abs(actual - used) < 1e-5)
+            }
+            try await verify(0.45)
+            undo.beginUndoGrouping()
+            doc.updateClip(id) { $0.speed = 2 }
+            undo.endUndoGrouping()
+            try await verify(0.225)
+            undo.beginUndoGrouping()
+            doc.updateClip(id, named: "Trim") { $0.sourceEnd = 0.1 }
+            undo.endUndoGrouping()
+            try await verify(0)
+            undo.undo()
+            try await verify(0.225)
+            undo.undo()
+            try await verify(0.45)
+            undo.beginUndoGrouping()
+            doc.updateClip(id) { $0.sourceEnd = 3 }
+            undo.endUndoGrouping()
+            try await verify(1)
+        }
     }
 
     @Test func customRatesStayDistinctAndTransitionsUseTheDocumentLimits() {

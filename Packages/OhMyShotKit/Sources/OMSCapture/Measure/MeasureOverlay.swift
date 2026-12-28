@@ -54,6 +54,24 @@ final class MeasureOverlay {
         originalBox != nil && (areaSnap != nil || (grid == nil && gridBuild != nil))
     }
 
+    /// A ruler can display provisional dimensions while the user is still framing or edges
+    /// are being measured. Copy, pin and capture all require the same committed measurement.
+    var isReadyForOutput: Bool {
+        frame != nil && !isDrawingBox && !isFindingEdges && measured != nil && (box == nil || hasBoxArea)
+    }
+
+    var pendingHint: String? {
+        if isFindingEdges {
+            return String(localized: "Finding edges… Press Option-Return to keep the box as drawn.", bundle: .module)
+        }
+        if isDrawingBox, !hasBoxArea {
+            return String(localized: "Move the other corner until the area has both width and height.", bundle: .module)
+        }
+        if isKeyboardFraming { return String(localized: "Press Return to confirm the box.", bundle: .module) }
+        if isDrawingBox { return String(localized: "Release to finish measuring.", bundle: .module) }
+        return nil
+    }
+
     /// Whether the lines from the pointer are up; they cross at the pointer, in place of the crosshair.
     var showsLines: Bool { drawing.showsLines }
 
@@ -215,7 +233,7 @@ final class MeasureOverlay {
     /// `part` of what the ruler shows, to pin as it is drawn; nil with nothing measured or a box still being dragged out, and
     /// for a line of a box.
     func pinnable(_ part: RulerPart) -> RulerMarks? {
-        guard boxStart == nil else { return nil }
+        guard isReadyForOutput else { return nil }
         return measured?.only(part)
     }
 
@@ -298,6 +316,17 @@ final class MeasureOverlay {
         }
     }
 
+    /// Also works when the calculation finishes just before Option-Return reaches us.
+    func keepBoxAsDrawn() -> Bool {
+        guard !isDrawingBox, let originalBox else { return false }
+        cancelAreaSnap()
+        box = originalBox
+        boxPixels = pixelSize(originalBox)
+        self.originalBox = nil
+        redraw()
+        return true
+    }
+
     private func snapBox() {
         cancelAreaSnap()
         guard let originalBox else { return }
@@ -365,7 +394,7 @@ final class MeasureOverlay {
     /// What is on screen, to draw on a capture of the frame it was measured on: the box, or else the two lines; nil
     /// with nothing measured.
     var imprint: (frame: CapturedFrame, measurement: RulerMeasurement)? {
-        guard let frame else { return nil }
+        guard isReadyForOutput, let frame else { return nil }
         if let box, boxPixels != nil {
             return (frame, RulerMeasurement(shape: .box(pixelRect(box)), unit: unit, pixelsPerPoint: scale))
         }
@@ -447,9 +476,10 @@ final class MeasureOverlay {
             toleranceReading.layer.isHidden = true
             return
         }
-        toleranceReading.text = keysListed
+        toleranceReading.maximumTextWidth = max(1, size.width - 32)
+        toleranceReading.text = pendingHint ?? (keysListed
             ? String(localized: "Tolerance: \(tolerance.title)", bundle: .module)
-            : String(localized: "Tab Unit · ⌘C Copy · T Tolerance: \(tolerance.title)", bundle: .module)
+            : String(localized: "Tab Unit · ⌘C Copy · T Tolerance: \(tolerance.title)", bundle: .module))
         let readingSize = toleranceReading.layer.bounds.size
         toleranceReading.layer.frame.origin = drawing.clamped(CGPoint(x: (size.width - readingSize.width) / 2, y: 18), size: readingSize)
         toleranceReading.layer.isHidden = false

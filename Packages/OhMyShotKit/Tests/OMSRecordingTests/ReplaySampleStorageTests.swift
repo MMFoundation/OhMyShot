@@ -70,6 +70,63 @@ struct ReplaySampleStorageTests {
         #expect(snapshot.reduce(0) { $0 + $1.data.count } == 3 * 8 * 2 * 2)
     }
 
+    @Test func recoveredAudioStallAppliesOnlyToAnOverlappingRequestedClip() async throws {
+        let ring = try ReplayRingBuffer(format: .choose(width: 160, height: 96, framesPerSecond: 30), maxDuration: 30)
+        defer { ring.close() }
+        ring.appendVideoFrame(try frame(luma: 100), presentationTime: .zero)
+        for second in [0, 10, 11] {
+            let chunk = ReplayRingBuffer.AudioChunk(
+                pts: time(second * 48_000), duration: time(48_000), frameCount: 48_000, sampleRate: 48_000,
+                channels: 1, data: Data(repeating: 0, count: 96_000)
+            )
+            ring.appendAudioChunk(chunk, to: .microphone)
+        }
+        ring.flushPendingFrames()
+        let end = time(12 * 48_000)
+        #expect(!ring.stats(at: end).microphoneStalled)
+        for (duration, microphone, affected) in [(12.0, true, true), (2.0, true, false), (12.0, false, false)] {
+            let file = FileManager.default.temporaryDirectory.appending(path: "AudioGap-\(UUID()).mov")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let outcome = try await ring.export(
+                to: file, duration: duration, now: end, includeSystemAudio: false, includeMicrophone: microphone
+            )
+            #expect(outcome.hadAudioInterruption == affected)
+            #expect(outcome.audioTracks.contains(.microphone) == microphone)
+        }
+    }
+
+    @Test func aDeliberateMuteDoesNotMarkARecoveredInterruption() {
+        var audio = ReplayRingBuffer.AudioHistory()
+        audio.append(pcm(at: 0), listeningSince: 0)
+        audio.noteGap(until: 1, listeningSince: 0)
+        let resumed = ReplayRingBuffer.AudioChunk(
+            pts: time(10 * 48_000), duration: time(8), frameCount: 8, sampleRate: 48_000, channels: 1, data: Data(count: 16)
+        )
+        audio.append(resumed, listeningSince: 10)
+        #expect(!audio.includesGap(from: .zero, until: time(11 * 48_000)))
+    }
+
+    @Test func aLaterStallCannotReplaceTheGapInAnEarlierSave() {
+        var audio = ReplayRingBuffer.AudioHistory()
+        audio.noteGap(until: 9, listeningSince: 1)
+        audio.noteGap(until: 17, listeningSince: 11)
+        #expect(audio.includesGap(from: .zero, until: time(10 * 48_000)))
+        #expect(!audio.includesGap(from: time(9 * 48_000), until: time(15 * 48_000)))
+        #expect(audio.includesGap(from: time(9 * 48_000), until: time(16 * 48_000)))
+        audio.trim(before: 10)
+        #expect(!audio.includesGap(from: .zero, until: time(10 * 48_000)))
+    }
+
+    @Test func aFractionalAudioBoundaryIncludesOnlyWholeSamples() throws {
+        let start = CMTime(value: 201, timescale: 96_000)
+        let end = CMTime(value: 213, timescale: 96_000)
+        var cursor = ReplayRingBuffer.AudioCursor(chunks: [pcm(at: 100)], baseTime: start, end: end)
+        let slice = try #require(try cursor.next())
+        #expect(slice.presentationTimeStamp == time(101) - start)
+        #expect(slice.numSamples == 5)
+        #expect(try cursor.next() == nil)
+    }
+
     @Test func pcmBatchesTrimAtSampleBoundariesWithoutBridgingAGapOrFormatChange() throws {
         let chunks = [pcm(at: 100), pcm(at: 108), pcm(at: 122), pcm(at: 130, channels: 1), pcm(at: 138, channels: 1)]
         var cursor = ReplayRingBuffer.AudioCursor(chunks: chunks, baseTime: time(103), end: time(141))
@@ -124,6 +181,58 @@ struct ReplaySampleStorageTests {
                 #expect(result.rms == AudioLevel.rms(of: sample))
             }
         }
+    }
+
+    @Test func saveEndsBeforeNewVideoAndSoundEvenWhenExportRunsLate() async throws {
+        let ring = try ReplayRingBuffer(format: .choose(width: 160, height: 96, framesPerSecond: 30), maxDuration: 15)
+        defer { ring.close() }
+        let file = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let cutoff = TestMedia.time(1.5)
+        // The last two frames and the microphone arrive after the user pressed Save.
+        for (pts, luma) in [(0.0, 48), (1, 92), (1.5, 162), (2, 208)] {
+            ring.appendVideoFrame(try frame(luma: UInt8(luma)), presentationTime: TestMedia.time(pts), forceKeyFrame: true)
+        }
+        for index in 0..<25 {
+            let seconds = Double(index) / 10
+            ring.appendAudio(TestMedia.audio(at: seconds, frames: 4_800), to: .systemAudio)
+            if index >= 15 { ring.appendAudio(TestMedia.audio(at: seconds, frames: 4_800, channels: 1), to: .microphone) }
+        }
+        let early = try await ring.export(to: file, now: cutoff)
+        #expect(early.duration == 1.5)
+        #expect(early.audioTracks == [.systemAudio])
+        let first = try await decodedLuma(file)
+        #expect(first.map(\.pts.seconds) == [0, 1])
+        #expect(first.map(\.luma).elementsEqual([48, 92]) { abs($0 - $1) <= 3 })
+
+        let later = try await ring.export(to: file, now: TestMedia.time(2.5))
+        #expect(later.duration == 2.5)
+        #expect(later.audioTracks == [.systemAudio, .microphone])
+        let all = try await decodedLuma(file)
+        #expect(all.map(\.pts.seconds) == [0, 1, 1.5, 2])
+        #expect(all.map(\.luma).elementsEqual([48, 92, 162, 208]) { abs($0 - $1) <= 3 })
+    }
+
+    @Test func aNewStillCannotReplaceTheFrameAtTheSaveBoundary() async throws {
+        let ring = try ReplayRingBuffer(format: .choose(width: 160, height: 96, framesPerSecond: 30), maxDuration: 15)
+        defer { ring.close() }
+        let file = TestMedia.temporaryMovie()
+        let clip = file.deletingPathExtension().appendingPathExtension("mp4")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: clip)
+        }
+        for (pts, luma) in [(1.0, 48), (1.1, 54), (9, 204), (9.1, 210)] {
+            ring.appendVideoFrame(try frame(luma: UInt8(luma)), presentationTime: TestMedia.time(pts))
+        }
+        await #expect(throws: ReplayRingBuffer.ExportError.noFrames) {
+            try await ring.export(to: file, now: TestMedia.time(1))
+        }
+        _ = try await ring.export(to: file, duration: 3, now: TestMedia.time(8))
+        let frames = try await decodedLuma(file)
+        #expect(abs(try #require(frames.last).luma - 54) <= 3)
+        let trimmed = try await RecordingFinisher.finish(file, to: clip, keepingLast: 3)
+        #expect(abs(trimmed.duration - 3) < 0.02)
     }
 
     @Test func staticLeadAndTailDecodeTheFrameThatWasOnScreen() async throws {

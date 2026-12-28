@@ -60,6 +60,25 @@ struct SettingsNavigationTests {
         #expect(SettingsTab.general.row(matching: "General › Updates", hiding: ["Updates"]) == nil)
     }
 
+    @Test func copiedHelpPathsResolveOnlyInsideTheirNamedParent() {
+        let nav = SettingsNavigator()
+        nav.query = "Settings › Capture Setup › Mark Up › Close after Copy or Save"
+        nav.openFirstResult()
+        #expect(nav.tab == .capture && nav.target.request?.destination == .row("Mark Up"))
+        #expect(SettingsTab.capture.row(matching: "Capture › Mark Up › Keep tools in hand") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "Settings… › Capture Setup › Mark Up › Close after Copy or Save") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "「Settings」›「Capture Setup」›「Selecting」›「Shift keeps」") == "Selecting")
+        #expect(SettingsTab.capture.row(matching: "Settings › Capture Setup › All-In-One › Go straight to Mark Up") == "All-In-One")
+        #expect(SettingsTab.capture.row(matching: "Settings › Capture Setup › Mark Up") == "Mark Up")
+        #expect(SettingsTab.capture.row(matching: "Settings › Capture Setup › All-In-One") == "All-In-One")
+        #expect(SettingsTab.capture.row(matching: "Settings › Capture Setup › All-In-One", hiding: ["Customize Toolbar…"]) == nil)
+        #expect(SettingsTab.recording.row(matching: "Settings › Recording & Replay › Save") == "After recording")
+        #expect(SettingsTab.found("Settings › Capture Setup › Windows › Close after Copy or Save").isEmpty)
+        #expect(SettingsTab.found("Settings › Capture Setup › Mark Up › Voice Isolation").isEmpty)
+        #expect(SettingsTab.found("Capture Setup › Mark Up › ").isEmpty)
+        #expect(SettingsTab.recording.row(matching: "Recording & Replay › Audio › Voice Isolation") == "Audio")
+    }
+
     @Test func sectionSearchWorksBeforeOpeningThePaneAndRespectsAvailability() {
         let nav = SettingsNavigator()
         nav.query = "Settings › Recording & Replay › Video Quality"

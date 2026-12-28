@@ -476,14 +476,14 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
                 currentSeg.trackID = targetVideoTrack.trackID
                 currentSeg.imageTransform = clipGeometry.imageTransform
                 if let prev = segments.last {
-                    let maxTransition = min(clip.transitionDuration, prev.duration * 0.45, played * 0.45)
+                    let maxTransition = clip.effectiveTransitionDuration(previous: prev.duration, current: played)
                     if overlaps {
                         transitions.append(Transition(
                             start: startMovie,
                             end: previousEnd,
                             kind: .crossfade(outgoing: prev, incoming: currentSeg)
                         ))
-                    } else if clip.transitionIn == .fadeBlack, maxTransition >= 0.05 {
+                    } else if clip.transitionIn == .fadeBlack, maxTransition > 0 {
                         let half = maxTransition / 2
                         transitions.append(Transition(
                             start: max(0, startMovie - half),
@@ -739,8 +739,7 @@ nonisolated public struct StudioComposition: @unchecked Sendable {
             let played = clip.playedDuration
             var overlap = 0.0
             if index > 0, let prev = segments.last, clip.transitionIn == .crossfade {
-                let candidate = min(clip.transitionDuration, prev.duration * 0.45, played * 0.45)
-                if candidate >= 0.05 { overlap = candidate }
+                overlap = clip.effectiveTransitionDuration(previous: prev.duration, current: played)
             }
             let start = max(0, movieCursor - overlap)
             guard time(clip.sourceEnd).isNumeric, time(start + played).isNumeric else { return [] }

@@ -193,6 +193,18 @@ nonisolated public struct StudioProject: Codable, Equatable, Sendable {
 
         public var sourceDuration: Double { max(0, sourceEnd - sourceStart) }
         public var playedDuration: Double { sourceDuration / max(speed, 0.25) }
+
+        /// Both transitions leave room for the adjacent edit on either side.
+        /// Keep the requested value, so extending either clip restores it.
+        @_spi(StudioUI) public func effectiveTransitionDuration(after previous: Self) -> Double {
+            effectiveTransitionDuration(previous: previous.playedDuration, current: playedDuration)
+        }
+
+        func effectiveTransitionDuration(previous: Double, current: Double) -> Double {
+            guard transitionIn != .none else { return 0 }
+            let candidate = min(transitionDuration, previous * 0.45, current * 0.45)
+            return candidate >= 0.05 ? candidate : 0
+        }
         public var isPrimarySource: Bool { mediaAsset == nil }
 
         public static func clampedSpeed(_ value: Double) -> Double {

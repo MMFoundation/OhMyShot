@@ -160,18 +160,25 @@ struct ReplayInteractionTests {
         try await Task.sleep(for: .milliseconds(50))
         let recorder = try #require(firstRecorder(in: host))
         recorder.conflictPolicy = .init(menuItem: .allow, systemShortcut: .allow)
+        var ownerName = ""
+        recorder.confirmReassignment = { ownerName = $0; return false }
         #expect(HotkeyCenter.assignedShortcut(for: name) == nil)
         #expect(panel.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try key("j", code: 38, modifiers: flags, in: panel))
         #expect(HotkeyCenter.assignedShortcut(for: name) == free)
         #expect(panel.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try key("k", code: 40, modifiers: flags, in: panel))
-        #expect(model.shortcutConflict?.contains(owner.displayTitle) == true)
+        #expect(ownerName == owner.displayTitle)
         #expect(HotkeyCenter.assignedShortcut(for: name) == free)
         #expect(HotkeyCenter.assignedShortcut(for: owner.keyboardShortcutName) == taken)
         #expect(panel.makeFirstResponder(recorder))
         _ = recorder.processRecordingEvent(try key("\u{1B}", code: 53, in: panel))
         #expect(HotkeyCenter.assignedShortcut(for: name) == free)
+        recorder.confirmReassignment = { _ in true }
+        #expect(panel.makeFirstResponder(recorder))
+        _ = recorder.processRecordingEvent(try key("k", code: 40, modifiers: flags, in: panel))
+        #expect(HotkeyCenter.assignedShortcut(for: name) == taken)
+        #expect(HotkeyCenter.assignedShortcut(for: owner.keyboardShortcutName) == nil)
         #expect(model.phase == .off)
     }
 

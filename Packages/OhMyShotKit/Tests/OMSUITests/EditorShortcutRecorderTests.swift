@@ -101,6 +101,45 @@ struct EditorShortcutRecorderTests {
         }
     }
 
+    @Test func editorReassignmentWaitsForConsentAndRechecksBothBindings() throws {
+        let suite = "EditorReassignment-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = EditorShortcuts(defaults: defaults)
+        typealias Change = EditorShortcutsGroup.PendingChange
+        let key = EditorShortcut.arrow.defaultKey
+        #expect(Change(key, for: .arrow, in: keys, hasInPlaceBackground: true) == nil)
+        let proposal = try #require(Change(key, for: .pen, in: keys, hasInPlaceBackground: false))
+        #expect(proposal.owners == [.arrow] && proposal.explanation.contains(EditorShortcut.arrow.title))
+        // Cancelling leaves the action and existing owner unchanged on disk.
+        let untouched = EditorShortcuts(defaults: defaults)
+        #expect(untouched.key(for: .pen) == EditorShortcut.pen.defaultKey && untouched.action(for: key) == .arrow)
+        keys.setKey(EditorKey("j"), for: .pen)
+        #expect(proposal.commit(in: keys) == nil)
+        keys.restoreDefaults()
+        keys.setKey(key, for: .ellipse)
+        #expect(proposal.commit(in: keys) == nil && keys.action(for: key) == .ellipse)
+        let accepted = try #require(Change(key, for: .pen, in: keys, hasInPlaceBackground: false))
+        #expect(accepted.commit(in: keys) == [.ellipse])
+        let reopened = EditorShortcuts(defaults: defaults)
+        #expect(reopened.action(for: key) == .pen && reopened.key(for: .ellipse) == nil)
+
+        let background = EditorKey("b", modifiers: [.shift, .command])
+        keys.setKey(background, for: .line)
+        let combined = try #require(Change(background, for: .text, in: keys, hasInPlaceBackground: true))
+        #expect(combined.explanation.contains("⇧⌘B") && combined.explanation.contains(EditorShortcut.line.title))
+        #expect(combined.commit(in: keys) == [.line])
+    }
+
+    @Test func backgroundWarningOnlyAppliesWhereThePresetCanBeToggled() throws {
+        let key = EditorKey("b", modifiers: [.shift, .command])
+        let message = try #require(EditorShortcutsGroup.backgroundWarning(for: key, offered: true))
+        #expect(message.contains("⇧⌘B"))
+        #expect(EditorShortcutsGroup.backgroundWarning(for: key, offered: false) == nil)
+        #expect(EditorShortcutsGroup.backgroundWarning(for: EditorKey("b"), offered: true) == nil)
+        #expect(EditorShortcutsGroup.backgroundWarning(for: nil, offered: true) == nil)
+    }
+
     /// Each action has a name of its own, and a search for one finds the group.
     @Test func everyActionIsNamedAndFound() {
         let titles = EditorShortcut.allCases.map(\.title)

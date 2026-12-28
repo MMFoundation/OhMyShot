@@ -16,6 +16,7 @@ struct ShortcutsSettingsView: View {
 
     @State private var clashesByShortcut: [CaptureShortcut: SystemScreenshotKeys.Clash] = [:]
     @State private var customClashesByID: [UUID: String] = [:]
+    @State private var assignmentRevision = 0
     @State private var clearedNotice: ShortcutNotice<KeyboardShortcuts.Name>?
     @State private var confirmsReset = false
     @State private var editing: EditorSession?
@@ -113,13 +114,19 @@ struct ShortcutsSettingsView: View {
             SettingsDivider()
             builtInGroups(groups)
             SettingsDivider()
-            EditorShortcutsGroup(shortcuts: editorShortcuts)
+            EditorShortcutsGroup(shortcuts: editorShortcuts, hasInPlaceBackground: hasInPlaceBackground)
             SettingsDivider()
             footerSection
         }
-        .onAppear {
-            refreshClashes()
+        // The launcher or Replay can take an assignment while Settings stays open.
+        // Coalesce a reassignment's owner and target updates into one refresh.
+        .onReceive(NotificationCenter.default.publisher(for: ShortcutRecorderField.keyboardShortcutsDidChangeNotification)) { _ in
+            assignmentRevision &+= 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: .modifierDoubleTapShortcutsDidChange)) { _ in
+            assignmentRevision &+= 1
+        }
+        .task(id: assignmentRevision) { refreshClashes() }
         .shortcutNotice($clearedNotice)
         .task {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
@@ -136,7 +143,6 @@ struct ShortcutsSettingsView: View {
                 backgrounds: backgrounds,
                 onSaved: { saved, cleared in
                     showClearedNotice(for: cleared, assignedTo: saved.keyboardShortcutName)
-                    refreshClashes()
                 },
                 close: { editing = nil }
             )
@@ -225,7 +231,10 @@ struct ShortcutsSettingsView: View {
                     clearedNotice: clearedNotice?.target == shortcut.keyboardShortcutName ? clearedNotice?.message : nil,
                     canMoveUp: index > 0,
                     canMoveDown: index + 1 < items.count,
-                    onRecord: { handleRecordedShortcut($0, for: shortcut.keyboardShortcutName) },
+                    customShortcuts: { customShortcuts.shortcuts },
+                    onRecord: { cleared in
+                        showClearedNotice(for: cleared, assignedTo: shortcut.keyboardShortcutName)
+                    },
                     edit: { editing = EditorSession(shortcut: shortcut, isNew: false) },
                     duplicate: {
                         customShortcuts.duplicate(id: shortcut.id)
@@ -263,8 +272,11 @@ struct ShortcutsSettingsView: View {
                 SettingsRow(shortcut.title) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
-                            ShortcutRecorder(for: shortcut.name) { assigned in
-                                handleRecordedShortcut(assigned, for: shortcut.name)
+                            ShortcutRecorder(for: shortcut.name) { _ in
+                                clearedNotice = nil
+                            }
+                            .resolvingConflicts(customShortcuts: { customShortcuts.shortcuts }) {
+                                showClearedNotice(for: $0, assignedTo: shortcut.name)
                             }
                             // The label beside it isn't tied to it, so VoiceOver would hear only "Record Shortcut".
                             .accessibilityLabel(Text(shortcut.title))
@@ -290,7 +302,7 @@ struct ShortcutsSettingsView: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Keys chosen for one action are taken from any other that had them.", bundle: .module)
+            Text("If another action uses the shortcut, you can reassign it or keep the current binding.", bundle: .module)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -304,9 +316,7 @@ struct ShortcutsSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
-                    } label: {
+                    Button(action: SystemScreenshotKeys.openKeyboardSettings) {
                         Text("Open Keyboard Settings", bundle: .module)
                     }
                     .buttonStyle(.link)
@@ -328,17 +338,17 @@ struct ShortcutsSettingsView: View {
         .gridCellUnsizedAxes(.horizontal)
     }
 
-    // MARK: - Helpers
-
-    private func handleRecordedShortcut(_ shortcut: AssignedShortcut?, for target: KeyboardShortcuts.Name) {
-        let cleared = HotkeyCenter.clearOtherAssignments(
-            of: shortcut,
-            keeping: target,
-            among: HotkeyCenter.allShortcutNames(customShortcuts: customShortcuts.shortcuts)
-        )
-        showClearedNotice(for: cleared, assignedTo: target)
-        refreshClashes()
+    private var hasInPlaceBackground: Bool {
+        let snapshot = backgrounds.snapshot
+        if snapshot.automatic != nil { return true }
+        return customShortcuts.shortcuts.contains { shortcut in
+            guard shortcut.mode == .allInOne || shortcut.afterCapture.annotate == .inPlace,
+                  case .preset(let id) = shortcut.output.background else { return false }
+            return snapshot.names[id] != nil
+        }
     }
+
+    // MARK: - Helpers
 
     private func removeShortcut(_ shortcut: CustomCaptureShortcut) {
         HotkeyCenter.removeCustomShortcutKeys(for: shortcut.id)
@@ -440,7 +450,8 @@ private struct CustomShortcutRow: View {
     let clearedNotice: String?
     let canMoveUp: Bool
     let canMoveDown: Bool
-    let onRecord: (AssignedShortcut?) -> Void
+    let customShortcuts: () -> [CustomCaptureShortcut]
+    let onRecord: ([KeyboardShortcuts.Name]) -> Void
     let edit: () -> Void
     let duplicate: () -> Void
     let moveUp: () -> Void
@@ -469,7 +480,8 @@ private struct CustomShortcutRow: View {
 
                 Spacer(minLength: 6)
 
-                ShortcutRecorder(for: shortcut.keyboardShortcutName, onChange: onRecord)
+                ShortcutRecorder(for: shortcut.keyboardShortcutName) { if $0 == nil { onRecord([]) } }
+                    .resolvingConflicts(customShortcuts: customShortcuts, reassigned: onRecord)
                     .accessibilityLabel(Text(shortcut.displayTitle))
 
                 if let clashKeys {

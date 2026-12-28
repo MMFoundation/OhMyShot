@@ -74,6 +74,11 @@ struct StudioTimeline: View {
     @State private var snappedX: CGFloat?
     @State private var lastClick: (uptime: TimeInterval, location: CGPoint)?
     @State private var viewport: StudioTimelineViewport
+    private struct TimelineClock: Equatable {
+        let duration: Double
+        let playhead: Double
+        let usesMovieTime: Bool
+    }
     @State private var filmstrip = StudioTimelineFilmstrip()
     @State private var rangeCapsuleWidth: CGFloat = 150
     @State private var pinchStartSpan: Double?
@@ -176,11 +181,11 @@ struct StudioTimeline: View {
         .focusable()
         .focused($timelineFocused)
         .onDeleteCommand { if timelineFocused { document.deleteSelection() } }
-        .onChange(of: document.timelineDuration) { _, newDuration in
-            viewport = StudioTimelineViewport(duration: newDuration)
-        }
-        .onChange(of: document.time) { _, time in
-            if document.isPlaying { viewport.reveal(time) }
+        .onChange(of: TimelineClock(duration: document.timelineDuration, playhead: document.time, usesMovieTime: document.isMultiClip)) { old, next in
+            if old.duration != next.duration || old.usesMovieTime != next.usesMovieTime {
+                viewport.updateDuration(next.duration, playhead: next.playhead, previousPlayhead: old.playhead)
+            }
+            if document.isPlaying { viewport.reveal(next.playhead) }
         }
         .onChange(of: model.revealRequest?.id) { _, _ in
             if let time = model.revealRequest?.time { viewport.reveal(time) }
@@ -251,7 +256,7 @@ struct StudioTimeline: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button { _ = document.splitAt(document.time) } label: { Text("Split at Playhead", bundle: .module) }
-                            .disabled(document.clipConversionIssue != nil)
+                            .disabled(document.splitIssue != nil)
                         if index > 0 {
                             Button { document.moveClip(clip.id, by: -1) } label: { Text("Move Left", bundle: .module) }
                         }

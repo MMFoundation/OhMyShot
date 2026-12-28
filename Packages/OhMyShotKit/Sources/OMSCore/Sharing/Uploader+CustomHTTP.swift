@@ -7,12 +7,16 @@ extension Uploader {
         name: String,
         destination: UploadDestination,
         settings: CustomHTTPSettings,
-        transport: Transport, isProbe: Bool
+        transport: Transport, isProbe: Bool, ifCurrent: (@MainActor () -> Bool)? = nil
     ) async throws -> UploadResult {
         let context = ShareXTemplate.Context(fileName: name)
         var prepared = try customRequest(settings, destination: destination, context: context, isProbe: isProbe)
         let temporary = try await prepareBody(for: &prepared, file: fileURL, settings: settings, destination: destination, context: context)
         defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
+        // The destination can change during Keychain reads or construction
+        // of a large form. Validate once the entire request is immutable.
+        try Task.checkCancellation()
+        if let ifCurrent, !(await ifCurrent()) { throw CancellationError() }
         let response = try await transport.send(prepared.request, body: temporary ?? fileURL)
         return try Self.customResult(response, settings: settings, name: name, requestValues: prepared.values)
     }

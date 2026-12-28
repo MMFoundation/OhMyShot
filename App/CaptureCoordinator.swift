@@ -27,13 +27,19 @@ final class CaptureCoordinator {
     /// Quick Access off).
     var onKept: ((HistoryItem) -> Void)?
     var onCopyWithoutHistory: ((Bool) -> Void)?
-    /// A capture was kept and is to be uploaded: Settings says so, or its follow-up's action does. The default
-    /// destination gets it, optionally converted with a custom shortcut's output settings.
-    var uploadKept: ((HistoryItem, ScreenshotOutput?) -> Void)?
+    /// Keep the chosen output, clipboard ownership and destination together
+    /// across encoding, a possible name prompt and upload preparation.
+    struct UploadRequest {
+        let output: ScreenshotOutput
+        let clipboardVersion: Int
+        let whileAuthorized: @MainActor () -> Bool
+    }
+    var authorizeUpload: (_ automatic: Bool) -> @MainActor () -> Bool = { _ in { true } }
+    var uploadKept: ((HistoryItem, UploadRequest) -> Void)?
     /// Registers a custom shortcut's export/clipboard profile for a kept capture so later card actions follow it.
     var onDeliveryProfile: ((UUID, ScreenshotFiles.OutputProfile) -> Void)?
     /// Opens a capture in the annotation editor: its record and its pixels per point.
-    var openInEditor: ((HistoryItem, CGFloat) -> Void)?
+    var openInEditor: ((HistoryItem, CGFloat) async -> Bool)?
     /// Opens a capture History couldn't take in the editor all the same: the picture as it was taken, its marks and
     /// background, its pixels per point, the name it was to have, History's record of it as it was taken when History took
     /// that much, and what adds it to History again and returns its record.
@@ -100,6 +106,36 @@ final class CaptureCoordinator {
     var preparingRequestID: UUID? { preparation?.followUp.requestID }
     private var overlayRequestID: UUID?
     private var captureTasks: [UUID: CaptureWork] = [:]
+    private var manualDeliveries = 0
+    private var deliveryWaiters: [CheckedContinuation<Void, Never>] = []
+
+    // A measurement or a finished scroll can enter delivery directly without a capture task.
+    // Give every manual copy a chance to report its result before deciding whether Quit is safe.
+    func beginManualDelivery() -> () -> Void {
+        manualDeliveries += 1
+        var finished = false
+        return { [weak self] in
+            guard let self, !finished else { return }
+            finished = true
+            manualDeliveries -= 1
+            guard manualDeliveries == 0 else { return }
+            let waiters = deliveryWaiters
+            deliveryWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+    }
+
+    var hasPendingManualWork: Bool {
+        manualDeliveries > 0 || captureTasks.values.contains { $0.followUp.isManualScreenshot }
+    }
+
+    func waitForManualDeliveries() async {
+        let tasks = captureTasks.values.compactMap { $0.followUp.isManualScreenshot ? $0.task : nil }
+        for task in tasks { await task.value }
+        if manualDeliveries > 0 {
+            await withCheckedContinuation { deliveryWaiters.append($0) }
+        }
+    }
 
     private func runWithTemporaryDesktopCover(
         hidesDesktopIcons: Bool, followUp: CaptureFollowUp, startup: HotkeyLatencyProbe? = nil,
@@ -186,10 +222,11 @@ final class CaptureCoordinator {
             return begin(mode: .area, copiesToClipboard: false, freezes: true, followUp: followUp)
         }
         #endif
+        let practice = followUp.origin == .practice
         begin(
-            mode: settings.captureAreaMethod == .window ? .window : .area, copiesToClipboard: copiesToClipboard, freezes: freezes,
+            mode: !practice && settings.captureAreaMethod == .window ? .window : .area, copiesToClipboard: copiesToClipboard, freezes: freezes,
             followUp: followUp, includingLauncherWindowID: includingLauncherWindowID,
-            remembersMethod: settings.remembersCaptureMethod, startup: startup
+            remembersMethod: !practice && settings.remembersCaptureMethod, startup: startup
         )
     }
 
@@ -197,6 +234,7 @@ final class CaptureCoordinator {
     /// what Capture Previous Area takes next.
     func captureArea(at rect: CGRect, followUp: CaptureFollowUp = .none) {
         guard !overlay.isActive, preparation == nil else { return followUp.finish(nil) }
+        let followUp = acceptingScreenshot(followUp)
         cancelSelfTimer()
         noteLastArea(rect)
         let app = NSWorkspace.shared.frontmostApplication?.localizedName
@@ -279,6 +317,16 @@ final class CaptureCoordinator {
         let followUp: CaptureFollowUp
     }
 
+    /// Capture the destination and output before the picker, ruler or canvas can
+    /// stay open across a settings change. Clipboard ownership starts on commit.
+    func overlayContext(copiesToClipboard: Bool, allowsCloud: Bool = false, followUp: CaptureFollowUp) -> OverlayCaptureContext {
+        OverlayCaptureContext(
+            app: NSWorkspace.shared.frontmostApplication?.localizedName,
+            title: frontWindowTitle(), copiesToClipboard: copiesToClipboard, allowsCloud: allowsCloud,
+            followUp: bindingCapturePreferences(followUp)
+        )
+    }
+
     /// All-In-One: choose an area, adjust it, then take it any way: capture it (and copy, save, annotate, pin, or
     /// upload it), read its text, capture it scrolling, or record it. A window or the whole screen is captured at
     /// once. The area last taken comes back framed while Settings keep it; `area` (global points, the URL API's)
@@ -291,13 +339,7 @@ final class CaptureCoordinator {
         followUp: CaptureFollowUp = .none, allowsCloud: Bool = true, startup: HotkeyLatencyProbe? = nil
     ) {
         guard !overlay.isActive, preparation == nil else { startup?.mark(.cancelled); return }
-        let context = OverlayCaptureContext(
-            app: NSWorkspace.shared.frontmostApplication?.localizedName,
-            title: frontWindowTitle(),
-            copiesToClipboard: copiesToClipboard,
-            allowsCloud: allowsCloud,
-            followUp: followUp
-        )
+        let context = overlayContext(copiesToClipboard: copiesToClipboard, allowsCloud: allowsCloud, followUp: followUp)
         allInOne(choosing: area, freezes: freezes, context: context, startup: startup)
     }
 
@@ -373,7 +415,7 @@ final class CaptureCoordinator {
             noteLastArea(area)
             if let display { remember(area, on: display) }
         }
-        let followUp = context.followUp.doing(choice)
+        let followUp = acceptingScreenshot(context.followUp.doing(choice))
         let layout = displays.layout
         runCaptureTask(for: followUp) { [self] in
             await deliverWindowSnapshots(
@@ -410,15 +452,17 @@ final class CaptureCoordinator {
     ) {
         guard !overlay.isActive, preparation == nil else { return }
         cancelSelfTimer()
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName
-        let title = frontWindowTitle()
+        let context = overlayContext(
+            copiesToClipboard: copiesToClipboard,
+            followUp: .init(asksForName: asksForName, options: options, isManualScreenshot: isManualScreenshot)
+        )
         let effective = effectiveOptions(options)
-        let followUp = CaptureFollowUp(asksForName: asksForName, options: options, isManualScreenshot: isManualScreenshot)
+        let followUp = context.followUp
         runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { desktopHide?.release(); return }
             overlay.onAnnotate = { [weak self] request in
                 desktopHide?.release()
-                self?.annotateInPlace(request, appName: app, windowTitle: title, copiesToClipboard: copiesToClipboard, followUp: followUp)
+                self?.annotateInPlace(request, appName: context.app, windowTitle: context.title, copiesToClipboard: copiesToClipboard, followUp: followUp)
             }
             configureCaptureOverlay()
             overlayRequestID = followUp.requestID
@@ -521,12 +565,13 @@ final class CaptureCoordinator {
         if settings.asksForFileName {
             actions.prepareSave = { [weak self] result, window in
                 guard let self, let window else { return nil }
+                let request = acceptingScreenshot(context.followUp.doing(.screenshot(.save)))
                 let target = result.isAsChosen ? context.windows?.targets.first : nil
                 guard let prepared = await files.prepareSave(
                     on: window, appName: target?.ownerName ?? context.appName, windowTitle: target?.title ?? context.windowTitle,
-                    output: context.followUp.options?.output ?? files.output
+                    output: request.options?.output ?? request.intent?.profile.output ?? files.output
                 ) else { return nil }
-                return { [weak self] in self?.finishInPlace(result, mode: .save(prepared), context: context) }
+                return { [weak self] in self?.finishInPlace(result, mode: .save(prepared), context: context, pending: request) }
             }
         }
         // Pin as Capture Area and Pin does (kept with the marks, no card, nothing copied), and Upload as the URL API's
@@ -538,7 +583,17 @@ final class CaptureCoordinator {
         return actions
     }
 
-    private func finishInPlace(_ result: InPlaceAnnotationView.Result, mode: InPlaceFinish, context: InPlaceContext) {
+    private func finishInPlace(
+        _ result: InPlaceAnnotationView.Result, mode: InPlaceFinish, context: InPlaceContext, pending: CaptureFollowUp? = nil
+    ) {
+        let requested = switch mode {
+        case .copy: context.followUp
+        case .save: context.followUp.doing(.screenshot(.save))
+        case .openInEditor: context.followUp.doing(.screenshot(.annotate))
+        case .pin: context.followUp.doing(.screenshot(.pin))
+        case .upload: context.followUp.doing(.screenshot(.upload))
+        }
+        let request = pending ?? acceptingScreenshot(requested)
         // The overlay goes first, so the screen comes back at once; the result renders after.
         let captured = context.capturedFrame(from: result)
         noteLastArea(captured.frame)
@@ -548,10 +603,10 @@ final class CaptureCoordinator {
             switch mode {
             case .copy:
                 return await deliver(
-                    kept, copiesToClipboard: context.copiesToClipboard, copy: .always, followUp: context.followUp
+                    kept, copiesToClipboard: context.copiesToClipboard, copy: .always, followUp: request
                 )
             case .save(let prepared):
-                var followUp = context.followUp.doing(.screenshot(.save))
+                var followUp = request
                 followUp.preparedSave = prepared
                 var saved = false
                 followUp.savedCopy = { saved = $0 }
@@ -560,13 +615,11 @@ final class CaptureCoordinator {
                 )
                 return delivered && saved
             case .openInEditor:
-                return await deliver(kept, playsSound: false, followUp: context.followUp.doing(.screenshot(.annotate)))
+                return await deliver(kept, playsSound: false, followUp: request)
             case .pin:
-                return await deliver(kept, followUp: context.followUp.doing(.screenshot(.pin)))
+                return await deliver(kept, followUp: request)
             case .upload:
-                return await deliver(
-                    kept, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp.doing(.screenshot(.upload))
-                )
+                return await deliver(kept, copiesToClipboard: context.copiesToClipboard, followUp: request)
             }
         }
         overlay.finishAnnotation()
@@ -690,6 +743,9 @@ final class CaptureCoordinator {
         countdown.isRunning
     }
 
+    /// A menu can remain open after one countdown ends and another begins.
+    var selfTimerRequestID: UUID? { isSelfTimerRunning ? timerFollowUp?.requestID : nil }
+
     /// Self-Timer: choose an area, a window, or the screen as for a screenshot; it is captured once the
     /// delay is over, as it is on screen then, so a menu or a hover card can be opened meanwhile.
     /// Pressing the shortcut again while it counts down cancels it.
@@ -708,6 +764,7 @@ final class CaptureCoordinator {
             return followUp.finish(nil)
         }
         guard !overlay.isActive, preparation == nil else { return followUp.finish(nil) }
+        let followUp = bindingCapturePreferences(followUp)
         let effective = effectiveOptions(followUp.options)
         let initialDelay = delay ?? effective.selfTimerDelay
         if let area {
@@ -792,6 +849,7 @@ final class CaptureCoordinator {
     func countDown(
         to target: SelfTimerTarget, seconds: Int, copiesToClipboard: Bool, cancelKeys: String? = nil, followUp: CaptureFollowUp
     ) {
+        let followUp = bindingCapturePreferences(followUp)
         let keys = cancelKeys ?? selfTimerKeys?()
         VoiceOver.announce(keys.map { String(localized: "Capturing in \(seconds) seconds. Press \($0) again to cancel.") }
             ?? String(localized: "Capturing in \(seconds) seconds. Choose Cancel Self-Timer in the menu bar to cancel."))
@@ -807,6 +865,7 @@ final class CaptureCoordinator {
 
     private func fireSelfTimer(_ target: SelfTimerTarget, selection: CaptureAreaSnapshot, copiesToClipboard: Bool, followUp: CaptureFollowUp) {
         timerFollowUp = nil
+        let followUp = acceptingScreenshot(followUp)
         guard selection.area(in: displays.layout) != nil else { return rejectChangedDisplay(followUp) }
         // Another capture is being chosen: not captured under its overlay.
         guard !overlay.isActive else {
@@ -878,6 +937,7 @@ final class CaptureCoordinator {
         guard let display = requested ?? displays.layout.pointerDisplay, displays.layout.display(id: display.id) == display else {
             return rejectChangedDisplay(followUp)
         }
+        let followUp = acceptingScreenshot(followUp)
         cancelSelfTimer()
         if let preparation { cancelRequest(preparation.followUp.requestID) }
         guard handOffAnnotation() else { return followUp.finish(nil) }
@@ -1029,15 +1089,10 @@ final class CaptureCoordinator {
         startup: HotkeyLatencyProbe? = nil
     ) {
         guard !overlay.isActive, preparation == nil else { startup?.mark(.cancelled); return followUp.finish(nil) }
+        let context = overlayContext(copiesToClipboard: copiesToClipboard, followUp: followUp)
+        let followUp = context.followUp
         // A new capture replaces a Self-Timer still counting down, rather than leaving it under the overlay.
         cancelSelfTimer()
-        let context = OverlayCaptureContext(
-            app: NSWorkspace.shared.frontmostApplication?.localizedName,
-            title: frontWindowTitle(),
-            copiesToClipboard: copiesToClipboard,
-            allowsCloud: false,
-            followUp: followUp
-        )
         let effective = effectiveOptions(followUp.options)
         overlay.freezesScreen = freezes ?? effective.freezesScreen
         let sessionOptions = OverlayController.SessionOptions(
@@ -1100,19 +1155,20 @@ final class CaptureCoordinator {
         _ rect: CGRect, frozen: CapturedFrame?, context: OverlayCaptureContext,
         transientSnapshots: [TransientCaptureSnapshot], desktopHide: TemporaryDesktopHide?
     ) {
+        let followUp = acceptingScreenshot(context.followUp)
         if let frozen {
             desktopHide?.release()
-            runCaptureTask(for: context.followUp) { [self] in
+            runCaptureTask(for: followUp) { [self] in
                 await deliver(
                     frozen, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard, area: rect,
-                    followUp: context.followUp
+                    followUp: followUp
                 )
             }
         } else {
-            runCaptureTask(for: context.followUp, desktopHide: desktopHide) { [self] in
+            runCaptureTask(for: followUp, desktopHide: desktopHide) { [self] in
                 await captureArea(
                     rect, appName: context.app, windowTitle: context.title, copiesToClipboard: context.copiesToClipboard,
-                    followUp: context.followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
+                    followUp: followUp, transientSnapshots: transientSnapshots, desktopHide: desktopHide
                 )
             }
         }
@@ -1136,9 +1192,10 @@ final class CaptureCoordinator {
         desktopHide?.release()
         let pregrab = overlay.pregrabbedWindow(for: target)
         let fallback = overlay.frozenWindowSnapshot(for: target)
-        runCaptureTask(for: context.followUp) { [self] in
+        let followUp = acceptingScreenshot(context.followUp)
+        runCaptureTask(for: followUp) { [self] in
             await captureWindow(
-                target, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
+                target, copiesToClipboard: context.copiesToClipboard, followUp: followUp,
                 modifiers: modifiers, pregrab: pregrab, fallback: fallback
             )
         }
@@ -1153,9 +1210,10 @@ final class CaptureCoordinator {
         let pregrabs = targets.compactMap { overlay.pregrabbedWindow(for: $0) }
         let fallbacks = targets.compactMap { overlay.frozenWindowSnapshot(for: $0) }
         let selectionPixels = pregrabs.isEmpty && fallbacks.isEmpty ? nil : (pregrabs, fallbacks)
-        runCaptureTask(for: context.followUp) { [self] in
+        let followUp = acceptingScreenshot(context.followUp)
+        runCaptureTask(for: followUp) { [self] in
             await captureWindows(
-                ordered, copiesToClipboard: context.copiesToClipboard, followUp: context.followUp,
+                ordered, copiesToClipboard: context.copiesToClipboard, followUp: followUp,
                 modifiers: modifiers, selectionPixels: selectionPixels, attribution: targets.first
             )
         }

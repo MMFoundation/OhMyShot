@@ -7,6 +7,29 @@ import Testing
 
 @MainActor
 struct ReplayStartupTests {
+    @Test func streamFailureBeforeStartReturnsDoesNotPublishADeadBuffer() async throws {
+        let buffer = ReplayBuffer(request(fps: 30))
+        let failure = NSError(domain: "ReplayStartupTest", code: 41)
+        var previous: (any SCStreamDelegate)?
+        do {
+            try await buffer.start(whileWanted: { true }) { stream, delegate in
+                previous = delegate
+                delegate.stream?(stream, didStopWithError: failure)
+                await Task.yield()
+            }
+            Issue.record("A stopped stream was published as ready")
+        } catch {
+            #expect(error as NSError === failure)
+        }
+        #expect(!buffer.isRunning && !buffer.stats.hasVideo)
+        try await buffer.start(whileWanted: { true }) { stream, _ in
+            previous?.stream?(stream, didStopWithError: failure)
+            await Task.yield()
+        }
+        #expect(buffer.isRunning)
+        await buffer.stop()
+    }
+
     @Test func unpluggingWhileSavingRetainsTheExportUntilItFinishes() async throws {
         let exports = ReplayExports()
         let (gate, release) = AsyncStream<Void>.makeStream()

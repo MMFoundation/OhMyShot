@@ -232,6 +232,61 @@ struct RecordingWriterTests {
         #expect(abs(timing.video.upperBound - timing.video.lowerBound - 2) < 0.05)
     }
 
+    @Test func stopKeepsWholePCMFramesFromEachPlane() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+        pcm.frameLength = 960
+        let channels = try #require(pcm.floatChannelData)
+        for frame in 0..<960 {
+            channels[0][frame] = 0.25
+            channels[1][frame] = -0.5
+        }
+        let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: TestMedia.time(0), decodeTimeStamp: .invalid)
+        let planar = try CMSampleBuffer(dataBuffer: nil, formatDescription: format.formatDescription, numSamples: 960, sampleTimings: [timing], sampleSizes: [])
+        try planar.setDataBuffer(fromAudioBufferList: pcm.audioBufferList)
+        for sample in [planar, TestMedia.audio(at: 0)] {
+            let start = sample.presentationTimeStamp
+            let stop = start + CMTime(value: 481, timescale: 96_000) // 240 complete frames and half a frame.
+            let prefix = try #require(RecordingWriter.audioPrefix(sample, before: stop))
+            #expect(prefix.numSamples == 240)
+            #expect(prefix.presentationTimeStamp == start)
+            #expect(prefix.duration == CMTime(value: 240, timescale: 48_000))
+            #expect(RecordingWriter.audioPrefix(sample, before: start) == nil)
+            #expect(RecordingWriter.audioPrefix(sample, before: start + CMTime(value: 1, timescale: 96_000)) == nil)
+            #expect(RecordingWriter.audioPrefix(sample, before: start + sample.duration) === sample)
+            #expect(sample.numSamples == 960)
+        }
+        let trimmed = try #require(RecordingWriter.audioPrefix(planar, before: TestMedia.time(0.005)))
+        try trimmed.withAudioBufferList { buffers, _ in
+            try #require(buffers.count == 2)
+            for channel in 0..<2 {
+                #expect(buffers[channel].mDataByteSize == 240 * MemoryLayout<Float>.size)
+                let data = try #require(buffers[channel].mData).assumingMemoryBound(to: Float.self)
+                #expect(data[239] == channels[channel][239])
+            }
+        }
+    }
+
+    @Test func audioOnlyStopsInsideTheFinalDelayedPacket() async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try RecordingWriter(
+            url: url, format: nil, audio: RecordingAudio(system: true, microphone: .systemDefault),
+            queue: DispatchSerialQueue(label: "test.recording.stop")
+        )
+        let stop = TestMedia.time(0.025)
+        writer.isMicrophoneMuted = true
+        for start in [0.0, 0.02] {
+            if start > 0 { await writer.stopAcceptingSamples(at: stop) }
+            try await TestMedia.append(TestMedia.audio(at: start), to: .systemAudio, of: writer)
+            try await TestMedia.append(TestMedia.audio(at: start, channels: 1), to: .microphone, of: writer)
+        }
+        let stats = try await writer.finish(at: stop)
+        #expect(stats.audioBuffersWritten == 2 && stats.microphoneBuffersWritten == 2)
+        #expect(stats.audioBuffersDropped == 0)
+        #expect(stats.duration == stop - TestMedia.time(0))
+    }
+
     @Test func aWriterFailureReportsOnceWithWrittenDurationAndFailsFinish() async throws {
         final class Recorder: @unchecked Sendable {
             private let lock = NSLock()
@@ -301,15 +356,18 @@ struct RecordingWriterTests {
         let writer = try TestMedia.writer(url: url, audio: RecordingAudio(system: true, microphone: .systemDefault))
         try await TestMedia.append(TestMedia.frame(at: 0), to: writer)
 
-        for index in 0..<100 {
+        for index in 0..<150 {
             let seconds = Double(index) / 50
-            writer.isMicrophoneMuted = index >= 50
+            if index == 50 { writer.setMicrophoneMuted(true, at: TestMedia.time(1)) }
+            // Queue a half-second of microphone packets across Unmute. Their
+            // timestamps, not the state when delivered, control what is audible.
+            if index == 75 { writer.setMicrophoneMuted(false, at: TestMedia.time(2)) }
             try await TestMedia.append(TestMedia.audio(at: seconds, channels: 2), to: .systemAudio, of: writer)
             try await TestMedia.append(TestMedia.audio(at: seconds, channels: 1), to: .microphone, of: writer)
         }
-        let statistics = try await writer.finish(at: TestMedia.time(2))
-        #expect(abs(statistics.duration.seconds - 2) < 0.001)
-        #expect(statistics.microphoneBuffersWritten == 100)
+        let statistics = try await writer.finish(at: TestMedia.time(3))
+        #expect(abs(statistics.duration.seconds - 3) < 0.001)
+        #expect(statistics.microphoneBuffersWritten == 150)
         #expect(statistics.audioBuffersDropped == 0)
 
         // Read back decoded PCM from both tracks in the muted second [1.2, 1.8) and unmuted [0.1, 0.8).
@@ -346,8 +404,10 @@ struct RecordingWriterTests {
         let systemMutedWindow = try peakRMS(of: audioTracks[0], in: 1.2...1.8)
         let micUnmutedWindow = try peakRMS(of: audioTracks[1], in: 0.1...0.8)
         let micMutedWindow = try peakRMS(of: audioTracks[1], in: 1.2...1.8)
+        let micResumedWindow = try peakRMS(of: audioTracks[1], in: 2.1...2.8)
         #expect(systemMutedWindow > 0.01)
         #expect(micUnmutedWindow > 0.01)
         #expect(micMutedWindow < 0.001)
+        #expect(micResumedWindow > 0.01)
     }
 }

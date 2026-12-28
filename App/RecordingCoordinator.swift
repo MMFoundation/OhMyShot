@@ -29,6 +29,8 @@ final class RecordingCoordinator {
     private let overlay: OverlayController
     let history: HistoryStore
     private let requestMicrophone: () async -> Bool
+    var confirmReplayMicrophoneChange: ((String, @escaping (Bool) -> Void) -> Void)?
+    var cancelReplayMicrophoneChange: (() -> Void)?
     /// Saves and copies kept recordings, as their cards do.
     let files: ScreenshotFiles
     let drafts: RecordingDrafts
@@ -64,7 +66,21 @@ final class RecordingCoordinator {
     var onKept: ((HistoryItem) -> Void)?
     var onRecordingCompleted: (() -> Void)?
     /// A recording was kept and Settings says to upload it.
-    var uploadKept: ((HistoryItem) -> Void)?
+    var uploadKept: ((HistoryItem, Int, @escaping @MainActor () -> Bool) -> Void)?
+    /// Explicit, revision-checked action on the failed-effects notice.
+    var originalUploadDestination: (() -> UploadDestination?)?
+    var uploadOriginal: ((HistoryItem, UUID) -> Void)?
+    let effectNotices = RecordingEffectNotices()
+    var renderCursorMovie: @MainActor (StudioComposition, URL, @escaping @Sendable (Double) -> Void) async throws -> StudioExporter.Movie = {
+        try await StudioExporter.export($0, to: $1, progress: $2)
+    }
+    var renderGIF: @MainActor (URL, URL, GIFMaker.Options, (@Sendable (Double) -> Void)?) async throws -> GIFMaker.GIF = {
+        try await GIFMaker.make(from: $0, to: $1, options: $2, progress: $3)
+    }
+    var isolateRecordingVoice: @MainActor (URL, URL) async throws -> VoiceIsolation.Outcome = {
+        try await VoiceIsolation.isolate(movieAt: $0, using: $1)
+    }
+    var uploadGeneration: CaptureUploadGeneration?
     /// Saving a copy of a recording failed: why, and the recording, to say it on its card when it has one.
     var saveFailed: ((ExportFailure, UUID?) -> Void)?
     /// The composition root shows it in the menu bar.
@@ -81,7 +97,18 @@ final class RecordingCoordinator {
 
     /// Recovery and scripted demos can save locally, but must not upload or replace the clipboard.
     enum Delivery {
-        case ordinary, quiet
+        case ordinary, local, quiet
+
+        /// A requested size stop is a successful recording. A salvaged file,
+        /// an unprocessed microphone or an interruption needs explicit review.
+        func finishing(voiceFailed: Bool, interruption: Interruption?, salvaged: Bool) -> Self {
+            guard self == .ordinary else { return self }
+            guard !voiceFailed, !salvaged else { return .local }
+            switch interruption {
+            case .streamStopped, .writerFailed, .lowDiskSpace: return .local
+            case .reachedSizeLimit, nil: return .ordinary
+            }
+        }
     }
 
     /// What one recording is of, kept so Restart can record it again.
@@ -89,18 +116,42 @@ final class RecordingCoordinator {
         let target: RecordingTarget
         let display: DisplayInfo
         var choices: RecordingChoices
+        private let requestedInputs: (microphone: Bool, keystrokes: Bool)
         let appName: String?
         let showsCursor: Bool
+        var uploadPermit: RecordingUploadPermit?
+        var inputInterrupted = false
         #if DEBUG
         var demoWindow: DebugRecordingDemo.FlowWindow?
         #endif
 
         var delivery: Delivery {
             #if DEBUG
-            demoWindow == nil ? .ordinary : .quiet
-            #else
-            .ordinary
+            if demoWindow != nil { return .quiet }
             #endif
+            return inputInterrupted ? .local : .ordinary
+        }
+
+        /// Silent samples still count. Missing buffers on a requested track
+        /// indicate a failed input even if the remaining movie is playable.
+        func delivery(with statistics: RecordingWriter.Statistics?) -> Delivery {
+            guard delivery == .ordinary, let statistics else { return delivery }
+            if statistics.hadAudioInterruption { return .local }
+            if choices.recordsMicrophone && statistics.microphoneBuffersWritten == 0 { return .local }
+            if choices.recordsSystemAudio && statistics.audioBuffersWritten == 0 { return .local }
+            return .ordinary
+        }
+
+        /// Repair may restore the camera for editing or rebuild the pointer
+        /// track. Only the original take can authorize an automatic upload.
+        func hasCompleteEffects(for output: RecordingOutput, live: StudioTelemetry?, checkpoint: StudioDraftTelemetry?) -> Bool {
+            guard checkpoint == nil, live?.cameraFailed != true else { return false }
+            if output == .studio {
+                if choices.camera && live?.camera == nil { return false }
+                if choices.showsKeystrokes && live?.keystrokeMode == nil { return false }
+                return live != nil
+            }
+            return !choices.usesCursorCamera || live != nil
         }
 
         init(target: RecordingTarget, display: DisplayInfo, choices: RecordingChoices, appName: String?, showsCursor: Bool) {
@@ -116,6 +167,35 @@ final class RecordingCoordinator {
             } else {
                 self.appName = appName
             }
+            // Preserve the picker's choices after applying the single-window restriction.
+            requestedInputs = (self.choices.microphone, self.choices.showsKeystrokes)
+        }
+
+        /// Permission fallbacks belong to the previous take. Restart checks the same inputs again.
+        mutating func beginTake() {
+            inputInterrupted = false
+            choices.microphone = requestedInputs.microphone
+            choices.showsKeystrokes = requestedInputs.keystrokes
+        }
+
+        var showsKeystrokeOverlay: Bool {
+            // Studio draws the keys itself, from what it wrote down.
+            choices.showsKeystrokes && choices.output != .studio && window == nil
+        }
+
+        func wantsStudioKeys(keepForStudio: Bool) -> Bool {
+            choices.output == .studio && (choices.showsKeystrokes || (keepForStudio && window == nil))
+        }
+
+        mutating func applyInputPermissions(microphoneAllowed: Bool, monitoringAllowed: @autoclosure () -> Bool) {
+            if choices.recordsMicrophone, !microphoneAllowed {
+                inputInterrupted = true
+                choices.microphone = false
+            }
+            if choices.output.recordsScreen, choices.showsKeystrokes, !monitoringAllowed() {
+                inputInterrupted = true
+                choices.showsKeystrokes = false
+            }
         }
 
         var window: WindowTarget? {
@@ -124,7 +204,7 @@ final class RecordingCoordinator {
     }
 
     struct Session {
-        let plan: Plan
+        var plan: Plan
         let draft: RecordingDrafts.Draft
         let recorder: ScreenRecorder
         let source: ScreenCapturer.RecordingSource
@@ -136,6 +216,9 @@ final class RecordingCoordinator {
         let camera: CameraRecorder?
         /// The camera's bubble showed when a Studio recording began: if no movie of it comes, Studio says so.
         let cameraWanted: Bool
+        var cameraWatch: RecordingCameraWatch?
+        var wantsStudioKeys = false
+        var startupStopClipboard: Int?
     }
 
     /// Why a recording stopped early on its own.
@@ -170,13 +253,18 @@ final class RecordingCoordinator {
         case idle
         /// Asking for the microphone, then counting down: Record Screen again cancels it.
         case countingDown(Plan, id: UUID)
-        /// The countdown is over and the recorder starting. `stops` once Stop came meanwhile (Record Screen again, or the
-        /// app quitting): it stops as soon as it has started.
+        /// Stop before the stream starts cancels setup. During startCapture
+        /// the writer keeps only samples from before the first Stop.
         case starting(Plan, stops: Bool)
         case recording(Session)
     }
 
     var phase = Phase.idle
+    var stopStartingStream: (() -> Void)?
+    private var stoppedDuringStartup: Bool {
+        if case .starting(_, stops: true) = phase { return true }
+        return false
+    }
     /// The recording under way, once it has started.
     var session: Session? {
         if case .recording(let session) = phase { session } else { nil }
@@ -308,7 +396,7 @@ final class RecordingCoordinator {
 
     private var choosingAudio = false
 
-    func audioChoices() -> RecordingChoices? {
+    func audioChoices(choose: ((NSAlert) -> NSApplication.ModalResponse)? = nil) -> RecordingChoices? {
         var choices = RecordingChoices(
             output: .audio, systemAudio: settings.recordingSystemAudio, microphone: settings.recordingMicrophone,
             microphoneID: settings.recordingMicrophoneID
@@ -324,9 +412,13 @@ final class RecordingCoordinator {
         alert.addButton(withTitle: String(localized: "Computer Audio"))
         alert.addButton(withTitle: String(localized: "Both"))
         alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
-        NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
-        if let previous, NSApp.isActive {
+        let response: NSApplication.ModalResponse
+        if let choose { response = choose(alert) }
+        else {
+            NSApp.activate(ignoringOtherApps: true)
+            response = alert.runModal()
+        }
+        if choose == nil, let previous, NSApp.isActive {
             NSApp.yieldActivation(to: previous)
             previous.activate(from: .current, options: [])
         }
@@ -358,8 +450,8 @@ final class RecordingCoordinator {
             showCamera(for: Plan(target: target, display: display, choices: choices, appName: nil, showsCursor: settings.recordingShowsCursor))
             settings.recordingOutput = choices.output
             settings.recordingSystemAudio = choices.systemAudio
-            settings.recordingMicrophone = choices.microphone
-            settings.recordingMicrophoneID = choices.microphoneID
+            // Keep the microphone switch and device together in the picker.
+            // The next Record Audio must never see a half-applied selection.
             settings.recordingShowsKeystrokes = choices.showsKeystrokes
             settings.recordingCamera = choices.camera
             settings.recordingCameraID = choices.cameraID
@@ -395,6 +487,9 @@ final class RecordingCoordinator {
             showStatusAfterRecording()
             return
         }
+        var plan = plan
+        plan.beginTake()
+        plan.uploadPermit = plan.delivery == .ordinary ? makeUploadPermit() : nil
         let id = UUID()
         #if DEBUG
         plan.demoWindow?.countdownID = id
@@ -407,19 +502,15 @@ final class RecordingCoordinator {
             // Reading the microphone's access starts the system's capture machinery: only when the recording wants it.
             let allowed = plan.choices.recordsMicrophone ? await requestMicrophone() : true
             guard case .countingDown(_, id) = phase else { return }
+            let requestedKeys = plan.choices.showsKeystrokes
+            // Only check Input Monitoring for requested keys. Never prompt during capture.
+            plan.applyInputPermissions(microphoneAllowed: allowed, monitoringAllowed: KeyMonitor.isAllowed)
             if !allowed {
                 Log.recording.notice("Recording without the microphone: access is off")
                 microphoneDenied = true
-                plan.choices.microphone = false
-                if plan.choices.recordsAnything {
-                    VoiceOver.announce(String(localized: "Microphone access is off in System Settings. Recording without it."))
-                }
             }
-            if Self.showsKeystrokes(plan), !KeyMonitor.isAllowed {
-                // The bar asked for access and shows it is off; the system is never asked from here, where its
-                // prompt could be recorded.
+            if requestedKeys, !plan.choices.showsKeystrokes {
                 Log.recording.notice("Recording without keystrokes: Input Monitoring is off")
-                plan.choices.showsKeystrokes = false
             }
             guard plan.choices.recordsAnything else { return refuseSoundWithoutMicrophone() }
             phase = .countingDown(plan, id: id)
@@ -460,6 +551,7 @@ final class RecordingCoordinator {
     func cancelCountdown() {
         guard case .countingDown = phase else { return }
         phase = .idle
+        cancelReplayMicrophoneChange?()
         countdown.cancel()
         outline.hide()
         camera.hide()
@@ -467,8 +559,40 @@ final class RecordingCoordinator {
         VoiceOver.announce(String(localized: "Recording cancelled."))
     }
 
+    func commitMicrophoneSelection(_ choices: RecordingChoices, countdown id: UUID) async -> Bool {
+        guard case .countingDown(_, id) = phase else { return false }
+        // Record Audio's chooser is for one take. A GIF carries no audio. Neither
+        // changes the last accepted microphone, nor does a denied permission.
+        guard choices.output.recordsScreen, choices.output.hasAudio, !microphoneDenied else { return true }
+        // Canceling setup or the countdown leaves the running buffer intact. Ask
+        // as late as possible so even a first frame during the countdown counts.
+        if choices.recordsMicrophone, choices.microphoneID != settings.recordingMicrophoneID {
+            let selected = choices.microphoneID
+            let previous = settings.recordingMicrophoneID
+            return await withCheckedContinuation { continuation in
+                let commit: (Bool) -> Void = { [weak self] approved in
+                    // Replay rechecks the exact buffers just before this callback.
+                    // Apply the choice here, before a resumed task can see a new session.
+                    guard let self, approved, case .countingDown(_, id) = phase,
+                          settings.recordingMicrophoneID == previous else { return continuation.resume(returning: false) }
+                    settings.recordingMicrophoneID = selected
+                    settings.recordingMicrophone = true
+                    continuation.resume(returning: true)
+                }
+                if let confirmReplayMicrophoneChange { confirmReplayMicrophoneChange(selected, commit) }
+                else { commit(true) }
+            }
+        }
+        // No Microphone keeps only the last accepted identifier for Replay.
+        settings.recordingMicrophone = choices.recordsMicrophone
+        return true
+    }
+
     private func start(countdown id: UUID) async {
         guard case .countingDown(let plan, id) = phase else { return }
+        let approved = await commitMicrophoneSelection(plan.choices, countdown: id)
+        guard case .countingDown(_, id) = phase else { return }
+        guard approved else { return cancelCountdown() }
         phase = .starting(plan, stops: false)
         // Quitting meanwhile waits for it to start, and then for it to be kept.
         finishing += 1
@@ -484,6 +608,7 @@ final class RecordingCoordinator {
             let studio = plan.choices.output == .studio
             let capturesTelemetry = studio || plan.choices.usesCursorCamera
             await hideDesktopForStartup()
+            if cancelStoppedStartup() { return }
             var shown = Set([keys?.windowID, rings?.windowID, studio ? nil : camera.windowID].compactMap(\.self))
             if plan.window == nil, let extra = extraIncludedWindowIDs?() {
                 shown.formUnion(extra)
@@ -491,6 +616,7 @@ final class RecordingCoordinator {
             let source = try await capturer.recordingSource(
                 for: plan.target, on: plan.display, including: shown, hiding: settings.recordingHiddenChrome
             )
+            if cancelStoppedStartup() { return }
             let appliesResolution: Bool = switch plan.target {
             case .window, .display: true
             case .area: false
@@ -536,6 +662,7 @@ final class RecordingCoordinator {
         var draft: RecordingDrafts.Draft?
         do {
             let source = try await capturer.recordingSource(for: .display, on: plan.display)
+            if cancelStoppedStartup() { return }
             guard ensureDiskSpaceToStart() else {
                 phase = .idle
                 dismissStartupChrome()
@@ -564,10 +691,19 @@ final class RecordingCoordinator {
         settings.recordingIsolatesVoice && plan.choices.recordsMicrophone ? true : nil
     }
 
+    func cancelStoppedStartup() -> Bool {
+        guard stoppedDuringStartup else { return false }
+        phase = .idle
+        dismissStartupChrome()
+        VoiceOver.announce(String(localized: "Recording cancelled."))
+        return true
+    }
+
     private func reportStartFailure(_ error: any Error, draft: RecordingDrafts.Draft?) {
+        if let draft { drafts.remove(draft) }
+        if cancelStoppedStartup() { return }
         Log.recording.error("Recording could not start: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
         phase = .idle
-        if let draft { drafts.remove(draft) }
         dismissStartupChrome()
         NSSound.beep()
         VoiceOver.announce(String(localized: "The recording couldn’t start."))
@@ -578,7 +714,7 @@ final class RecordingCoordinator {
     private func showInputOverlays(for plan: Plan) -> (KeystrokeDisplay?, ClickHighlights?) {
         // The keystrokes' and the click rings' windows are on screen before the filter is made, so the
         // filter takes them in.
-        let keys = Self.showsKeystrokes(plan) ? KeystrokeDisplay(mode: settings.recordingKeystrokeMode) : nil
+        let keys = plan.showsKeystrokeOverlay ? KeystrokeDisplay(mode: settings.recordingKeystrokeMode) : nil
         keys?.show(in: Self.area(of: plan))
         // A region too small for a caption must not start an invisible key monitor.
         keystrokes = keys?.windowID == nil ? nil : keys
@@ -632,23 +768,40 @@ final class RecordingCoordinator {
         // The pointer is written down from before the first frame, so the movie begins with its place.
         let telemetry = capturesTelemetry ? TelemetryRecorder() : nil
         let checkpointer = capturesTelemetry ? StudioDraftCheckpointer() : nil
+        let wantsStudioKeys = plan.wantsStudioKeys(keepForStudio: settings.recordingKeepsKeysForStudio)
         startTelemetry(telemetry, plan: plan, source: source, pixelsPerPoint: pixelsPerPoint)
         // The camera's frames are taken before the screen's begin, so its movie covers the first frame.
-        let cameraWanted = studio && camera.isShowing
+        let cameraWanted = studio && plan.choices.camera
         let cameraRecorder = cameraWanted ? await recordCamera(for: plan, into: created) : nil
+        let wantsCamera = plan.choices.output.recordsScreen && plan.choices.camera && (studio || plan.window == nil)
+        let cameraWatch = wantsCamera ? await camera.watchRecordingCamera(plan.choices.cameraID) : nil
         trackWindow(for: recorder, plan: plan, source: source)
+        var startupClipboard: Int?
+        stopStartingStream = { [files] in
+            let cutoff = recorder.requestStop()
+            cameraRecorder?.requestStop(at: cutoff)
+            startupClipboard = files.pasteboard.changeCount
+            telemetry?.stop()
+        }
+        defer { stopStartingStream = nil }
         try await startStream(recorder, telemetry: telemetry, checkpointer: checkpointer, camera: cameraRecorder)
         probe.end()
-        let stops = if case .starting(_, stops: true) = phase { true } else { false }
+        let stops = stoppedDuringStartup
+        var plan = plan
+        if stops || microphoneFellBack || (wantsCamera && cameraWatch == nil) || (plan.showsKeystrokeOverlay && keys == nil)
+            || (wantsStudioKeys && telemetry?.isCapturingKeystrokes != true) {
+            plan.inputInterrupted = true
+        }
         phase = .recording(Session(
             plan: plan, draft: created, recorder: recorder, source: source, telemetry: telemetry,
-            checkpointer: checkpointer, camera: cameraRecorder, cameraWanted: cameraWanted
+            checkpointer: checkpointer, camera: cameraRecorder, cameraWanted: cameraWanted,
+            cameraWatch: cameraWatch, wantsStudioKeys: wantsStudioKeys, startupStopClipboard: startupClipboard
         ))
         movieStartHostTime = firstFrame?.seconds
         watchRecorder(recorder, draftID: created.id)
         guard !handleStartupInterruption(of: recorder, startupInterruption: startupInterruption, startupFailure: startupFailure) else { return }
         checkpointTelemetry()
-        // Stop came while it started: kept as a recording stopped now is.
+        // The first Stop already fixed the cutoff. Finish any pre-stop content locally.
         if stops { return stop() }
         showChrome(for: plan, source: source)
         finishStarting(plan.choices.output, keys: keys, microphoneFellBack: microphoneFellBack)
@@ -658,6 +811,10 @@ final class RecordingCoordinator {
         _ recorder: ScreenRecorder, telemetry: TelemetryRecorder?, checkpointer: StudioDraftCheckpointer?, camera: CameraRecorder?
     ) async throws {
         do {
+            guard !stoppedDuringStartup else {
+                await recorder.cancel()
+                throw CancellationError()
+            }
             try await recorder.start()
         } catch {
             stopTrackingWindow(for: recorder)
@@ -761,12 +918,20 @@ final class RecordingCoordinator {
         if let keys {
             let monitor = KeyMonitor()
             monitor.onPress = { [weak keys] key in keys?.take(key) }
-            if !monitor.start() { Log.recording.error("The keystroke monitor could not start") }
+            if !monitor.start() {
+                noteInterruptedInput()
+                Log.recording.error("The keystroke monitor could not start")
+            }
             keyMonitor = monitor
         }
         let stopKeys = shortcutKeys?(output)
-        VoiceOver.announce(stopKeys.map { String(localized: "Recording. Press \($0) again to stop.") }
-            ?? String(localized: "Recording. Click the time in the menu bar to stop."))
+        let stopHint = stopKeys.map { String(localized: "Recording. Press \($0) again to stop.") }
+            ?? String(localized: "Recording. Click the time in the menu bar to stop.")
+        if microphoneDenied, let audioStatus {
+            notice.show(audioStatus, near: NSEvent.mouseLocation, duration: .seconds(4), announcement: "\(audioStatus). \(stopHint)")
+        } else {
+            VoiceOver.announce(stopHint)
+        }
     }
 
     /// Takes the windows put on screen since the recording began (Draw on Screen's canvases) into it, as the ones there
@@ -801,14 +966,6 @@ final class RecordingCoordinator {
         return true
     }
 
-    /// Whether a recording shows the keys pressed: chosen, and not of a window, which is recorded alone.
-    private static func showsKeystrokes(_ plan: Plan) -> Bool {
-        // Studio draws the keys itself, from what it wrote down.
-        guard plan.choices.showsKeystrokes, plan.choices.output != .studio else { return false }
-        if case .window = plan.target { return false }
-        return true
-    }
-
     // MARK: While recording
 
     var isPaused: Bool {
@@ -821,6 +978,15 @@ final class RecordingCoordinator {
 
     var recordsMicrophone: Bool {
         session?.plan.choices.recordsMicrophone ?? false
+    }
+
+    var audioStatus: String? {
+        guard let choices = session?.plan.choices, choices.output.hasAudio else { return nil }
+        return RecordingControlBar.audioStatus(
+            computer: choices.recordsSystemAudio,
+            microphone: choices.recordsMicrophone ? .metered : microphoneDenied ? .denied : .none,
+            muted: isMicrophoneMuted, microphoneStalled: microphoneStalled, systemStalled: systemAudioStalled
+        )
     }
 
     private var isDrawing = false
@@ -877,6 +1043,7 @@ final class RecordingCoordinator {
         guard let session, session.recorder.state == .recording else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         session.recorder.pause()
+        session.cameraWatch?.setPaused(true)
         session.camera?.pause(at: now)
         keystrokes?.pause()
         clickRings?.pause()
@@ -893,13 +1060,16 @@ final class RecordingCoordinator {
         guard let session, session.recorder.state == .paused else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         session.recorder.resume()
+        session.cameraWatch?.setPaused(false)
         session.camera?.resume(at: now)
         keystrokes?.resume()
         clickRings?.resume()
         if let keyMonitor, !KeyMonitor.isAllowed || !keyMonitor.start() {
+            noteInterruptedInput()
             Log.recording.error("The keystroke monitor could not resume")
         }
         session.telemetry?.resume()
+        if session.wantsStudioKeys, session.telemetry?.isCapturingKeystrokes != true { noteInterruptedInput() }
         startMeter()
         if !recordingPauses.isEmpty {
             let last = recordingPauses.count - 1
@@ -988,6 +1158,10 @@ final class RecordingCoordinator {
     /// Studio recordings currently loading assets asynchronously, preventing duplicate competing windows on double-click.
     var openingStudio: [UUID: (task: Task<Void, Never>, shows: Bool)] = [:]
     var studioDeliveries: [UUID: Task<Void, Never>] = [:]
+    /// Only a fresh Studio capture may send its first export through automatic
+    /// delivery. Opening or repairing a project never creates this permission.
+    var studioFirstDeliveries: [UUID: (revision: UUID, upload: RecordingUploadPermit?, clipboard: Int)] = [:]
+    var recoveryVersions: [UUID: (revision: UUID, movie: RegularFileStamp)] = [:]
     /// Drafts awaiting a recovery card's save or dismissal, or repair of a partial Studio project.
     var pendingRecoveries: [UUID: RecordingDrafts.Draft] = [:]
     var recoveryLeases: [UUID: () -> Void] = [:]
@@ -1140,6 +1314,7 @@ final class RecordingCoordinator {
         guard system != systemAudioStalled else { return }
         systemAudioStalled = system
         if system {
+            noteInterruptedInput()
             Log.recording.notice("The Mac's sound stopped arriving")
             notice.show(String(localized: "System audio stopped arriving."), near: NSEvent.mouseLocation)
         } else if recorder.state == .recording {
@@ -1151,11 +1326,18 @@ final class RecordingCoordinator {
         microphoneStalled = stalled
         controls.update(microphoneStalled: stalled)
         if stalled {
+            noteInterruptedInput()
             Log.recording.error("The microphone stopped sending sound")
             notice.show(String(localized: "The microphone stopped sending sound. It may have been disconnected."), near: NSEvent.mouseLocation)
         } else if recording {
             Log.recording.notice("The microphone is sending sound again")
         }
+    }
+
+    private func noteInterruptedInput() {
+        guard var current = session, !current.plan.inputInterrupted else { return }
+        current.plan.inputInterrupted = true
+        phase = .recording(current)
     }
 
     private func tick() {

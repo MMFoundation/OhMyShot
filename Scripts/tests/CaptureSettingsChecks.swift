@@ -83,7 +83,8 @@ enum CaptureSettingsChecks {
                     context: .init(app: nil, title: nil, copiesToClipboard: false, allowsCloud: false, followUp: followUp),
                     desktopHide: nil
                 )
-                guard let next = handedOff, !next.asksForName, next.requestID == followUp.requestID else {
+                guard let next = handedOff, !next.isManualScreenshot, !next.asksForName,
+                      next.options == followUp.options, next.requestID == followUp.requestID else {
                     preconditionFailure("Scrolling lost the automated capture's delivery policy.")
                 }
                 entry = await captures.deliverScrollingCapture(

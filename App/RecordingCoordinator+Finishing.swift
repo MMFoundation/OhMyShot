@@ -12,6 +12,7 @@ import OSLog
 import ScreenCaptureKit
 
 private struct StoppedTelemetry {
+    let clipboard: Int
     let raw: StudioTelemetry?
     let movieStart: Double?
     let cameraStart: Double?
@@ -29,7 +30,7 @@ private struct RecoveryCounts {
 extension RecordingCoordinator {
     /// Confirms before discarding the active recording from the status bar menu (prevents accidental single-click loss).
     func confirmAndDelete() {
-        guard session != nil else { return }
+        guard let draftID = session?.draft.id else { return }
         // The alert takes the keys from the app being recorded; a cancel hands them back.
         let recorded = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
         let alert = NSAlert()
@@ -41,6 +42,8 @@ extension RecordingCoordinator {
         alert.buttons.last?.hasDestructiveAction = true
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn {
+            // An interrupted take can finish while the alert's event loop runs.
+            guard session?.draft.id == draftID else { return }
             delete()
         } else if let recorded, !recorded.isActive {
             NSApp.yieldActivation(to: recorded)
@@ -99,8 +102,19 @@ extension RecordingCoordinator {
 
     /// Stops, then finishes and keeps the recording; one still starting, as soon as it has started.
     func stop(interruption: Interruption? = nil) {
-        if case .starting(let plan, _) = phase { phase = .starting(plan, stops: true) }
-        guard let session else { return }
+        if case .starting(let plan, let stops) = phase {
+            if !stops {
+                phase = .starting(plan, stops: true)
+                stopStartingStream?()
+            }
+            return
+        }
+        guard var session else { return }
+        let cutoff = session.recorder.requestStop()
+        session.camera?.requestStop(at: cutoff)
+        // Snapshot before detaching and stopping our own camera session.
+        if session.cameraWatch?.hadInterruption == true { session.plan.inputInterrupted = true }
+        session.cameraWatch = nil
         let makesGIF = session.plan.choices.output == .gif
         if makesGIF { makingGIFs += 1 }
         // Capture the bubble's latest dragged corner before `endChrome()` hides the bubble panel.
@@ -110,6 +124,7 @@ extension RecordingCoordinator {
         }
         let telemetryAtStop = session.telemetry?.stop()
         let snapshot = StoppedTelemetry(
+            clipboard: session.startupStopClipboard ?? files.pasteboard.changeCount,
             raw: telemetryAtStop, movieStart: movieStartHostTime, cameraStart: cameraStartHostTime, pauses: recordingPauses,
             fills: cameraFills.map { StudioDraftTelemetry.CameraFillChange(time: $0.time, fills: $0.fills) }, bubble: cameraBubble
         )
@@ -132,7 +147,7 @@ extension RecordingCoordinator {
             let telemetry = await finalizeTelemetry(session, snapshot: snapshot, statistics: statistics)
             await keep(
                 session.draft, plan: session.plan, displayID: session.plan.display.id, writer: statistics,
-                telemetry: telemetry, interruption: interruption
+                telemetry: telemetry, interruption: interruption, clipboard: snapshot.clipboard
             )
         } catch RecordingWriter.WriterError.noFrames {
             await discardEmptyRecording(session, interruption: interruption)
@@ -143,7 +158,7 @@ extension RecordingCoordinator {
             let salvagedTelemetry = await salvageTelemetry(session, snapshot: snapshot, partial: partial)
             await keep(
                 session.draft, plan: session.plan, displayID: session.plan.display.id, writer: nil,
-                telemetry: salvagedTelemetry, interruption: interruption
+                telemetry: salvagedTelemetry, interruption: interruption, salvaged: true, clipboard: snapshot.clipboard
             )
         }
     }
@@ -248,32 +263,52 @@ extension RecordingCoordinator {
     /// that cannot be finished — or whose Studio sidecar assets only partly saved — stays in the drafts folder,
     /// where the next launch tries again.
     @discardableResult
-    private func keep(
+    func keep(
         _ draft: RecordingDrafts.Draft, plan: Plan?, displayID: CGDirectDisplayID, writer: RecordingWriter.Statistics?,
-        telemetry: StudioTelemetry? = nil, interruption: Interruption? = nil
+        telemetry: StudioTelemetry? = nil, interruption: Interruption? = nil, salvaged: Bool = false, clipboard: Int? = nil
     ) async -> KeepOutcome {
+        let clipboard = clipboard ?? files.pasteboard.changeCount
         let isRecovery = plan == nil
         let probe = LatencyProbe("recording.keep")
         let output = await draft.resolvedOutput()
         let destination = draft.movieURL.deletingPathExtension().appendingPathExtension(output == .gif ? "gif" : output == .audio ? "m4a" : "mp4")
         do {
-            let draft = await isolateVoiceIfWanted(in: draft)
+            let (draft, voiceFailed) = await isolateVoiceIfWanted(in: draft)
             let file = try await makeFile(of: draft, as: output, at: destination)
             let targetBytes = plan?.choices.targetSizeBytes ?? 0
             let (resolvedTelemetry, recoveredDraftTelemetry) = try await recordingTelemetry(for: draft, output: output, file: file, supplied: telemetry)
+            let complete = plan?.hasCompleteEffects(for: output, live: telemetry, checkpoint: recoveredDraftTelemetry) == true
+            let delivery = (plan?.delivery(with: writer) ?? .quiet).finishing(
+                voiceFailed: voiceFailed, interruption: interruption, salvaged: salvaged || !complete
+            )
+            if delivery == .local {
+                _ = plan?.uploadPermit?.consume()
+                if voiceFailed {
+                    notice.show(
+                        String(localized: "Voice Isolation couldn’t be applied. This recording won’t upload automatically."),
+                        near: NSEvent.mouseLocation, duration: .seconds(5)
+                    )
+                } else if plan?.uploadPermit != nil {
+                    notice.show(
+                        String(localized: "This interrupted recording won’t upload automatically."),
+                        near: NSEvent.mouseLocation, duration: .seconds(4)
+                    )
+                }
+            }
             if let resolvedTelemetry {
                 if output == .studio {
                     try await keepStudioRecording(
-                        draft, file: file, plan: plan, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
+                        draft, file: file, plan: plan, delivery: delivery, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
                         recoveredDraftTelemetry: recoveredDraftTelemetry, interruption: interruption,
-                        sizeReport: RecordingSizeReport.measuring(file.url, targetBytes: targetBytes), isRecovery: isRecovery, probe: probe
+                        sizeReport: RecordingSizeReport.measuring(file.url, targetBytes: targetBytes), isRecovery: isRecovery,
+                        probe: probe, clipboard: clipboard
                     )
                     return .studio
                 }
                 try await keepCursorCameraVideoRecording(
-                    draft, file: file, plan: plan, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
+                    draft, file: file, plan: plan, delivery: delivery, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
                     recoveredDraftTelemetry: recoveredDraftTelemetry,
-                    interruption: interruption, targetBytes: targetBytes, isRecovery: isRecovery, probe: probe
+                    interruption: interruption, targetBytes: targetBytes, isRecovery: isRecovery, probe: probe, clipboard: clipboard
                 )
                 return .plain
             }
@@ -281,7 +316,7 @@ extension RecordingCoordinator {
             let entry = try await deliver(
                 file, startedAt: draft.info?.startedAt ?? .now, appName: draft.info?.appName ?? plan?.appName,
                 pixelsPerPoint: draft.info?.pixelsPerPoint, displayID: displayID, countsAsRecording: plan != nil,
-                delivery: plan?.delivery ?? .quiet, sizeReport: sizeReport, draft: draft
+                delivery: delivery, sizeReport: sizeReport, draft: draft, uploadPermit: plan?.uploadPermit, clipboard: clipboard
             )
             probe.end()
             Log.recording.notice("Kept a recording of \(file.duration, format: .fixed(precision: 2), privacy: .public) s, \(file.pixelWidth, privacy: .public)x\(file.pixelHeight, privacy: .public), \(file.byteCount, privacy: .public) bytes as \(entry.fileName, privacy: .private)\(writer.map { ", \($0.framesWritten) frames written, \($0.framesDropped) dropped" } ?? "", privacy: .public)")
@@ -310,9 +345,10 @@ extension RecordingCoordinator {
     }
 
     private func keepStudioRecording(
-        _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, displayID: CGDirectDisplayID, resolvedTelemetry: StudioTelemetry,
+        _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, delivery: Delivery,
+        displayID: CGDirectDisplayID, resolvedTelemetry: StudioTelemetry,
         recoveredDraftTelemetry: StudioDraftTelemetry?, interruption: Interruption?,
-        sizeReport: RecordingSizeReport?, isRecovery: Bool, probe: LatencyProbe
+        sizeReport: RecordingSizeReport?, isRecovery: Bool, probe: LatencyProbe, clipboard: Int
     ) async throws {
         // Studio: no card or clipboard yet; they come with the first movie exported from its window.
         let intended = try draft.info?.intendedProject()
@@ -358,9 +394,13 @@ extension RecordingCoordinator {
         }
         pendingRecoveries[entry.id] = keptDraft
         studioDisplays[entry.id] = displayID
+        if delivery == .ordinary, saveResult.isComplete, soundsKept, resolvedTelemetry.cameraFailed != true {
+            studioFirstDeliveries[entry.id] = (entry.effectiveContentRevision, plan?.uploadPermit, clipboard)
+        }
         await openKeptStudio(entry, project: project, saveResult: saveResult, isRecovery: isRecovery)
         guard studioWindows[entry.id] != nil || windows[entry.id] != nil else {
             studioDisplays[entry.id] = nil
+            studioFirstDeliveries[entry.id] = nil
             throw CocoaError(.fileReadUnknown)
         }
         if saveResult.isComplete, soundsKept { recoveryFinished(entry.id) }
@@ -378,9 +418,9 @@ extension RecordingCoordinator {
     /// Studio project beside it, renders the zoomed/following MP4 immediately so clipboard & Quick Access work
     /// as usual, and keeps the non-destructive project editable in the Studio timeline editor afterward.
     private func keepCursorCameraVideoRecording(
-        _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, displayID: CGDirectDisplayID,
+        _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, delivery: Delivery, displayID: CGDirectDisplayID,
         resolvedTelemetry: StudioTelemetry, recoveredDraftTelemetry: StudioDraftTelemetry?, interruption: Interruption?, targetBytes: Int,
-        isRecovery: Bool, probe: LatencyProbe
+        isRecovery: Bool, probe: LatencyProbe, clipboard: Int
     ) async throws {
         let clickZoom = plan?.choices.clickToZoom ?? settings.recordingClickToZoom
         let clickScale = plan?.choices.clickZoomScale ?? settings.recordingClickZoomScale
@@ -423,8 +463,10 @@ extension RecordingCoordinator {
         }
         // With no persistent History link, recovery has to finish from the original tracks.
         guard soundsKept || keptDraft.info?.keptHistoryID != nil else { throw CocoaError(.fileWriteUnknown) }
+        let sourceURL = history.fileURL(for: entry)
+        let originalStamp = RegularFileStamp(sourceURL)
+        var fallbackOriginal: RegularFileStamp?
         do {
-            let sourceURL = history.fileURL(for: entry)
             let renderOutput = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: renderOutput) }
             showStudioExport(0)
@@ -440,7 +482,7 @@ extension RecordingCoordinator {
                 sounds: [], clips: openedProject.clips, freezeFrames: openedProject.freezeFrames,
                 mediaFolder: history.studioURL(for: entry)
             )
-            let movie = try await StudioExporter.export(composition, to: renderOutput) { [weak self] fraction in
+            let movie = try await renderCursorMovie(composition, renderOutput) { [weak self] fraction in
                 Task { @MainActor in self?.showStudioExport(fraction) }
             }
             entry = try history.replaceStudioMovie(
@@ -449,13 +491,20 @@ extension RecordingCoordinator {
                 project: try JSONEncoder().encode(openedProject)
             )
         } catch {
+            // An interrupted publication can already have installed different
+            // bytes. Never describe those as the original, nor share either file.
+            guard let originalStamp, RegularFileStamp(sourceURL) == originalStamp,
+                  !history.hasStudioMovie(entry) else { throw error }
+            fallbackOriginal = originalStamp
             Log.recording.error("Cursor-camera video render failed; keeping raw recording with Studio project: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
         }
 
         // Only now do we know which file survived: the rendered MP4 or the original after a failed render.
         let sizeReport = RecordingSizeReport.measuring(history.fileURL(for: entry), targetBytes: targetBytes)
         guard await present(
-            entry, displayID: displayID, delivery: plan?.delivery ?? .quiet, sizeReport: sizeReport, draft: soundsKept ? keptDraft : nil
+            entry, displayID: displayID, delivery: !soundsKept && delivery == .ordinary ? .local : delivery,
+            sizeReport: sizeReport, draft: soundsKept ? keptDraft : nil, fallbackOriginal: fallbackOriginal,
+            uploadPermit: plan?.uploadPermit, clipboard: clipboard
         ) else { throw CocoaError(.fileReadUnknown) }
         if plan != nil { onRecordingCompleted?() }
         onKept?(entry)
@@ -722,13 +771,14 @@ extension RecordingCoordinator {
         alert.runModal()
     }
 
-    /// Keeps a clip saved from the replay as a stopped recording is kept: history, clipboard, card. Named for
-    /// when it began and the app in front now. A replay has no draft to be kept from again, and its seconds are gone from
-    /// the buffer, so a clip History can't take goes to the export folder under that name instead, as Save would save it
-    /// (`.folder`); one that can't go there either stays where it is, and the error is thrown.
-    func keepReplay(_ movie: RecordingFinisher.Movie, savedAt: Date, displayID: CGDirectDisplayID, pixelsPerPoint: Double?) async throws -> HistoryStore.Moved {
+    /// Name the clip for when it began and the app in front when Save was pressed.
+    /// Replay has no draft. If History cannot keep the clip, save it to the export
+    /// folder or leave the file in place and throw when both destinations fail.
+    func keepReplay(
+        _ movie: RecordingFinisher.Movie, savedAt: Date, appName: String? = nil, displayID: CGDirectDisplayID, pixelsPerPoint: Double?,
+        uploadPermit: RecordingUploadPermit?, clipboard: Int? = nil, delivery: Delivery = .ordinary
+    ) async throws -> HistoryStore.Moved {
         let startedAt = savedAt.addingTimeInterval(-movie.duration)
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let moved = try history.add(
             movingFileAt: movie.url, name: fileName(startedAt: startedAt, appName: appName), kind: .recording, pixelWidth: movie.pixelWidth,
             pixelHeight: movie.pixelHeight, appName: appName, duration: movie.duration, pixelsPerPoint: pixelsPerPoint,
@@ -738,7 +788,8 @@ extension RecordingCoordinator {
         let releaseDelivery = acquireDeliveryLease?(entry.id)
         defer { releaseDelivery?() }
         onRecordingCompleted?()
-        await present(entry, displayID: displayID)
+        guard await present(entry, displayID: displayID, delivery: delivery, uploadPermit: uploadPermit, clipboard: clipboard)
+        else { throw CocoaError(.fileReadUnknown) }
         onKept?(entry)
         return moved
     }
@@ -762,12 +813,14 @@ extension RecordingCoordinator {
     func deliver(
         _ file: KeptFile, startedAt: Date, appName: String?, pixelsPerPoint: Double?, displayID: CGDirectDisplayID,
         countsAsRecording: Bool = false, delivery: Delivery = .ordinary, sizeReport: RecordingSizeReport? = nil,
-        draft: RecordingDrafts.Draft? = nil
+        draft: RecordingDrafts.Draft? = nil, uploadPermit: RecordingUploadPermit? = nil, preparedThumbnail: CGImage? = nil,
+        clipboard: Int? = nil
     ) async throws -> HistoryItem {
         let entry = try addRecording(file, startedAt: startedAt, appName: appName, pixelsPerPoint: pixelsPerPoint)
         let releaseDelivery = acquireDeliveryLease?(entry.id)
         defer { releaseDelivery?() }
-        guard await present(entry, displayID: displayID, delivery: delivery, sizeReport: sizeReport, draft: draft)
+        guard await present(entry, displayID: displayID, delivery: delivery, sizeReport: sizeReport, draft: draft,
+                            uploadPermit: uploadPermit, preparedThumbnail: preparedThumbnail, clipboard: clipboard)
         else { throw CocoaError(.fileReadUnknown) }
         if countsAsRecording { onRecordingCompleted?() }
         onKept?(entry)
@@ -799,23 +852,27 @@ extension RecordingCoordinator {
     /// Isolates the voice in the draft's microphone when it began with Voice Isolation on, and notes that it has. A movie
     /// isolated before a crash, before that was noted, carries a mark that keeps it from being isolated again. When it
     /// can't be, the draft is kept as it was recorded, its microphone untouched.
-    private func isolateVoiceIfWanted(in draft: RecordingDrafts.Draft) async -> RecordingDrafts.Draft {
-        guard var info = draft.info, info.isolatesVoice == true else { return draft }
+    private func isolateVoiceIfWanted(in draft: RecordingDrafts.Draft) async -> (draft: RecordingDrafts.Draft, failed: Bool) {
+        guard var info = draft.info, info.isolatesVoice == true else { return (draft, false) }
         let probe = LatencyProbe("recording.voice")
+        let failed: Bool
         do {
-            let outcome = try await VoiceIsolation.isolate(movieAt: draft.movieURL, using: draft.voiceURL)
+            let outcome = try await isolateRecordingVoice(draft.movieURL, draft.voiceURL)
+            failed = outcome == .noMicrophone
             probe.end()
             Log.recording.notice("Voice isolation: \(String(describing: outcome), privacy: .public)")
         } catch {
+            failed = true
+            probe.discard()
             try? FileManager.default.removeItem(at: draft.voiceURL)
             Log.recording.error("Voice isolation failed; keeping the microphone as recorded: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .public)")
         }
         info.isolatesVoice = nil
         do {
-            return try drafts.record(info, for: draft)
+            return (try drafts.record(info, for: draft), failed)
         } catch {
             Log.recording.error("Noting the voice isolated on draft \(draft.id.uuidString, privacy: .public) failed: \(Log.kind(of: error), privacy: .public)")
-            return draft
+            return (draft, failed)
         }
     }
 

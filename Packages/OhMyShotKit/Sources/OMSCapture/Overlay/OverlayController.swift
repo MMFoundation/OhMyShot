@@ -16,8 +16,8 @@ public final class OverlayController {
         /// `modifiers` are the keys held when the mouse was released (Capture Text opens the OCR panel
         /// with Option), read from that event: a later global read would race the keys' release.
         /// The area may cross displays; `display` is the one holding most of it. `frozen` is the area as it
-        /// was frozen on screen, put together from each display's part; nil when the screen was live (or a
-        /// display's frame had not arrived), and the area is captured now instead.
+        /// was frozen on screen, put together from each display's part. A frozen screenshot or text
+        /// selection goes live only when the user explicitly chooses Capture Live.
         case region(CGRect, display: DisplayInfo, modifiers: NSEvent.ModifierFlags, frozen: CapturedFrame?)
         case window(WindowTarget, modifiers: NSEvent.ModifierFlags)
         case windows([WindowTarget], modifiers: NSEvent.ModifierFlags)
@@ -153,6 +153,8 @@ public final class OverlayController {
         /// an area and pointing at windows is told to `onCaptureMethodChange`.
         public var remembersMethod: Bool
         public var selectsLiveTranslation: Bool
+        /// This sample goes back to the open color card for a contrast comparison.
+        public var selectsContrastColor: Bool
         /// Present only for a real keyboard shortcut, never a scripted overlay or automation.
         public var startup: HotkeyLatencyProbe?
 
@@ -160,7 +162,7 @@ public final class OverlayController {
             allInOne: AllInOneOptions? = nil, startsScrollingAtOnce: Bool = false, recapturesLive: Bool = false,
             selfTimerDelay: Int? = nil, windowSelectionSnapshots: WindowSnapshotOptions? = nil,
             overrides: SessionOverrides = SessionOverrides(), remembersMethod: Bool = false, selectsLiveTranslation: Bool = false,
-            startup: HotkeyLatencyProbe? = nil, includesLiveStudio: Bool = false
+            startup: HotkeyLatencyProbe? = nil, includesLiveStudio: Bool = false, selectsContrastColor: Bool = false
         ) {
             self.allInOne = allInOne
             self.windowSelectionSnapshots = windowSelectionSnapshots
@@ -171,6 +173,7 @@ public final class OverlayController {
             self.overrides = overrides
             self.remembersMethod = remembersMethod
             self.selectsLiveTranslation = selectsLiveTranslation
+            self.selectsContrastColor = selectsContrastColor
             self.startup = startup
         }
     }
@@ -270,7 +273,7 @@ public final class OverlayController {
     /// All-In-One is about to turn into Measure (M), in its own session: whoever measures sets the ruler's unit,
     /// tolerance, and snapping, and what hears them and copies the measurement, as Measure would.
     public var onWillMeasure: (() -> Void)?
-    /// Called whenever an active overlay session finishes or is cancelled, so shortcut trackers can clear state.
+    /// Clears the initiating shortcut only when the interaction ends. Returning from the picker continues it.
     public var onDidEnd: (() -> Void)?
     /// Whether this session (or the one just ended) set up a recording, so whoever began it knows a cancel left a
     /// camera preview to put away.
@@ -366,6 +369,9 @@ public final class OverlayController {
     private var transientWindowSnapshots: [CGWindowID: WindowSnapshot] = [:]
     private var transientWindowTask: Task<Void, Never>?
     private var frameLoadingTask: Task<Void, Never>?
+    private var loadingDisplayID: CGDirectDisplayID?
+    private var pendingFrozenArea: PendingFrozenArea?
+    var frozenAreaDeadline: Duration = .milliseconds(500)
     private var startupWatchdog: Task<Void, Never>?
     private var confirmedPickerSnapshot: WindowSnapshot?
     private var pickerHandoff: [WindowSnapshot] = []
@@ -726,6 +732,7 @@ public final class OverlayController {
                 showsPointer: !holdsStill,
                 purpose: purpose,
                 selectsLiveTranslation: self.options.selectsLiveTranslation,
+                selectsContrastColor: self.options.selectsContrastColor,
                 colorFormat: colorFormat,
                 captureLoupeStyle: self.options.overrides.captureLoupeStyle ?? captureLoupeStyle,
                 captureLoupeSize: self.options.overrides.captureLoupeSize ?? captureLoupeSize,
@@ -1173,6 +1180,7 @@ public final class OverlayController {
         case .screenshot where isAllInOne: String(localized: "All-In-One. Click a window or drag over an area, then choose what to do with it.", bundle: .module)
         case .screenshot:
             Sentences.joined(String(localized: "Drag to capture an area, or press Space to capture a window.", bundle: .module), OverlayView.adjustAreaHelp)
+        case .color where options.selectsContrastColor: OverlayView.contrastHelp
         case .color: String(localized: "Click or press Return to copy the color under the crosshair. The arrow keys move it a pixel.", bundle: .module)
         case .measure: String(localized: "Point at something to measure it, or drag a box around it. Command-C copies the measurement.", bundle: .module)
         case .record where snapsAreas: String(localized: "Drag over an area to record it, click to record what is highlighted or, on the desktop, the whole screen, or press Space to choose a window.", bundle: .module)
@@ -1252,7 +1260,7 @@ public final class OverlayController {
 
     /// Whether in-place annotation is showing, for scripted checks.
     public var isAnnotating: Bool {
-        isActive && entries.values.contains { $0.view.isAnnotating }
+        isActive && pendingFrozenArea == nil && entries.values.contains { $0.view.isAnnotating }
     }
 
     /// The display in-place annotation is showing on, while it is; nil while a frame is set up with its bar (All-In-One,
@@ -1267,8 +1275,7 @@ public final class OverlayController {
     /// plugged in, taken away, or moved around it leave it be, and so does its name changing, as macOS numbers it once
     /// a second display of its model is plugged in.
     public static func keepsAnnotating(on display: DisplayInfo, in layout: DisplayLayout) -> Bool {
-        guard let now = layout.display(id: display.id) else { return false }
-        return now.frame == display.frame && now.pixelSize == display.pixelSize && now.backingScale == display.backingScale
+        layout.containsCaptureSource(display)
     }
 
     /// The recording bar's view while a choice is framed, for scripted checks.
@@ -2029,7 +2036,10 @@ public final class OverlayController {
     }
 
     private func shouldSkipFrame(index: Int, displayID: CGDirectDisplayID) -> Bool {
-        index > 0 && !needsFrame(on: displayID)
+        if let pendingFrozenArea {
+            return !pendingFrozenArea.displays.contains { $0.id == displayID } || entries[displayID]?.view.frame() != nil
+        }
+        return index > 0 && !needsFrame(on: displayID)
     }
 
     func presentLoadedFrameIfCurrent(
@@ -2042,6 +2052,7 @@ public final class OverlayController {
             frame, on: display, index: index, focusIndex: focusIndex, session: session,
             acceptInput: acceptInput, scheduleFocusDeadline: scheduleFocusDeadline
         )
+        if let pendingFrozenArea { finishIfFrozen(pendingFrozenArea) }
         return true
     }
 
@@ -2050,6 +2061,7 @@ public final class OverlayController {
         guard isActive else { return false }
         guard session == self.session else { return false }
         guard windowPicker == nil else { return false }
+        if let pendingFrozenArea { return pendingFrozenArea.isWaiting }
         // A handed-off frame, including one waiting for its window pictures, owns the backdrop.
         guard annotatedDisplay == nil, annotatedWindowPictures == nil else { return false }
         guard index > 0 else { return true }
@@ -2063,6 +2075,8 @@ public final class OverlayController {
         _ display: DisplayInfo, index: Int, earlyCaptures: [CGDirectDisplayID: Task<CapturedFrame, Error>],
         showsCursor: Bool, includingOwnWindowID: CGWindowID?
     ) async -> CapturedFrame? {
+        loadingDisplayID = display.id
+        defer { if !Task.isCancelled { loadingDisplayID = nil } }
         let capturing = index == 0 ? LatencyProbe("overlay.capture") : nil
         do {
             let frame: CapturedFrame
@@ -2410,7 +2424,8 @@ public final class OverlayController {
         let missing = layout.displays.filter { entries[$0.id]?.view.frame() == nil }
         guard !missing.isEmpty else { return }
         let session = self.session
-        Task { [weak self] in
+        frameLoadingTask?.cancel()
+        frameLoadingTask = Task { [weak self] in
             await self?.loadFrames(for: missing, session: session, probe: LatencyProbe(probe), cancelsOnFirstFailure: false) {}
         }
     }
@@ -2541,13 +2556,20 @@ public final class OverlayController {
         let completion = self.completion
         let endedSession = session
         self.completion = nil
-        onDidEnd?()
-        completion?(outcome, scrollingWindowID)
+        // A picker handoff temporarily takes the completion with it. Its replacement still belongs
+        // to the same shortcut until the user finishes or cancels the interaction.
+        if let completion {
+            onDidEnd?()
+            completion(outcome, scrollingWindowID)
+        }
         if session == endedSession { clearEndedSessionData() }
         panelLifecycle.sessionDidEnd()
     }
 
     private func closeSessionResources() {
+        pendingFrozenArea?.deadline?.cancel()
+        pendingFrozenArea = nil
+        loadingDisplayID = nil
         stopStartupPress()
         windowPicker?.close()
         windowPicker = nil
@@ -3430,6 +3452,7 @@ extension OverlayController {
         _ rect: CGRect, startingOn display: DisplayInfo, modifiers: NSEvent.ModifierFlags,
         targets: [WindowTarget] = [], scrollingWindowID: CGWindowID? = nil
     ) {
+        guard isActive, pendingFrozenArea == nil else { return }
         if isAllInOne {
             selectAllInOne(rect, on: display, targets: targets, scrollingWindowID: scrollingWindowID)
             return
@@ -3449,20 +3472,109 @@ extension OverlayController {
         let main = involved.max { Self.area(of: $0.frame.intersection(rect)) < Self.area(of: $1.frame.intersection(rect)) } ?? display
         // What was frozen on screen is what is kept: cut from the frames the selection was made on, not
         // captured again once the overlay has gone and whatever it held still has closed.
+        // A nil frame also tells text recognition to take a new picture. Keep frozen text on the
+        // same path as screenshots, including an Option-drag opening the recognition panel.
+        if holdsStill, !options.recapturesLive, !options.selectsLiveTranslation,
+           purpose == .screenshot || purpose == .text {
+            return finishFrozenArea(rect, on: involved) { .region(rect, display: main, modifiers: modifiers, frozen: $0) }
+        }
         let frozen = holdsStill ? frozenArea(rect, on: involved) : nil
         end(.region(rect, display: main, modifiers: modifiers, frozen: frozen))
     }
 
-    /// The area as it was frozen on screen: cut from one display's frame, or put together from each
-    /// display's part. Nil when a display's frame has not arrived; the area is then captured live, by
-    /// which time a popup may have closed, so that is logged.
-    func frozenArea(_ rect: CGRect, on displays: [DisplayInfo]) -> CapturedFrame? {
-        let parts = displays.compactMap { entries[$0.id]?.view.frame()?.cropped(to: rect) }
-        guard !parts.isEmpty, parts.count == displays.count else {
-            Log.capture.notice("Frozen area incomplete, \(parts.count, privacy: .public) of \(displays.count, privacy: .public) display(s): captured live")
-            return nil
+    /// Keep the action and the frames already on screen until the other displays arrive.
+    private final class PendingFrozenArea {
+        let area: CGRect
+        let displays: [DisplayInfo]
+        let outcome: (CapturedFrame?) -> Outcome
+        let prompt = FrozenAreaPrompt()
+        var deadline: Task<Void, Never>?
+        var isWaiting = true
+
+        init(_ area: CGRect, displays: [DisplayInfo], outcome: @escaping (CapturedFrame?) -> Outcome) {
+            self.area = area
+            self.displays = displays
+            self.outcome = outcome
         }
-        guard parts.count > 1 else { return parts[0] }
+    }
+
+    func finishFrozenArea(_ area: CGRect, on displays: [DisplayInfo], outcome: @escaping (CapturedFrame?) -> Outcome) {
+        guard isActive, pendingFrozenArea == nil else { return }
+        if let frozen = frozenArea(area, on: displays) { return end(outcome(frozen)) }
+        guard let host = displays.first(where: { $0.id == keyDisplayID }) ?? displays.first,
+              let entry = entries[host.id] else { return cancel() }
+        let request = PendingFrozenArea(area, displays: displays, outcome: outcome)
+        pendingFrozenArea = request
+        stopStartupPress()
+        cancelHoverSnapshot()
+        setup?.removeFromSuperview()
+        setup = nil
+        // Keep the selection visible and let Escape cancel on every screen.
+        for entry in entries.values { entry.view.awaitAnnotation() }
+        cursorVisibility?.end()
+        if presentsPanels { NSCursor.arrow.set() }
+        giveKeyboard(to: host)
+        request.prompt.onChoice = { [weak self, weak request] choice in
+            guard let self, isActive, let request, pendingFrozenArea === request else { return }
+            switch choice {
+            case .cancel: cancel()
+            case .retry where !request.isWaiting: waitForFrozenArea(request, retry: true)
+            case .live where !request.isWaiting: end(request.outcome(nil))
+            default: break
+            }
+        }
+        entry.view.addSubview(request.prompt)
+        waitForFrozenArea(request, retry: false)
+    }
+
+    private func waitForFrozenArea(_ request: PendingFrozenArea, retry: Bool) {
+        request.isWaiting = true
+        request.prompt.show(waiting: true)
+        let missing = request.displays.filter { entries[$0.id]?.view.frame() == nil }
+        if missing.isEmpty {
+            // Stitching itself can fail even when every frame has arrived. Retry the composition
+            // without touching any display or waiting for a frame that is already here.
+            if retry { finishIfFrozen(request) }
+            guard pendingFrozenArea === request else { return }
+            request.isWaiting = false
+            request.prompt.show(waiting: false)
+            return
+        }
+        // Keep the original capture if it is reading a selected display. Never wait behind a
+        // blocked display outside the selection or replace pixels already in the preview.
+        if retry || !missing.contains(where: { $0.id == loadingDisplayID }) {
+            frameLoadingTask?.cancel()
+            let session = self.session
+            let ownWindowID = captureOwnWindowID
+            frameLoadingTask = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                await self?.loadFrames(for: missing, session: session, probe: LatencyProbe("overlay.complete"),
+                                       includingOwnWindowID: ownWindowID, cancelsOnFirstFailure: false) {}
+            }
+        }
+        let timeout = frozenAreaDeadline
+        request.deadline = Task { [weak self, weak request] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let self, isActive, let request, pendingFrozenArea === request else { return }
+            request.isWaiting = false
+            frameLoadingTask?.cancel()
+            loadingDisplayID = nil
+            request.prompt.show(waiting: false)
+        }
+    }
+
+    private func finishIfFrozen(_ request: PendingFrozenArea) {
+        guard request.isWaiting, request.displays.allSatisfy({ entries[$0.id]?.view.frame() != nil }),
+              let frame = frozenArea(request.area, on: request.displays) else { return }
+        end(request.outcome(frame))
+    }
+
+    /// The area as it was frozen on screen: cut from one display's frame, or put together from each
+    /// display's part. Nil if any pixels are still missing.
+    func frozenArea(_ rect: CGRect, on displays: [DisplayInfo]) -> CapturedFrame? {
+        if displays.count == 1, let display = displays.first { return entries[display.id]?.view.frame()?.cropped(to: rect) }
+        let parts = displays.compactMap { entries[$0.id]?.view.frame()?.croppedForStitching(to: rect) }
+        guard !parts.isEmpty, parts.count == displays.count else { return nil }
         let scale = displays.map(\.pixelsPerPoint).max() ?? parts[0].pixelsPerPoint
         return CapturedFrame.stitched(parts, covering: rect, pixelsPerPoint: scale)
     }
@@ -3497,7 +3609,8 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func minimumKeyboardAreaSide(for view: OverlayView) -> CGFloat {
-        purpose == .scroll || (isAllInOne && allInOneMode == nil) ? options.overrides.minimumAreaSide(on: view.display) : 0
+        let needsSetup = purpose == .scroll || (isAllInOne && allInOneMode == nil && !marksUpChosenAreas)
+        return needsSetup ? options.overrides.minimumAreaSide(on: view.display) : 0
     }
 
     private func beginSelection(on view: OverlayView, at point: CGPoint, usingKeyboard: Bool) {
@@ -3577,6 +3690,15 @@ extension OverlayController: OverlayViewDelegate {
             return releaseUnchanged(at: pointer ?? NSEvent.mouseLocation)
         }
         guard let drag, let display = dragDisplay else { return }
+        // A deliberate drag can still be too narrow for the setup bar. Reset every display while
+        // the drag still exists, including the crosshair and the toolbar hidden on mouse-down.
+        let minimum = minimumKeyboardAreaSide(for: view)
+        if minimum > 0, !selection.isTooSmall, let rect = selection.rect, setupArea(rect, on: display) == nil {
+            overlayViewDidResetDrag(view)
+            let pixels = Int((minimum * display.pixelsPerPoint).rounded(.up))
+            onNotice?(String(localized: "Make both sides at least \(pixels) pixels long.", bundle: .module))
+            return
+        }
         self.drag = nil
         let clicked = drag.crossedSelectionThreshold ? nil : Self.pressedWindow(pressedWindow, after: selection)
         pressedWindow = nil
@@ -3728,7 +3850,7 @@ extension OverlayController: OverlayViewDelegate {
         guard isActive, purpose == .color else { return }
         colorFormat = format
         for entry in entries.values {
-            entry.view.setColorFormat(format)
+            entry.view.setColorFormat(format, announce: entry.view === view)
         }
         onColorFormatChange?(format)
     }

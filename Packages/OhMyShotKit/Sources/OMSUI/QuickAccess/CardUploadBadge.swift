@@ -44,6 +44,12 @@ enum BadgeMaterial {
 final class CardUploadBadge: NSView {
     /// Cancels while uploading; retries after a failure.
     var onAction: (() -> Void)?
+    var canRetry = true {
+        didSet {
+            guard oldValue != canRetry, case .failed? = display else { return }
+            updateParts()
+        }
+    }
 
     private let mark = NSImageView()
     private let label = NSTextField(labelWithString: "")
@@ -153,7 +159,7 @@ final class CardUploadBadge: NSView {
         ring.isHidden = !uploading
         track.isHidden = !uploading
         cancelMark.isHidden = !uploading
-        action.isHidden = !failed
+        action.isHidden = !failed || !canRetry
         mark.isHidden = uploading
         switch display {
         case .finished:
@@ -197,7 +203,7 @@ final class CardUploadBadge: NSView {
     private var trailing: CGFloat {
         switch display {
         case .uploading: 6 + 14 + 6
-        case .failed: 8 + actionWidth + 11
+        case .failed: canRetry ? 8 + actionWidth + 11 : 9
         default: 9
         }
     }
@@ -211,6 +217,7 @@ final class CardUploadBadge: NSView {
     /// Where a press cancels or retries: the part of the capsule after the label.
     private var actionZone: CGRect {
         switch display {
+        case .failed where !canRetry: .null
         case .uploading, .failed: CGRect(x: label.frame.maxX + 2, y: 0, width: max(bounds.width - label.frame.maxX - 2, 0), height: bounds.height)
         default: .null
         }

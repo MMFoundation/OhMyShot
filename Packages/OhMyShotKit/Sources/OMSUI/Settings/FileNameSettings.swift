@@ -42,30 +42,9 @@ struct FileNameSettings: View {
                 tray
             }
             box
-            HStack(spacing: 8) {
-                Button {
-                    editsAsText.toggle()
-                } label: {
-                    editsAsText ? Text("Edit as Bricks", bundle: .module) : Text("Edit as Text", bundle: .module)
-                }
-                Button {
-                    change { $0 = FilenameTemplate.standard.pieces }
-                } label: {
-                    Text("Restore Default", bundle: .module)
-                }
-                .disabled(settings.fileNamePattern == FilenameTemplate.standard.pattern)
-                if settings.fileNameTemplate.usesCounter {
-                    Button {
-                        settings.resetFileCounter()
-                    } label: {
-                        Text("Reset Counter", bundle: .module)
-                    }
-                    .disabled(settings.nextFileNumber <= 1)
-                    .help(Text("Reset the file counter back to 1.", bundle: .module))
-                }
+            FileNameActions(settings: settings, editsAsText: $editsAsText) {
+                change { $0 = FilenameTemplate.standard.pieces }
             }
-            .controlSize(.small)
-            .fixedSize()
             // The time moves on, so the preview is read again every second while the pane is open. It always takes
             // three lines' room, so the rows under it stay put as the name grows and shrinks.
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -472,6 +451,39 @@ struct FileNameSettings: View {
         }
         guard let before else { return nil }
         return CGRect(x: before.maxX + 2, y: before.minY, width: 0, height: before.height)
+    }
+}
+
+/// Preserve the editing order and make space for translated button titles without moving Help offscreen.
+struct FileNameActions: View {
+    let settings: SettingsStore
+    @Binding var editsAsText: Bool
+    let restore: () -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            Button {
+                editsAsText.toggle()
+            } label: {
+                editsAsText ? Text("Edit as Bricks", bundle: .module) : Text("Edit as Text", bundle: .module)
+            }
+            Button {
+                restore()
+            } label: {
+                Text("Restore Default", bundle: .module)
+            }
+            .disabled(settings.fileNamePattern == FilenameTemplate.standard.pattern)
+            if settings.fileNameTemplate.usesCounter {
+                Button {
+                    settings.resetFileCounter()
+                } label: {
+                    Text("Reset Counter", bundle: .module)
+                }
+                .disabled(settings.nextFileNumber <= 1)
+                .help(Text("Reset the file counter back to 1.", bundle: .module))
+            }
+        }
+        .controlSize(.small)
     }
 }
 

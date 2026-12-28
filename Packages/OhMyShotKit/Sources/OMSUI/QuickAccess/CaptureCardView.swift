@@ -28,6 +28,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var fileForDrag: (() -> URL?)?
     var uploadMenu: () -> UploadMenu = { .hidden }
     var hasLink: () -> Bool = { false }
+    var canRetry: () -> Bool = { true }
+    private(set) var displaysSavedCopy = false
     var offersCurrentVersion: () -> Bool = { false }
     var canDeleteFromStorage: () -> Bool = { false }
     var pictureOffer: () -> PictureChangeOffer = { .unsupported }
@@ -87,14 +89,30 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var deletesImmediately = false {
         didSet {
             guard deletesImmediately != oldValue else { return }
-            trashButton.title = deletion.action
+            updateDeletionLabel()
             trashButton.symbolName = deletion.symbol
-            if isTrashing { noticeBadge.show(deletion.done, symbol: deletion.symbol) }
+            if isTrashing { noticeBadge.show(deletion.done(including: pendingCopyName), symbol: deletion.symbol) }
             updateAccessibility()
         }
     }
 
     private var deletion: CaptureDeletionWording { CaptureDeletionWording(immediately: deletesImmediately) }
+
+    private var deletionTitle: String {
+        guard item.validatedOwnSavedURL != nil else { return deletion.action }
+        return deletesImmediately
+            ? String(localized: "Delete Capture and Saved Copy", bundle: .module)
+            : String(localized: "Move Capture and Saved Copy to Trash", bundle: .module)
+    }
+
+    private func updateDeletionLabel() {
+        trashButton.title = deletionTitle
+        trashButton.toolTip = item.validatedOwnSavedURL.map {
+            String(localized: "This also removes “\($0.lastPathComponent)”.", bundle: .module)
+        }
+        trashButton.setAccessibilityHelp(trashButton.toolTip)
+        trashButton.setAccessibilityLabel(deletion.action(including: item.validatedOwnSavedURL?.lastPathComponent))
+    }
 
     /// Which buttons the card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and Save in
     /// its middle, the rest down its sides.
@@ -113,7 +131,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             selectionRing.isHidden = !isSelected
             setAccessibilitySelected(isSelected)
             // Driven from the keyboard, the card may never be hovered: its codes are looked for as it takes the keys.
-            if isSelected { startLookingForCodes() }
+            if isSelected {
+                refreshOutputState()
+                startLookingForCodes()
+            }
         }
     }
 
@@ -122,6 +143,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     var upload: CardUpload? {
         didSet {
             guard upload != oldValue else { return }
+            if case .failed? = upload { uploadBadge.canRetry = canRetry() }
             uploadBadge.show(upload)
             updateAccessibility()
             if isHovering { updateExtras() }
@@ -137,15 +159,25 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// Moved to the Trash and waiting to go, which `QuickAccessController` holds off for a few seconds: the picture is
     /// shaded under "Moved to Trash" and an Undo capsule, and the card does nothing else.
+    private var pendingCopyName: String?
+
+    func updatePendingCopyName(_ name: String?) {
+        guard isTrashing, pendingCopyName != name else { return }
+        pendingCopyName = name
+        noticeBadge.show(deletion.done(including: name), symbol: deletion.symbol)
+        updateAccessibility()
+    }
+
     var isTrashing = false {
         didSet {
             guard isTrashing != oldValue else { return }
+            pendingCopyName = isTrashing ? item.validatedOwnSavedURL?.lastPathComponent : nil
             if isTrashing {
                 cancelCardMotion()
                 setCountdownDisplay(nil)
                 setHovering(false)
                 noticeReset?.cancel()
-                noticeBadge.show(deletion.done, symbol: deletion.symbol)
+                noticeBadge.show(deletion.done(including: pendingCopyName), symbol: deletion.symbol)
             } else {
                 // Undo and History restore make the deletion notice invalid immediately. A pending
                 // Copy Text may still be holding the card and will provide its own result later.
@@ -170,7 +202,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         didSet {
             guard failure != oldValue else { return }
             showRestingNotice()
-            if item.savedURL == nil { saveButton.toolTip = failure?.detail }
+            updateSavedState()
             updateAccessibility()
             if let failure, window != nil { VoiceOver.announce(failure.summary, from: self) }
         }
@@ -185,7 +217,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 foundCodes = []
                 if isHovering || isSelected { startLookingForCodes() }
             }
-            if item.savedURL != oldValue.savedURL { updateSavedState() }
+            updateSavedState()
             updateDuration()
             if item.recordingSizeReport != oldValue.recordingSizeReport {
                 showRestingNotice()
@@ -357,7 +389,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         addSubview(undoButton)
         uploadBadge.onAction = { [weak self] in
             guard let self else { return }
-            if case .failed? = upload { onCommand?(.retryUpload) } else { onCommand?(.cancelUpload) }
+            if case .failed? = upload {
+                guard canRetry() else { refreshOutputState(); return }
+                onCommand?(.retryUpload)
+            } else { onCommand?(.cancelUpload) }
         }
 
         setAccessibilityElement(true)
@@ -605,7 +640,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private func updateAccessibility() {
         setAccessibilityLabel(Self.spokenLabel(for: item))
         if isTrashing {
-            setAccessibilityValue(deletion.done)
+            setAccessibilityValue(deletion.done(including: pendingCopyName))
             return
         }
         let state: String? = switch upload {
@@ -615,8 +650,11 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case nil: nil
         }
         let value = [
-            item.savedURL == nil ? nil : String(localized: "Saved", bundle: .module),
+            item.savedURL == nil ? nil : (item.validatedSavedURL != nil
+                ? String(localized: "Saved", bundle: .module)
+                : String(localized: "The saved copy moved or changed.", bundle: .module)),
             failure?.summary,
+            copyFailed ? String(localized: "Screenshot wasn’t copied", bundle: .module) : nil,
             item.recordingSizeReport?.summary,
             state,
         ].compactMap(\.self)
@@ -640,6 +678,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 let title = (entry.representedObject as? SharingEntry)?.actionTitle ?? entry.accessibilityLabel() ?? entry.title
                 return [NSAccessibilityCustomAction(name: title) { [weak self] in
                     guard let self, !self.isTrashing else { return false }
+                    if let request = entry.representedObject as? FileMenuAction { return performFileAction(request) }
                     return NSApplication.shared.sendAction(selector, to: self, from: entry)
                 }]
             }
@@ -689,6 +728,24 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         layer.add(group, forKey: "slideIn")
     }
 
+    var copyFailed = false {
+        didSet {
+            guard copyFailed != oldValue else { return }
+            copiedReset?.cancel()
+            copyButton.title = copyActionTitle
+            copyButton.symbolName = "doc.on.doc"
+            showRestingNotice()
+            updateAccessibility()
+            if copyFailed, window != nil {
+                VoiceOver.announce(String(localized: "Screenshot wasn’t copied", bundle: .module), from: self)
+            }
+        }
+    }
+
+    private var copyActionTitle: String {
+        copyFailed ? String(localized: "Copy Again", bundle: .module) : String(localized: "Copy", bundle: .module)
+    }
+
     func showCopied() {
         copyButton.title = String(localized: "Copied", bundle: .module)
         copyButton.symbolName = "checkmark"
@@ -723,6 +780,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         if let failure {
             noticeBadge.toolTip = failure.detail
             noticeBadge.show(failure.summary, symbol: "exclamationmark.triangle.fill", colors: [.systemOrange])
+            return
+        }
+        if copyFailed {
+            let message = String(localized: "Screenshot wasn’t copied", bundle: .module)
+            noticeBadge.toolTip = message
+            noticeBadge.show(message, symbol: "exclamationmark.triangle.fill", colors: [.systemOrange])
             return
         }
         if let report = item.recordingSizeReport {
@@ -775,12 +838,25 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// What the notice over the card says while it shows.
     var notice: String? { noticeBadge.isHidden ? nil : noticeBadge.text }
 
+    /// Check external changes only on interaction. No polling or file presenters on idle cards.
+    func refreshOutputState() {
+        updateSavedState()
+        if case .failed? = upload { uploadBadge.canRetry = canRetry() }
+        updateAccessibility()
+    }
+
     private func updateSavedState() {
-        let saved = item.savedURL != nil
-        saveButton.title = saved ? String(localized: "Saved", bundle: .module) : String(localized: "Save", bundle: .module)
+        let saved = item.validatedSavedURL != nil
+        displaysSavedCopy = saved
+        let stale = item.savedURL != nil && !saved
+        saveButton.title = saved ? String(localized: "Saved", bundle: .module) :
+            (stale ? String(localized: "Save Again", bundle: .module) : String(localized: "Save", bundle: .module))
         saveButton.symbolName = saved ? "checkmark" : "square.and.arrow.down"
-        saveButton.toolTip = saved ? String(localized: "Show in Finder", bundle: .module) : failure?.detail
+        saveButton.toolTip = saved ? String(localized: "Show in Finder", bundle: .module) :
+            failure?.detail ?? (stale ? String(localized: "The saved copy moved or changed.", bundle: .module) : nil)
+        saveButton.setAccessibilityHelp(saveButton.toolTip)
         savedBadge.isHidden = !saved || isHovering
+        updateDeletionLabel()
     }
 
     // MARK: Hover
@@ -858,6 +934,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         let hovering = hovering && acceptsHover
         guard hovering != isHovering else { return }
         if hovering { startLookingForCodes() }
+        refreshOutputState()
         hoverGeneration += 1
         let generation = hoverGeneration
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Theme.Motion.fade
@@ -890,7 +967,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
             guard let self, generation == hoverGeneration else { return }
             allHoverControls.forEach { $0.isHidden = true }
-            savedBadge.isHidden = item.savedURL == nil
+            savedBadge.isHidden = item.validatedSavedURL == nil
         }
     }
 
@@ -1096,6 +1173,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         }
     }
 
+    /// A swipe can lead to Keep Open or to a save that has yet to finish. The card
+    /// must return to its controls while it is still the only way to retry.
+    func restoreAfterCancelledClose() {
+        guard tossSpeed != nil, !isDeparting else { return }
+        tossSpeed = nil
+        setSwipeOffset(0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
     private func setSwipeOffset(_ offset: CGFloat, animated: Bool) {
         let spring = animated ? CASpringAnimation(perceptualDuration: 0.32, bounce: 0.28) : nil
         moveSwipe(to: offset, with: spring)
@@ -1215,7 +1300,50 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         isTrashing ? nil : makeMenu()
     }
 
+    /// A menu or VoiceOver action can stay open across an edit or a completed export.
+    /// Retain the identities behind its label without retaining the thumbnail.
+    private struct FileMenuAction {
+        let command: CardCommand
+        let id: UUID
+        let revision: UUID
+        let primary: RegularFileStamp?
+        let saved: QuickAccessItem.SavedFile?
+        let owned: QuickAccessItem.SavedFile?
+        let immediately: Bool
+    }
+
+    @objc private func fileMenuClicked(_ sender: NSMenuItem) {
+        if let request = sender.representedObject as? FileMenuAction { _ = performFileAction(request) }
+    }
+
+    private func performFileAction(_ request: FileMenuAction) -> Bool {
+        guard !isTrashing, !isDeparting else { return false }
+        refreshOutputState()
+        guard item.id == request.id, item.contentRevision == request.revision,
+              RegularFileStamp(item.fileURL) == request.primary else { return false }
+        switch request.command {
+        case .moveToTrash:
+            guard request.immediately == deletesImmediately else { return false }
+            if let owned = request.owned {
+                // Both live lookups can become nil after a replacement. The menu
+                // explicitly named this copy, so its original identity must survive.
+                guard let original = owned.validatedURL, original == item.validatedOwnSavedURL else { return false }
+            } else if item.validatedOwnSavedURL != nil { return false }
+        case .reveal:
+            if let saved = request.saved {
+                guard let original = saved.validatedURL, original == item.validatedSavedURL else { return false }
+            } else if item.savedURL != nil { return false }
+        case .save:
+            guard !displaysSavedCopy else { return false }
+        case .saveAs: break
+        default: return false
+        }
+        onCommand?(request.command)
+        return true
+    }
+
     private func makeMenu() -> NSMenu {
+        refreshOutputState()
         let menu = NSMenu()
         menu.delegate = self
         // Items are enabled by what the card allows, not by whether a target answers.
@@ -1229,9 +1357,22 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             menu.addItem(menuItem)
             return menuItem
         }
-        add(String(localized: "Copy", bundle: .module), "doc.on.doc", #selector(copyClicked), .copy)
-        add(String(localized: "Save", bundle: .module), "square.and.arrow.down", #selector(saveClicked), .save)
-        add(String(localized: "Save As…", bundle: .module), "square.and.arrow.down.on.square", #selector(saveAsClicked), .saveAs)
+        let primary = RegularFileStamp(item.fileURL)
+        let owned = item.validatedOwnSavedURL == nil ? nil : item.ownedFile
+        @discardableResult
+        func addFileAction(_ title: String, _ symbol: String, _ command: CardCommand, key: CardCommand?) -> NSMenuItem {
+            let entry = add(title, symbol, #selector(fileMenuClicked(_:)), key)
+            entry.representedObject = FileMenuAction(command: command, id: item.id, revision: item.contentRevision,
+                primary: primary, saved: item.savedFile, owned: owned, immediately: deletesImmediately)
+            return entry
+        }
+        add(copyActionTitle, "doc.on.doc", #selector(copyClicked), .copy)
+        if displaysSavedCopy {
+            addFileAction(String(localized: "Show in Finder", bundle: .module), "folder", .reveal, key: .save)
+        } else {
+            addFileAction(saveButton.title, "square.and.arrow.down", .save, key: .save)
+        }
+        addFileAction(String(localized: "Save As…", bundle: .module), "square.and.arrow.down.on.square", .saveAs, key: .saveAs)
         menu.addItem(.separator())
         // A picture is marked up, a movie trimmed and made smaller (or filmed again in Studio); a GIF only plays (`CaptureMedia.openMenuTitle`).
         add(item.openMenuTitle, item.openSymbolName, #selector(annotateClicked), .annotate)
@@ -1248,13 +1389,13 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             add(String(localized: "Print…", bundle: .module), "printer", #selector(printClicked), .print)
             addPictureItems(to: menu)
         }
-        let revealTitle = item.savedURL != nil
-            ? String(localized: "Show in Finder", bundle: .module)
-            : String(localized: "Show Original in Finder", bundle: .module)
-        add(revealTitle, "folder", #selector(revealClicked))
+        if item.savedURL == nil {
+            addFileAction(String(localized: "Show Original in Finder", bundle: .module), "folder", .reveal, key: nil)
+        }
         menu.addItem(.separator())
         addSharingItems(to: menu, add: add)
-        add(deletion.action, deletion.symbol, #selector(trashClicked), .moveToTrash)
+        let trashTitle = deletion.action(including: owned?.url.lastPathComponent)
+        addFileAction(trashTitle, deletion.symbol, .moveToTrash, key: .moveToTrash).toolTip = trashButton.toolTip
         add(String(localized: "Close", bundle: .module), "xmark", #selector(closeClicked), .close)
         // What the whole stack can do, once there is more than one card.
         if cardCount() > 1 {
@@ -1451,7 +1592,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .failed?: .failed
         case .finished?, nil: .idle
         }
-        return uploadMenu().entries(state: state, hasLink: hasLink(), canDelete: canDeleteFromStorage(), offersCurrentVersion: offersCurrentVersion())
+        return uploadMenu().deliveryEntries(state: state, hasLink: hasLink(), canDelete: canDeleteFromStorage(),
+                                            offersCurrentVersion: offersCurrentVersion(), canRetry: canRetry())
     }
 
     /// Does what an upload entry of the menu or VoiceOver says; Upload To is a destination's own entry.
@@ -1547,11 +1689,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     static func copyCommand(with modifiers: NSEvent.ModifierFlags) -> CardCommand {
         modifiers.contains(.option) ? .copyAndKeep : .copy
     }
-    @objc private func saveClicked() { onCommand?(.save) }
-    @objc private func saveAsClicked() { onCommand?(.saveAs) }
+    @objc private func saveClicked() {
+        // A click on “Saved” is always a reveal request, even if the file changed under the pointer.
+        let reveal = displaysSavedCopy
+        refreshOutputState()
+        onCommand?(reveal ? .reveal : .save)
+    }
     @objc private func openClicked() { onCommand?(.open) }
     @objc private func annotateClicked() { onCommand?(.annotate) }
-    @objc private func revealClicked() { onCommand?(.reveal) }
     @objc private func recognizeTextClicked() { onCommand?(.recognizeText) }
     @objc private func copyTextClicked() { onCommand?(.copyText) }
     @objc private func translateClicked() { onTranslate?() }

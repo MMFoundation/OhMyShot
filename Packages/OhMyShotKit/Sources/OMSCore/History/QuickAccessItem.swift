@@ -6,6 +6,8 @@ import Foundation
 public struct QuickAccessItem: Identifiable, Sendable {
     /// The history item's identifier, so a restored card is the same capture.
     public let id: UUID
+    /// Revision the person actually saw when starting a save, close or removal.
+    public let contentRevision: UUID
     public let kind: HistoryItem.Kind
     /// The capture's file in the history folder.
     public let fileURL: URL
@@ -56,6 +58,7 @@ public struct QuickAccessItem: Identifiable, Sendable {
 
     public init(
         id: UUID,
+        contentRevision: UUID? = nil,
         kind: HistoryItem.Kind = .screenshot,
         fileURL: URL,
         thumbnail: CGImage,
@@ -68,6 +71,7 @@ public struct QuickAccessItem: Identifiable, Sendable {
         recordingSizeReport: RecordingSizeReport? = nil
     ) {
         self.id = id
+        self.contentRevision = contentRevision ?? id
         self.kind = kind
         self.fileURL = fileURL
         self.thumbnail = thumbnail
@@ -87,7 +91,7 @@ public struct QuickAccessItem: Identifiable, Sendable {
         recordingSizeReport: RecordingSizeReport? = nil
     ) {
         self.init(
-            id: entry.id, kind: entry.kind, fileURL: fileURL, thumbnail: thumbnail, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight,
+            id: entry.id, contentRevision: entry.effectiveContentRevision, kind: entry.kind, fileURL: fileURL, thumbnail: thumbnail, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight,
             displayID: displayID, createdAt: entry.createdAt, duration: entry.duration, savedURL: savedURL,
             recordingSizeReport: recordingSizeReport
         )

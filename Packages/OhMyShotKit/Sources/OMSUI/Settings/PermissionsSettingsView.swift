@@ -10,31 +10,12 @@ struct PermissionsSettingsView: View {
     var body: some View {
         SettingsPane {
             SettingsHeading(title: SettingsSections.devices, first: true)
-            PermissionRow(permission: .screenRecording, permissions: permissions)
-            if permissions.status(of: .screenRecording) != .granted {
-                SettingsRow {
-                    VStack(alignment: .leading, spacing: 4) {
-                        relaunchLine(Text("macOS applies it after a relaunch.", bundle: .module))
-                        Text("If OhMyShot is already enabled in System Settings after an update, select it there, click − to remove it, then add it again and relaunch.", bundle: .module)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 340, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            ForEach([Permission.screenRecording, .microphone, .camera]) { permission in
+                PermissionRow(permission: permission, permissions: permissions, relaunch: relaunch)
             }
-
-            PermissionRow(permission: .microphone, permissions: permissions)
-            PermissionRow(permission: .camera, permissions: permissions)
-
             SettingsHeading(title: SettingsSections.keyboard)
             ForEach([Permission.accessibility, .inputMonitoring]) { permission in
-                PermissionRow(permission: permission, permissions: permissions)
-                if permission == .inputMonitoring, permissions.status(of: .inputMonitoring) != .granted {
-                    SettingsRow {
-                        relaunchLine(Text("Relaunch required after allowing Input Monitoring.", bundle: .module))
-                    }
-                }
+                PermissionRow(permission: permission, permissions: permissions, relaunch: relaunch)
             }
         }
         .onAppear {
@@ -49,50 +30,113 @@ struct PermissionsSettingsView: View {
             permissions.refresh()
         }
     }
+}
 
-    private func relaunchLine(_ explanation: Text) -> some View {
-        HStack(spacing: 6) {
-            explanation.foregroundStyle(.secondary)
-            Button(action: relaunch) { Text("Relaunch Now", bundle: .module) }
-                .buttonStyle(.link)
+/// For the permissions without an explicit denial, “asked” only means that we should open Settings.
+/// A relaunch is a recovery step after a visit, never an alternative to requesting access.
+struct PermissionPresentation {
+    enum Action { case request, settings, allowed }
+
+    let permission: Permission
+    let status: PermissionStatus
+    let asked: Bool
+    let returned: Bool
+
+    var action: Action {
+        switch status {
+        case .granted: .allowed
+        case .notGranted where !asked: .request
+        case .denied, .notGranted: .settings
         }
-        .font(.callout)
+    }
+
+    var offersRelaunch: Bool {
+        returned && status != .denied && action != .request && (permission == .screenRecording || permission == .inputMonitoring)
+    }
+
+    var spokenAction: String {
+        switch action {
+        case .request: permission.allowLabel
+        case .settings: permission.openSettingsLabel
+        case .allowed: String(localized: "\(permission.title) allowed", bundle: .module)
+        }
+    }
+
+    var spokenRelaunch: String {
+        String(localized: "Relaunch OhMyShot for \(permission.title)", bundle: .module)
     }
 }
 
 private struct PermissionRow: View {
     let permission: Permission
     let permissions: PermissionCenter
-    @State private var askRevision = 0
+    let relaunch: () -> Void
+    @State private var requesting = false
+    @State private var askedHere = false
+    @State private var waitingForReturn = false
+    @State private var returned = false
 
     var body: some View {
-        let _ = askRevision
+        let state = PermissionPresentation(
+            permission: permission, status: permissions.status(of: permission),
+            asked: askedHere || permissions.hasAsked(permission), returned: returned
+        )
         SettingsRow(permission.title, help: [HelpTopic(permission.title, Text(permission.purpose))]) {
-            Group {
-                switch permissions.status(of: permission) {
-                case .granted:
-                    Label {
-                        Text("Allowed", bundle: .module)
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    }
-                    .foregroundStyle(.secondary)
-                case .notGranted where !permissions.hasAsked(permission):
-                    Button {
-                        Task {
-                            await permissions.request(permission)
-                            askRevision += 1
+            VStack(alignment: .leading, spacing: 5) {
+                Group {
+                    switch state.action {
+                    case .allowed:
+                        Label {
+                            Text("Allowed", bundle: .module)
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         }
-                    } label: {
-                        Text("Allow…", bundle: .module)
+                        .foregroundStyle(.secondary)
+                    case .request:
+                        Button {
+                            guard !requesting else { return }
+                            requesting = true
+                            waitingForReturn = true
+                            Task {
+                                await permissions.request(permission)
+                                askedHere = true
+                                requesting = false
+                            }
+                        } label: {
+                            Text("Allow…", bundle: .module)
+                        }
+                        .disabled(requesting)
+                    case .settings:
+                        Button {
+                            waitingForReturn = true
+                            permissions.openSystemSettings(for: permission)
+                        } label: {
+                            Text("Open System Settings", bundle: .module)
+                        }
                     }
-                case .notGranted, .denied:
-                    Button {
-                        permissions.openSystemSettings(for: permission)
-                    } label: {
-                        Text("Open System Settings", bundle: .module)
+                }
+                .accessibilityLabel(Text(verbatim: state.spokenAction))
+                if state.offersRelaunch {
+                    Text("If you’ve enabled access but it still doesn’t work, relaunch OhMyShot.", bundle: .module)
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: relaunch) { Text("Relaunch Now", bundle: .module) }
+                        .buttonStyle(.link)
+                        .accessibilityLabel(Text(verbatim: state.spokenRelaunch))
+                    if permission == .screenRecording, state.action != .allowed {
+                        Text("If OhMyShot is already enabled in System Settings after an update, select it there, click − to remove it, then add it again and relaunch.", bundle: .module)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: 340, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if waitingForReturn {
+                    waitingForReturn = false
+                    returned = true
                 }
             }
         }
@@ -100,6 +144,9 @@ private struct PermissionRow: View {
 }
 
 extension Permission {
+    var allowLabel: String { String(localized: "Allow \(title)", bundle: .module) }
+    var openSettingsLabel: String { String(localized: "Open System Settings for \(title)", bundle: .module) }
+
     var title: String {
         switch self {
         case .screenRecording: String(localized: "Screen Recording", bundle: .module)

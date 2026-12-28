@@ -91,6 +91,53 @@ struct LauncherCommandRegressionTests {
         #expect(launcher.captureTiles.isEmpty)
     }
 
+    @Test func aStaleStopClickCannotStartANewSession() throws {
+        var running = true
+        var actions = 0
+        let toggle = Entry(title: "Record Screen", shortcut: .recordScreen,
+                           currentTitle: { running ? "Stop Recording" : "Record Screen" },
+                           isActiveStatus: { running }, immediate: true) { actions += 1 }
+        let launcher = model([toggle])
+        let stop = try #require(launcher.activeEntries.first)
+        let target = StatusItemMenuTarget()
+        let menuStop = target.item(for: stop)
+        #expect(target.validateMenuItem(menuStop))
+        running = false
+        #expect(!target.validateMenuItem(menuStop))
+        stop.invokeFromMenu()
+        #expect(actions == 0)
+        let start = try #require(launcher.captureTiles.first)
+        running = true
+        start.invokeFromMenu()
+        #expect(actions == 0)
+        launcher.activeEntries.first?.invokeFromMenu()
+        #expect(actions == 1)
+    }
+
+    @Test(arguments: [CaptureShortcut.selfTimer, .scrollingCapture])
+    func replacementCaptureInvalidatesThePreviousStop(_ shortcut: CaptureShortcut) throws {
+        var request = UUID()
+        var actions = 0
+        let toggle = Entry(title: "Stop", shortcut: shortcut, isActiveStatus: { true },
+                           activeRequestID: { request }, immediate: true) { actions += 1 }
+        let launcher = model([toggle])
+        let stop = try #require(launcher.activeEntries.first)
+        let target = StatusItemMenuTarget()
+        let menuStop = target.item(for: stop)
+        let focus = LauncherHighlight()
+        focus.move(.down, in: launcher.rows, pointer: .zero)
+        #expect(target.validateMenuItem(menuStop))
+
+        request = UUID()
+        #expect(!target.validateMenuItem(menuStop))
+        stop.invokeFromMenu()
+        #expect(focus.currentCell(in: launcher.rows) == nil)
+        #expect(focus.press(in: launcher.rows, perform: { $0.invokeFromMenu() }))
+        #expect(actions == 0)
+        launcher.activeEntries.first?.invokeFromMenu()
+        #expect(actions == 1)
+    }
+
     @Test func editingCaptureOrderPreservesPromotedAndUnavailableTools() {
         var active = true
         let captures = [
@@ -129,6 +176,14 @@ struct LauncherCommandRegressionTests {
         let layout = launcher.layout
         #expect(layout.slices.last?.firstRow == (style == .cards ? 2 : 5))
         #expect(layout.rows.last?.entries.first?.keyEquivalent == "q")
+    }
+
+    @Test func recordingWithHiddenControlsCanReportTheActualAudioSource() throws {
+        let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
+        let menu = controller.makeRecordingMenu(actions: .init(audioStatus: "Computer audio only", stop: {}), paused: false)
+        let source = try #require(menu.items.first)
+        #expect(source.title == "Computer audio only" && source.action == nil)
+        #expect(menu.items.last?.action != nil)
     }
 
     @Test func recordingMenuSeparatesOnlyTheGroupsPresent() {

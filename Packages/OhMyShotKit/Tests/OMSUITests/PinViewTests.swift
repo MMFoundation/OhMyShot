@@ -501,13 +501,65 @@ extension PinViewTests {
         #expect(view.hitTest(CGPoint(x: (PinText.padding.width + 30) * 2, y: view.bounds.midY)) === textView)
     }
 
-    @Test func copyingASelectionTakesItOrAllOfTheText() {
+    @Test func copyingASelectionTakesOnlyHighlightedText() {
         let full = "first line\nsecond line\n\n"
         let shown = "first line\nsecond line"
         #expect(PinText.copied(selecting: NSRange(location: 6, length: 4), in: shown, of: full) == "line")
-        // All that the card holds selected: the whole text, the part past the card's cut too.
-        #expect(PinText.copied(selecting: NSRange(location: 0, length: (shown as NSString).length), in: shown, of: full) == full)
+        #expect(PinText.copied(selecting: NSRange(location: 0, length: (shown as NSString).length), in: shown, of: full) == shown)
         #expect(PinText.copied(selecting: NSRange(location: 3, length: 0), in: shown, of: full) == nil)
+    }
+
+    @Test func previewSelectionNeverIncludesHiddenSuffix() throws {
+        let prefix = String(repeating: "x", count: PinText.maxScrollableCharacters)
+        let (view, text) = try card(prefix + "DO-NOT-COPY")
+        text.selectAll(nil)
+        #expect(text.isTruncated && text.selectionToCopy == prefix)
+        #expect(view.makeMenu().items.prefix(3).map(\.title) == ["Copy Selection", "Copy All Text", "Select Preview"])
+        #expect(view.accessibilityLabel()?.contains("DO-NOT-COPY") != true)
+        let lines = String(repeating: "first\n", count: 40) + "line forty-one"
+        let (shorter, _) = try card(lines)
+        #expect(shorter.accessibilityLabel()?.contains("line forty-one") == true)
+    }
+
+    @Test func bulkCloseOnlyAsksBeyondTheRestoreBudget() throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        var calls: [Int] = []
+        controller.confirmPinLoss = { calls.append($0); return .cancel }
+        for i in 0..<5 { controller.pin(text: "Pin \(i)") }
+        controller.requestCloseAll()
+        #expect(calls.isEmpty && controller.isEmpty && controller.canRestoreClosedPin)
+        for i in 0..<6 { controller.pin(text: "Pin \(i)") }
+        controller.setHidden(true)
+        controller.requestCloseAll()
+        #expect(calls == [6] && controller.count == 6)
+        controller.confirmPinLoss = { calls.append($0); return .hide }
+        controller.setHidden(false)
+        controller.requestCloseAll()
+        #expect(controller.areHidden && controller.count == 6)
+        controller.confirmPinLoss = { calls.append($0); return .discard }
+        controller.requestCloseAll()
+        #expect(calls == [6, 6, 6] && controller.isEmpty)
+    }
+
+    @Test func preloadUsesActualPNGSizeAndNeverChangesAnOversizedGroupWithoutConsent() async throws {
+        let fixture = try PinGroupFixture()
+        defer { fixture.finish() }
+        let controller = fixture.controller()
+        var prompts: [Int] = []
+        controller.confirmPinLoss = { prompts.append($0); return .cancel }
+        let picture = try #require(Self.picture(size: CGSize(width: 8, height: 12)) {})
+        let id = controller.pin(picture, scale: 1, origin: .clipboard)
+        controller.requestCloseAll()
+        try await requireEventually { controller.pendingCloses.isEmpty }
+        #expect(prompts.isEmpty && controller.isEmpty && controller.restoreLastClosedPin())
+        #expect(controller.window(for: id) != nil)
+        _ = controller.pin(picture, scale: 1, origin: .clipboard, onBackground: Data(repeating: 0, count: PinController.closedByteLimit))
+        controller.requestCloseAll()
+        try await requireEventually { controller.pendingCloses.isEmpty }
+        #expect(prompts == [2] && controller.count == 2)
+        #expect(controller.closedBytes <= PinController.closedByteLimit)
     }
 
     @Test func theMenuCopiesTheSelectionOrAllOfTheText() throws {

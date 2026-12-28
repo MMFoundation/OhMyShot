@@ -154,6 +154,19 @@ public final class CameraBubble {
         panel != nil
     }
 
+    /// The panel may already be visible while the session is configuring,
+    /// or may show the default device after a named camera disappeared.
+    public func watchRecordingCamera(_ id: String) async -> RecordingCameraWatch? {
+        guard isShowing, deviceID == id else { return nil }
+        let watch = await camera.watchRecordingCamera(id)
+        return isShowing && deviceID == id ? watch : nil
+    }
+
+    nonisolated static func matchesCamera(_ requested: String, running: Bool, connectedID: String?) -> Bool {
+        guard running, let connectedID, !connectedID.isEmpty else { return false }
+        return requested.isEmpty || requested == connectedID
+    }
+
     /// Hears each change between filling what is recorded (true) and the bubble (false).
     public var onFillChange: ((Bool) -> Void)?
 
@@ -345,6 +358,56 @@ extension CameraBubble {
 }
 #endif
 
+/// Watch only the camera and capture session belonging to this take. A frozen
+/// final frame can make an interrupted camera movie appear to be full length.
+nonisolated public final class RecordingCameraWatch: @unchecked Sendable {
+    private enum Loss: Sendable { case device, session, interruption }
+    private let center: NotificationCenter
+    private var observers: [any NSObjectProtocol] = []
+    private let lock = NSLock()
+    private var unavailable: Set<Loss> = []
+    private var paused = false
+    private var interrupted = false
+
+    init(session: AnyObject, device: AnyObject, center: NotificationCenter = .default) {
+        self.center = center
+        observe(AVCaptureDevice.wasDisconnectedNotification, device, .device)
+        observe(AVCaptureDevice.wasConnectedNotification, device, .device, restored: true)
+        observe(AVCaptureSession.runtimeErrorNotification, session, .session)
+        observe(AVCaptureSession.didStopRunningNotification, session, .session)
+        observe(AVCaptureSession.didStartRunningNotification, session, .session, restored: true)
+        observe(AVCaptureSession.wasInterruptedNotification, session, .interruption)
+        observe(AVCaptureSession.interruptionEndedNotification, session, .interruption, restored: true)
+    }
+
+    deinit {
+        for observer in observers { center.removeObserver(observer) }
+    }
+
+    private func observe(_ event: Notification.Name, _ source: AnyObject, _ loss: Loss, restored: Bool = false) {
+        // AVFoundation can deliver these before the main actor handles Stop.
+        observers.append(center.addObserver(forName: event, object: source, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            lock.withLock {
+                if restored { unavailable.remove(loss) }
+                else {
+                    unavailable.insert(loss)
+                    if !paused { interrupted = true }
+                }
+            }
+        })
+    }
+
+    public func setPaused(_ paused: Bool) {
+        lock.withLock {
+            self.paused = paused
+            if !paused && !unavailable.isEmpty { interrupted = true }
+        }
+    }
+
+    public var hadInterruption: Bool { lock.withLock { interrupted } }
+}
+
 /// The capture session, configured, started, and stopped on a queue of its own, since those block; the
 /// preview layer holds it too, as AVFoundation allows.
 nonisolated private final class CameraSession: @unchecked Sendable {
@@ -378,6 +441,21 @@ nonisolated private final class CameraSession: @unchecked Sendable {
     var dimensions: CMVideoDimensions? {
         queue.sync {
             (session.inputs.first as? AVCaptureDeviceInput).map { $0.device.activeFormat.formatDescription.dimensions }
+        }
+    }
+
+    func watchRecordingCamera(_ id: String) async -> RecordingCameraWatch? {
+        await withCheckedContinuation { result in
+            queue.async { [self] in
+                guard let device = (session.inputs.first as? AVCaptureDeviceInput)?.device else {
+                    return result.resume(returning: nil)
+                }
+                let watch = RecordingCameraWatch(session: session, device: device)
+                let matches = CameraBubble.matchesCamera(
+                    id, running: session.isRunning, connectedID: device.isConnected ? device.uniqueID : nil
+                )
+                result.resume(returning: matches ? watch : nil)
+            }
         }
     }
 

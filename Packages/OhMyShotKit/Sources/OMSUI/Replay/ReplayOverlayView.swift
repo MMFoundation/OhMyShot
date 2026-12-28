@@ -77,15 +77,14 @@ struct ReplayOverlayView: View {
 
             switch model.phase {
             case .unavailable:
-                primaryButton("arrow.clockwise", title: Text("Try Again", bundle: .module))
-                    .accessibilityIdentifier("replay.start").padding(.top, 6)
+                permissionActions.padding(.top, 6)
             case .ready, .saving:
                 saveRow.padding(.top, 8)
             case .off, .starting, .waiting, .paused:
                 EmptyView()
             }
 
-            if let feedback = model.feedback {
+            if let feedback = model.visibleFeedback {
                 switch feedback {
                 case .success(let message):
                     if model.recentClips.isEmpty {
@@ -105,7 +104,7 @@ struct ReplayOverlayView: View {
                 if model.isRunning, model.sound.keepsMicrophone {
                     let muted = model.microphoneMuted || !model.microphoneAvailable
                     let title = muted ? Text("Unmute Microphone", bundle: .module) : Text("Mute Microphone", bundle: .module)
-                    iconButton(muted ? "mic.slash" : "mic", title: title) { model.onToggleMicrophoneMute?() }
+                    iconButton(muted || model.microphoneStalled ? "mic.slash" : "mic", title: title) { model.onToggleMicrophoneMute?() }
                         .disabled(!model.microphoneAvailable)
                 }
                 Spacer(minLength: 2)
@@ -135,6 +134,33 @@ struct ReplayOverlayView: View {
         }
     }
 
+    @ViewBuilder private var permissionActions: some View {
+        switch model.permissionAction {
+        case .screenSettings, .microphoneSettings:
+            primaryButton("gearshape", title: Text("Open System Settings", bundle: .module))
+                .accessibilityLabel(Text(verbatim: model.permissionAction == .screenSettings
+                    ? Permission.screenRecording.openSettingsLabel
+                    : Permission.microphone.openSettingsLabel))
+                .accessibilityIdentifier("replay.permission.settings")
+        case .requestMicrophone:
+            primaryButton("mic", title: Text("Allow Microphone…", bundle: .module))
+                .accessibilityIdentifier("replay.permission.request")
+        case .requestingMicrophone:
+            ProgressView().controlSize(.small).accessibilityLabel(Text("Waiting for microphone access", bundle: .module))
+        case .microphoneUnavailable, nil:
+            primaryButton("arrow.clockwise", title: Text("Try Again", bundle: .module))
+                .accessibilityIdentifier("replay.start")
+        }
+        if model.permissionAction == .microphoneSettings || model.permissionAction == .requestMicrophone ||
+            model.permissionAction == .microphoneUnavailable {
+            Button { model.onUseComputerAudio?() } label: {
+                Text("Use Computer Audio Only", bundle: .module)
+            }
+            .buttonStyle(.link)
+            .accessibilityIdentifier("replay.permission.computerAudio")
+        }
+    }
+
     private var statusTitle: Text {
         switch model.phase {
         case .off: Text("Replay is off", bundle: .module)
@@ -155,6 +181,24 @@ struct ReplayOverlayView: View {
         Duration.seconds(Int(model.bufferedSeconds)).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated).locale(locale))
     }
 
+    /// Resolve the reason in the panel’s locale. Only standalone announcements
+    /// need the buffering status repeated before the reason.
+    var permissionDetail: Text? {
+        guard let warning = model.accessWarning else { return nil }
+        switch model.permissionAction {
+        case .screenSettings:
+            return Text("Allow Screen Recording in System Settings.", bundle: .module)
+        case .microphoneSettings, .requestMicrophone:
+            return Text("The selected audio requires microphone access.", bundle: .module)
+        case .requestingMicrophone:
+            return Text("Waiting for microphone access", bundle: .module)
+        case .microphoneUnavailable:
+            return Text("Microphone unavailable", bundle: .module)
+        case nil:
+            return Text(verbatim: warning)
+        }
+    }
+
     private var statusDetail: Text {
         let limit = lengthName(model.duration)
         switch model.phase {
@@ -163,9 +207,15 @@ struct ReplayOverlayView: View {
             if let reason = model.displayPause { return Text(verbatim: reason) }
             return Text("Buffering resumes when Low Power Mode ends.", bundle: .module)
         case .unavailable:
-            if let reason = model.accessWarning { return Text(verbatim: reason) }
+            if let permissionDetail { return permissionDetail }
             return Text("Check the capture display, then try again.", bundle: .module)
         default:
+            if model.microphoneStalled || model.systemAudioStalled {
+                return Text(verbatim: RecordingControlBar.audioStatus(
+                    computer: model.sound.keepsSystem, microphone: model.sound.keepsMicrophone ? .metered : .none,
+                    muted: model.microphoneMuted, microphoneStalled: model.microphoneStalled, systemStalled: model.systemAudioStalled
+                ))
+            }
             if model.hasDisconnectedDisplays {
                 return Text("Only connected selections are buffering. The others resume on reconnect.", bundle: .module)
             }
@@ -267,8 +317,8 @@ struct ReplayOverlayView: View {
                 .accessibilityLabel(Text("Quick save length", bundle: .module))
                 .accessibilityValue(Text(verbatim: lengthName(length)))
                 Spacer(minLength: 0)
-                ShortcutRecorder(for: shortcutName) { _ in model.shortcutConflict = nil }
-                    .validating(acceptsShortcut)
+                ShortcutRecorder(for: shortcutName) { _ in }
+                    .resolvingConflicts(customShortcuts: model.customShortcuts)
                     .capsule { recordingShortcut = $0 }
                     .fixedSize()
                     .modifier(ShortcutCapsuleSurface(recording: recordingShortcut))
@@ -277,22 +327,7 @@ struct ReplayOverlayView: View {
                     .help(Text("Press a shortcut for \(CaptureShortcut.saveReplay.title), Delete to clear, or Escape to cancel", bundle: .module))
             }
             .frame(minHeight: 27)
-            if let message = model.shortcutConflict {
-                notice(message, warning: true)
-            }
         }
-    }
-
-    private func acceptsShortcut(_ shortcut: AssignedShortcut) -> Bool {
-        let custom = model.customShortcuts()
-        let owners = HotkeyCenter.allShortcutNames(customShortcuts: custom).filter {
-            $0 != shortcutName && HotkeyCenter.assignedShortcut(for: $0) == shortcut
-        }
-        guard let owner = ShortcutsSettingsView.shortcutTitles(for: owners, customShortcuts: custom).first else { return true }
-        let message = String(localized: "“\(owner)” already uses those keys. Choose a different shortcut.", bundle: .module, locale: locale)
-        model.shortcutConflict = message
-        VoiceOver.announce(message)
-        return false
     }
 
     private var displayMenu: some View {

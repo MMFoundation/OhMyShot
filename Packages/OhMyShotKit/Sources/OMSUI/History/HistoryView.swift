@@ -26,6 +26,12 @@ struct HistoryView: View {
                 if model.items.isEmpty && model.isReloading {
                     ProgressView { Text("Loading captures…", bundle: .module) }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.searchFailed {
+                    placeholder(symbol: "exclamationmark.magnifyingglass",
+                                title: Text("Search couldn’t finish", bundle: .module),
+                                message: String(localized: "Try again or clear the search to see your captures.", bundle: .module)) {
+                        Button { model.retrySearch() } label: { Text("Retry", bundle: .module) }
+                    }
                 } else if model.isUpdatingSearch && model.visibleItems.isEmpty {
                     ProgressView { Text("Updating search results…", bundle: .module) }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -72,7 +78,7 @@ struct HistoryView: View {
         // What a search found is said once typing pauses, for VoiceOver.
         .task(id: model.searchResultRevision) {
             try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, !model.isUpdatingSearch, model.isSearching else { return }
+            guard !Task.isCancelled, !model.isUpdatingSearch, !model.searchFailed, model.isSearching else { return }
             let count = model.visibleItems.count
             AccessibilityNotification.Announcement(count == 0
                 ? String(localized: "No Results", bundle: .module)
@@ -80,7 +86,7 @@ struct HistoryView: View {
         }
         .quickLookPreview($model.previewURL, in: model.previewURL == nil ? [] : model.visiblePreviewURLs)
         .confirmingTrash($model.trashRequest) { request in
-            model.moveToTrash(request.items, immediately: request.immediately)
+            model.confirmRemoval(request)
         }
         .alert(Text(verbatim: model.trashFailure?.deletion.failed ?? ""), isPresented: Binding(
             get: { model.trashFailure != nil }, set: { if !$0 { model.trashFailure = nil } }
@@ -180,13 +186,13 @@ struct HistoryView: View {
             // Combine into Collage wants two screenshots or more, Export as PDF one or more; neither takes a recording.
             .onCommand(Selector(("combineIntoCollage:")), perform: pictures.count < 2 ? nil : { model.actions.combine(model.collageItems(from: nil)) })
             .onCommand(Selector(("exportPDF:")), perform: pictures.isEmpty ? nil : { model.actions.exportPDF(model.pdfItems(from: nil), model.window) })
-            .onCommand(Selector(("moveToTrash:")), perform: selectionCommand(selected) { _ in model.trashSelection() })
+            .onCommand(Selector(("moveToTrash:")), perform: model.canTrashShown ? selectionCommand(selected) { _ in model.trashSelection() } : nil)
             .onCommand(#selector(NSText.selectAll(_:)), perform: visible.isEmpty ? nil : { model.selectAll() })
             .onChange(of: model.focus) { _, focus in
                 guard let focus else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(focus) }
             }
-            .onAppear { gridFocused = true }
+            .onAppear { if !searchFocused { gridFocused = true } }
             // ⌘E does what a double-click does, with a card's key and a pin's: the editor, a recording's window, a
             // GIF's player. Taken here, ahead of the main menu, where ⌘E is Find's; left to the search field while
             // it is typed in.
@@ -346,7 +352,7 @@ struct HistoryView: View {
                 : (model.showsEverything
                     ? Text("Move all captures in the history to the Trash", bundle: .module)
                     : Text("Move the captures shown to the Trash", bundle: .module)))
-            .disabled(model.visibleItems.isEmpty)
+            .disabled(!model.canTrashShown)
         }
     }
 
@@ -688,6 +694,7 @@ struct HistoryView: View {
             SelectionBarButton(symbol: model.deletion.symbol, tint: .red) {
                 model.trashSelection()
             }
+            .disabled(!model.canTrashShown)
             .help(model.deletion.immediately ? Text("Delete Selected", bundle: .module) : Text("Move Selected to Trash", bundle: .module))
             .accessibilityLabel(model.deletion.immediately
                 ? Text("Delete \(selected.count)", bundle: .module)

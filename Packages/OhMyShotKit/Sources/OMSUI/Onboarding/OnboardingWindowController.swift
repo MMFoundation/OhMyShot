@@ -47,11 +47,19 @@ public final class OnboardingWindowController: NSWindowController, NSWindowDeleg
     public var onClose: (() -> Void)?
     public var onDismiss: (() -> Void)?
     private var continuing = false
+    private var dismissed = false
     private var windowLease: ActiveResources.Lease?
     let model: OnboardingModel
 
     public var currentStep: Step { model.step }
     public var isTour: Bool { model.mode == .tour }
+
+    /// The guide may be visible while another app has keyboard focus.
+    /// A retained controller or a pending close alone must not turn an ordinary shot into practice.
+    public var acceptsPracticeShortcut: Bool {
+        guard let window, !dismissed, !continuing, !NSApp.isHidden else { return false }
+        return model.acceptsPracticeShortcut(visible: window.isVisible && !window.isMiniaturized && window.isOnActiveSpace)
+    }
 
     public init(
         permissions: PermissionCenter,
@@ -124,6 +132,7 @@ public final class OnboardingWindowController: NSWindowController, NSWindowDeleg
     public func windowDidBecomeKey(_ notification: Notification) { model.refresh() }
 
     public func windowWillClose(_ notification: Notification) {
+        dismissed = true
         if !continuing { onDismiss?() }
         windowLease?.end()
         windowLease = nil
@@ -162,6 +171,10 @@ final class OnboardingModel {
 
     func assignment(for shortcut: CaptureShortcut) -> AssignedShortcut? {
         shortcuts.first { $0.shortcut == shortcut }?.assignment
+    }
+
+    func acceptsPracticeShortcut(visible: Bool) -> Bool {
+        visible && mode == .tour && step == .capture
     }
 
     var practiceShortcut: AssignedShortcut? {
@@ -412,7 +425,7 @@ private struct OnboardingView: View {
                     "If macOS asks, choose Quit & Reopen. The guide continues where you left off.",
                 ])
                 .padding(.bottom, 16)
-                if model.hasAsked {
+                if model.hasAsked && model.askedInThisSession {
                     aside("Already turned it on?", action: "Relaunch OhMyShot", perform: relaunch)
                         .padding(.bottom, 12)
                 }
@@ -481,11 +494,15 @@ private struct OnboardingView: View {
             heading("Take your first screenshot", message: "Drag over any part of the screen, then let go. Press Esc to cancel.")
                 .padding(.bottom, 20)
             footnote(practiceFootnote)
+                .padding(.bottom, 6)
+            footnote("This practice screenshot won’t upload automatically.")
                 .padding(.bottom, 16)
             if let shortcut = model.practiceShortcut {
                 HStack(spacing: 8) {
-                    Text("Or from any app:", bundle: .module).font(.callout).foregroundStyle(.secondary)
-                    KeyCaps(shortcut: shortcut)
+                    Text("With this guide visible, press", bundle: .module)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    KeyCaps(shortcut: shortcut).fixedSize()
                 }
                 .accessibilityElement(children: .combine)
                 .padding(.bottom, 16)
@@ -539,6 +556,9 @@ private struct OnboardingView: View {
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .disabled(model.isRequesting)
+            .accessibilityLabel(model.step == .permission && !model.isGranted && model.hasAsked
+                ? Text(verbatim: Permission.screenRecording.openSettingsLabel)
+                : Text(primaryTitle, bundle: .module))
         }
     }
 
@@ -560,7 +580,7 @@ private struct OnboardingView: View {
             if model.mode == .permissionRecovery { return close() }
             model.next()
         case .shortcuts where model.keysTaken:
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            SystemScreenshotKeys.openKeyboardSettings()
         case .capture: capture()
         default: model.next()
         }

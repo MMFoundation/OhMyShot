@@ -8,6 +8,22 @@ sentences beside the screen's edge; Escape or any other key puts them away.
 
 Keys marked *held* do their work while held down, during a drag or as it ends.
 
+## Menu bar launcher
+
+In Cards, the eight default capture commands fill two rows. Tools, including **Capture History…**, run
+in two columns. Use the arrows to move between commands, Return or Space to run one, and Escape to
+dismiss the launcher. Tab and Shift-Tab reach the shortcut buttons separately. Choosing a shortcut
+button edits the binding without starting the command. Right-click the menu bar icon for the native menu.
+
+If another command uses a shortcut, **Cancel** keeps the current binding and **Reassign** moves it.
+When macOS uses a screenshot shortcut, you can still click the command. Click its shortcut button
+to pick different keys, or right-click the button and choose **Open Keyboard Settings**. In macOS,
+choose **Keyboard Shortcuts › Screenshots** to change the conflicting shortcut.
+
+On the last page of Getting Started, click **Start Capture** or use the displayed Capture Area shortcut
+while the guide is visible. OhMyShot skips automatic upload for this practice screenshot. If you hide
+the guide or switch to a Space where the guide is absent, the shortcut follows your ordinary capture settings.
+
 ## Settings
 
 Press **Command-F** to search for a pane, a section such as “Video Quality”, an option, or a path
@@ -15,11 +31,21 @@ such as “Settings › Recording & Replay › Frame rate”.
 Press **Return** for the first result, or choose a specific setting under its pane. **Command-[** and
 **Command-]** go back and forward between panes. On a long page, **Jump to Section** in the toolbar
 takes you directly to a group such as Instant Replay or Annotation Editor.
+You can paste a complete path, including “Settings › Capture Setup › Mark Up › Close after Copy or Save”.
+
+In **Settings › Shortcuts**, **Open Keyboard Settings** is at the bottom of the pane. The launcher,
+Settings and Instant Replay share global shortcuts. The **Annotation Editor** group checks its own
+bindings and warns when a background preset would take precedence in Mark Up.
 
 ## Capture overlay
 
 Capture Area (and its Copy, Save, Annotate, Pin, and Upload variants), Annotate Area, the Self-Timer's
 choosing, Capture Text, Record Screen, and Scrolling Capture open the same overlay. A drag chooses an area.
+
+In All-In-One or Scrolling Capture, select an area at least 16 points wide and 16 points tall. A smaller
+selection lets you try again. If a frozen selection crosses displays and one frame is missing, choose
+**Try Again** to wait for it, **Capture Live** to take the entire selection as it looks now, or Escape to
+cancel. This also applies to frozen selections for text recognition and translation.
 
 **Adjust an area before taking the shot.** Capture Area (⇧⌘4 by default) captures when you release the mouse.
 Press **Tab** before dragging or while the mouse button is still down to keep the selection adjustable.
@@ -142,7 +168,7 @@ Once an area is framed:
 A mode or a chip left out of All-In-One's bars (Settings › Capture Setup › All-In-One › Customize Toolbar…) keeps its key.
 Two optional actions have no default shortcut. **Copy & Close** respects your history and clipboard preferences.
 **Copy Without History** puts only the rendered image on the clipboard, even with File and picture selected.
-It skips the history record, OCR index, Quick Access card, automatic file save and upload for this capture.
+It skips the history record, OCR index, Quick Access card, in-memory retry, automatic file save and upload for this capture.
 Clipboard managers can still read the image. This action does not erase older captures or clear system caches.
 
 ## Capture Text
@@ -164,6 +190,9 @@ active. Escape cancels.
 | Command-0, Command-1 | Fit the picture to its pane; actual size, as in the editor. |
 | Option-drag on the picture | Reads only that area, as Select Area does. Escape leaves Select Area. |
 | Return, F2 on a table cell | Edit the cell. Return saves the edit; Escape discards it and returns focus to the cell. |
+
+After cropping, choose **Full Image** to see the whole original in its current orientation. A rotation
+applies to the whole image even if you made it while looking at a crop.
 
 ### Translate Area
 
@@ -188,6 +217,8 @@ reads the page you landed on. A video playing behind a selected subtitle strip d
 The toolbar lets you replace text in place or show translations
 beside it, change the area, window, or target language, and **Copy Translation** in reading order. You can also
 refresh, pause, or include the overlay in recordings. Press the Live Translate shortcut again to stop.
+While paused, you can choose a different area or window. Refresh stays unavailable until you choose
+**Resume**. If macOS needs a language pack, start its download from the translation control.
 
 ## Pick Color
 
@@ -202,6 +233,9 @@ refresh, pause, or include the overlay in recordings. Press the Live Translate s
 
 The color card, when opened from the keyboard: Command-C copies the lead notation, Tab moves through its
 chips with Full Keyboard Access, and Escape closes it.
+
+For **Contrast…**, click, Option-click, Return or C to compare the second color. Escape returns to
+the color card. Choosing a comparison color leaves the clipboard alone.
 
 ## Measure
 
@@ -221,6 +255,9 @@ chips with Full Keyboard Access, and Escape closes it.
 | ? | Shows these keys. |
 | Escape | Cancels. |
 
+Copy, Return, Capture and Pin need a complete measurement. Wait for the edges to settle or keep the
+size you drew with a modifier held at release.
+
 Pinned measurements stay over the screen after Measure closes, on every Space and over full-screen apps, and
 clicks go through them. Pin as many as you like, on any display; Measure shows them while it is open. With
 Measure closed, press its shortcut again to clear them all, and once more to measure. They are never in a
@@ -234,8 +271,9 @@ Choosing is the capture overlay's: drag an area, click for the whole display, Sp
 the area is framed, Return (or a double-click inside) records and Escape ends an adjustment, then cancels.
 For window and full-screen recordings, choose a resolution cap (Original, 4K, 1440p, 1080p, or 720p) or a target
 file size on the recording bar. During the countdown, click inside the countdown circle to skip the remaining
-seconds and start immediately, or click the `×` badge / press Escape to cancel. While recording, press the Record
-Screen shortcut again to stop.
+seconds and start immediately, or click the `×` badge or press Escape to cancel. Either the Record Screen
+or Record Audio shortcut cancels a countdown or stops an active recording. Click the time in the menu bar
+to stop, or right-click for recording controls. While paused, either click opens the controls.
 
 ## Instant Replay
 
@@ -245,13 +283,19 @@ in the replay panel to save the most recent part, up to the time available. The 
 command uses the same length. The [URL command, Shortcuts action, and Raycast command](automation.md#instant-replay)
 save the full available buffer for each active display.
 
+Changing a display, reducing the buffer or restarting an input can discard existing footage. Save
+the clip first or cancel the change to keep the current buffer. A microphone choice made in recording
+setup takes effect when you start the recording. **Save Replay** becomes available after the first frame.
+
 ## Scrolling Capture
 
-Once the area is framed, Return (or a double-click inside) starts and Escape cancels. While it runs, the keys
-belong to the app being scrolled: press the Scrolling Capture shortcut again, or click Done, to finish.
+Once the area is framed, Return (or a double-click inside) starts and Escape cancels. While it runs, the
+app being scrolled receives normal keystrokes. Press the Scrolling Capture shortcut again, including a
+custom shortcut you used to start it, or click Done to finish.
 Escape, a click, or scrolling by hand pauses Auto-scroll. Once a picture exists, choose Cancel twice within
 three seconds to discard it. Either the preview or the menu bar can handle either press. Done still keeps
 the picture after the first press. Before the first picture, a single Cancel ends the capture.
+Choosing a second scrolling area in All-In-One leaves the first one running.
 
 ## Annotate Area (in place)
 
@@ -260,6 +304,7 @@ Before an area is chosen, the capture overlay's keys. Once it is marked up in pl
 | Key | What it does |
 | --- | --- |
 | Tool keys | As in the editor, for the tools the in-place toolbar offers. |
+| Option-Tab | Opens the tools menu from the canvas. |
 | Delete | Deletes the selected marks. |
 | Arrows | Move the selected marks a point, ten with Shift. |
 | Command-Z, Shift-Command-Z | Undo, redo. |
@@ -279,6 +324,11 @@ here as in the editor, and can give Space an action (see below).
 
 Use **Screenshot background** on the toolbar to leave the preset off for this screenshot. The corner radius and
 shadow under a drawing tool apply to the mark itself. Your preset stays selected for the next capture.
+
+Use **Move Controls to Top** or **Move Controls to Bottom** to uncover a corner. The toolbar and
+style controls move together. On a narrow display use the paging arrows to reach more tools.
+Copy and Cancel stay visible. An older custom Shift-Command-B assignment still works in the editor
+and in place when no background preset applies.
 
 A window chosen to mark up (Space or W, then a click, or Tab and Return; Shift-click for several) is kept as a capture
 of it is, its shadow and clear corners and all, unless the selection is moved or resized first: Return, Command-C,
@@ -314,7 +364,11 @@ Command-C and Command-S still copy and save unless they are given to another of 
 | G | Background |
 | I | Picks a color from the picture |
 
-A right-click on the tool rail lists every tool with its key.
+A right-click on the tool rail or Option-Tab on the canvas lists the tools and their keys.
+
+Click a suggested redaction or choose **Redact All** to use the method, color and strength shown.
+Suggestions remain until redactions cover the entire visible text box. For sensitive information,
+use an opaque solid fill and inspect the flattened image before sharing it.
 
 A tool that is put down after one mark (Arrow, Line, Rectangle, Ellipse, Highlight Box, Text, Spotlight, Magnifier)
 stays in hand after a double-click on its chip, which then carries a ring; its tooltip says so. A click on the chip,
@@ -329,8 +383,8 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 | `[`, `]` | With a mark selected or a tool in hand, one size down or up: a line's width, or a text's type size. |
 | Command-C | Copies the picture. |
 | Option-Command-C | Copies the selected marks to paste into another editor. |
-| Command-S | Saves a copy to the export folder. |
-| Shift-Command-S | Saves a copy where you choose. |
+| Command-S | Saves an image to the export folder. In an open project the command is **Export Image**. |
+| Shift-Command-S | Saves an image where you choose. In an open project the command is **Export Image As…**. |
 | Option-Shift-Command-S | Saves a copy as a project, with its marks still editable. |
 | Command-P | Prints. |
 | Shift-Command-P, Shift-Command-U | Pin to Screen, Upload to the default destination. |
@@ -349,6 +403,8 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 Turn on **Settings › Capture Setup › Mark Up › Close after Copy or Save** to close the editor after a successful
 Copy, Save, or Save As. This setting is off by default. Cancelling, an error, or further edits keep the window
 open. **Copy Without Closing** and **Save a Copy as Project…** always leave it open.
+In an open `.ohmyshot` project, **Save Project** writes editable changes to the project. Exporting an
+image leaves those changes unsaved. If you edit during a save, the newer changes remain unsaved.
 
 ## Quick Access card
 
@@ -374,13 +430,21 @@ in every direction, as do unsaved cards with Capture History off.
 | Shift-Command-U | Upload to the default destination |
 | Command-L, Command-R | Rotate left, rotate right |
 | Command-Delete | Move to Trash (Delete alone does nothing) |
-| Command-Z | Brings back a card moved to the Trash, within 5 seconds |
+| Command-Z | Restores a removed card during the configured Undo interval of 2 or 5 seconds. Undo can be turned off in Quick Access settings. |
 | Arrows | Up or Left to an older card, Down or Right to a newer one |
 | Escape | Closes More Captures when it is open; otherwise hands the keys back to the app in front, and the card stays |
 | Command-W | Close the card and hand the keys back |
 | Option-Command-W | Close All |
 
 A button left off the card in Settings › Quick Access › Customize Buttons… keeps its key. AirDrop and Share… have none.
+
+While Undo is available, **Undo Capture Deletion** in the menu bar works even after you close the cards
+or the History window. A manual save receipt includes **Show in Finder**. If the saved file moved or
+changed, choose Save As to create a new copy.
+
+With History and Quick Access off, **Unsaved Screenshots…** brings a failed manual copy back to the
+keyboard. Choose **Copy Again** or **Save As…**. Canceling Save As keeps the image. Escape opens a
+discard confirmation, where Return or Escape keeps the image available.
 
 ## Pins
 
@@ -392,7 +456,7 @@ A pin takes the keys when clicked; a new pin never does.
 | Command-0 | Actual size. |
 | Arrows | Move the pin a point, ten with Shift. |
 | Command-C | Copies the selected text, else the picture, the text, or the hex. |
-| Command-A | Selects all of the text. |
+| Command-A | Selects all visible text. In a shortened preview, use **Copy All Text** for the complete pin. |
 | Command-S, Shift-Command-S, Command-P | Save, Save As, Print (pictures). |
 | Command-E, Shift-Command-T | Annotate, Recognize Text (pictures). |
 | Command-L, Command-R | Rotate left, rotate right (pictures). |
@@ -467,11 +531,13 @@ timeline segment, or inspector control takes its own arrow keys.
 | Left Arrow, Right Arrow | Move the playhead; with Shift, a longer step. |
 | Option-Left Arrow, Option-Right Arrow | Choose the previous or next edit. |
 | I, O | Mark the start or end of a range. |
+| Command-B | Splits the clip at the playhead if both parts retain at least 50 ms of source material. Exact joins cannot be split again. |
 | Delete | Removes the range or the edit chosen, while the timeline has the keys (a click on it gives them) or nothing else has them; with an inspector control focused, Delete is that control's. |
 | Command-`=`, Command-`-`, Command-0 | Zoom the timeline in, zoom it out, or fit it to the window again. |
 | Escape | Clears what is chosen on the timeline; while exporting, cancels the export. |
 
 A double-click on an empty part of the zoom lane adds a zoom there, as **Add Zoom** does at the playhead.
+If a clip is too short for the requested transition, the inspector shows its effective duration.
 
 **Redactions:** choose **Add Redaction** in the inspector, then focus the mask in the paused preview to edit
 its position, or its segment on the Redaction timeline to edit when it appears. Once a redaction is no longer

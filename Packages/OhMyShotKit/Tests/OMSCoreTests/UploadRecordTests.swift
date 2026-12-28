@@ -136,6 +136,36 @@ struct UploadRecordTests {
         #expect(reopened.records.count == 3)
     }
 
+    @Test func replacingTheSourceOutsideHistoryInvalidatesItsLinkAcrossRelaunch() throws {
+        let log = scratch()
+        let folder = log.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let primary = folder.appending(path: "Current.png")
+        try Data([1, 2, 3]).write(to: primary)
+        let id = UUID(), revision = UploadSourceVersion.screenshot(UUID())
+        let link = URL(string: "https://x.test/render.png")!
+        let stamp = try #require(RegularFileStamp(primary))
+        let upload = UploadRecord(captureID: id, date: .now, fileName: "render.png", destination: destination(),
+                                  result: UploadResult(link: link, fileName: "render.png"), sourceVersion: revision,
+                                  sourceFile: stamp)
+        func open() -> UploadRecordStore {
+            let store = UploadRecordStore(fileURL: log)
+            store.sourceVersion = { _ in revision }
+            store.sourceFile = { _ in RegularFileStamp(primary) }
+            return store
+        }
+        let current = open()
+        current.add(upload)
+        #expect(open().link(for: id) == link)
+        try Data([3, 2, 1]).write(to: primary, options: .atomic)
+        for store in [current, open()] {
+            #expect(store.link(for: id) == nil)
+            #expect(!store.isCurrent(upload))
+            #expect(store.latest(for: id)?.link == link)
+        }
+    }
+
     @Test func aCaptureFindsItsNewestWorkingLink() {
         let store = UploadRecordStore(fileURL: nil)
         let capture = UUID()

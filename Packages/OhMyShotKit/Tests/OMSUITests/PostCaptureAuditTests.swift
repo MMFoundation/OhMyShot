@@ -136,6 +136,31 @@ struct PostCaptureAuditTests {
         #expect(cache[visible] == nil && cache.byteCount == 3 * cost)
     }
 
+    @Test func preparationFailureCanBeRetriedBeforeTheTransferExists() throws {
+        let store = HistoryStore(directory: try folder())
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let item = try store.add(data: Data([2]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        let preferences = UITestPreferences()
+        var callbacks = HistoryActions.inert
+        var retries = 0
+        var canRetry = true
+        let target = UploadTarget(id: UUID(), name: "Work", isDefault: false)
+        callbacks.sharing.menu = { .uploadWithChoice([target]) }
+        callbacks.sharing.current = { _ in .failed(message: "Couldn’t prepare file") }
+        callbacks.sharing.canRetry = { _ in canRetry }
+        callbacks.sharing.retry = { _ in retries += 1 }
+        let model = HistoryModel(store: store, settings: SettingsStore(defaults: try preferences.make()), actions: callbacks)
+        defer { model.release() }
+        let history = HistoryCard(item: item, model: model, isSelected: false)
+        #expect(history.sharingEntries == [.retryUpload, .copyError])
+        history.run(.retryUpload)
+        #expect(retries == 1)
+        canRetry = false
+        #expect(history.sharingEntries == [.uploadTo([target]), .copyError])
+        history.run(.retryUpload)
+        #expect(retries == 1)
+    }
+
     @Test func historyRetryUsesTheFailedUploadsDestinationEvenAfterTheDefaultChanges() async throws {
         let folder = try folder(), suite = "PostCaptureHistory-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -164,7 +189,7 @@ struct PostCaptureAuditTests {
         card.run(.retryUpload)
         #expect(await waitForEvent(from: reader) == "Work")
         destinations.remove(id: work.id)
-        #expect(card.sharingEntries == [.copyError])
+        #expect(card.sharingEntries == [.uploadCurrentVersion(named: nil), .copyError])
         sink.finish()
     }
 

@@ -11,7 +11,7 @@ struct CaptureLauncherModel {
     let toolEntries: [Entry]
     let imageEntries: [Entry]
     let historyEntries: [Entry]
-    /// Pin from Clipboard and Hide Pins, tiles after the tools; the status menu keeps them in Images & Pins' menus.
+    /// Pin from Clipboard and Hide Pins, rows in Tools; the status menu keeps them in Images & Pins' menus.
     var pinEntries: [Entry] = []
     let priorityEntries: [Entry]
     let appEntries: [Entry]
@@ -57,8 +57,11 @@ struct CaptureLauncherModel {
         var captures = [Entry?](repeating: nil, count: Self.captureShortcuts.count)
         var tools: [Entry] = []
         var more: [Entry] = []
-        for entry in commands where entry.kind == .item && entry.isHidden?() != true {
-            if Self.isStatus(entry) {
+        for var entry in commands where entry.kind == .item && entry.isHidden?() != true {
+            let promoted = Self.isStatus(entry)
+            if entry.shortcut != nil, entry.isActiveStatus != nil { entry.presentedActiveStatus = promoted }
+            entry.presentedRequestID = entry.activeRequestID?()
+            if promoted {
                 active.append(entry)
             } else if let shortcut = entry.shortcut {
                 if let index = Self.captureShortcuts.firstIndex(of: shortcut) {
@@ -176,6 +179,11 @@ struct CaptureLauncherModel {
         let firstRow: Int
 
         var endRow: Int { firstRow + (entries.count + columns - 1) / columns }
+
+        /// Both keyboard navigation and Cards render these exact groups, including the final partial row.
+        var rows: [Row] {
+            entries.chunked(columns).map { Row(entries: Array($0), columns: columns) }
+        }
     }
 
     static let tileColumns = 4
@@ -190,16 +198,7 @@ struct CaptureLauncherModel {
             var rows: [Row] = []
             rows.reserveCapacity(slices.last?.endRow ?? active.count)
             for entry in active { rows.append(Row(entries: [entry], columns: 1)) }
-            for slice in slices {
-                if slice.columns == 1 {
-                    for entry in slice.entries { rows.append(Row(entries: [entry], columns: 1)) }
-                } else {
-                    for start in stride(from: 0, to: slice.entries.count, by: slice.columns) {
-                        let end = min(start + slice.columns, slice.entries.count)
-                        rows.append(Row(entries: Array(slice.entries[start ..< end]), columns: slice.columns))
-                    }
-                }
-            }
+            for slice in slices { rows.append(contentsOf: slice.rows) }
             return rows
         }
     }
@@ -222,7 +221,7 @@ struct CaptureLauncherModel {
             case .app: includingFooter ? appRows : customizableAppRows
             }
             guard !items.isEmpty else { continue }
-            let isTiles = !compact && (section == .capture || section == .tools)
+            let isTiles = !compact && section == .capture
             let cols = compact ? 1 : (isTiles ? Self.tileColumns : Self.rowColumns)
             let slice = SectionSlice(section: section, entries: items, isTileGrid: isTiles, columns: cols, firstRow: nextRow)
             slices.append(slice)
@@ -303,12 +302,14 @@ final class LauncherHighlight {
         let id: String
         let title: String
         let active: Bool
+        let requestID: UUID?
         let submenu: Bool
 
         init(_ entry: StatusItemController.Entry) {
             id = entry.customizationID
             title = entry.currentTitle?() ?? entry.title
             active = entry.isActiveStatus?() == true
+            requestID = entry.presentedRequestID
             submenu = entry.children != nil
         }
     }
@@ -443,6 +444,10 @@ struct CaptureLauncherView: View {
             }
             .coordinateSpace(.named(Self.space))
         }
+        .onAppear { shortcutSession.refreshSystemConflicts() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            shortcutSession.refreshSystemConflicts()
+        }
     }
 
     private func commands(in layout: CaptureLauncherModel.Layout, selected: Cell?) -> some View {
@@ -515,25 +520,39 @@ struct CaptureLauncherView: View {
             } else if !isFirst {
                 Divider().padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 6)
             }
-            tiles(slice.entries, firstRow: slice.firstRow, selected: selected)
+            tiles(slice, selected: selected)
         } else {
+            let tools = slice.section == .tools
             let title = sectionHeader(for: slice.section, isFirst: isFirst)
-            if !isFirst {
-                Divider().padding(.horizontal, 8).padding(.top, 8).padding(.bottom, title == nil ? 4 : 6)
+            if tools, let title {
+                HStack(spacing: 10) {
+                    title.font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Rectangle().fill(.separator).frame(height: 1)
+                }
+                .padding(.horizontal, 7).padding(.top, isFirst ? 0 : 13).padding(.bottom, 6)
+            } else {
+                if !isFirst {
+                    Divider().padding(.horizontal, 8).padding(.top, 8).padding(.bottom, title == nil ? 4 : 6)
+                }
+                if let title {
+                    title.font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8).padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
-            if let title {
-                title.font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.bottom, 2)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            VStack(spacing: 0) {
-                ForEach(Array(slice.entries.chunked(CaptureLauncherModel.rowColumns).enumerated()), id: \.offset) { rowIndex, pair in
-                    HStack(alignment: .top, spacing: 4) {
-                        ForEach(Array(pair.enumerated()), id: \.offset) { column, entry in
-                            row(entry, at: Cell(row: slice.firstRow + rowIndex, column: column), selected: selected)
-                                .frame(maxWidth: .infinity)
+            VStack(spacing: tools ? 1 : 0) {
+                ForEach(Array(slice.rows.enumerated()), id: \.offset) { rowIndex, pair in
+                    HStack(alignment: .top, spacing: tools ? 6 : 4) {
+                        ForEach(Array(pair.entries.enumerated()), id: \.element.customizationID) { column, entry in
+                            let cell = Cell(row: slice.firstRow + rowIndex, column: column)
+                            if tools {
+                                compactRow(entry, at: cell, selected: selected, paired: true)
+                            } else {
+                                row(entry, at: cell, selected: selected).frame(maxWidth: .infinity)
+                            }
                         }
-                        if pair.count == 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                        if pair.entries.count == 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
                     }
                 }
             }
@@ -560,8 +579,9 @@ struct CaptureLauncherView: View {
         .id(cell)
     }
 
-    private func compactRow(_ entry: Entry, at cell: Cell, selected: Cell?) -> some View {
+    private func compactRow(_ entry: Entry, at cell: Cell, selected: Cell?, paired: Bool = false) -> some View {
         CompactLauncherRow(
+            paired: paired,
             entry: entry,
             isHighlighted: selected == cell,
             isRinged: selected == cell && highlight.fromKeys,
@@ -652,13 +672,13 @@ struct CaptureLauncherView: View {
         .padding(.bottom, model.style == .compactList ? 6 : 8)
     }
 
-    private func tiles(_ entries: [Entry], firstRow: Int, selected: Cell?) -> some View {
-        let columns = CaptureLauncherModel.tileColumns
+    private func tiles(_ slice: CaptureLauncherModel.SectionSlice, selected: Cell?) -> some View {
+        let columns = slice.columns
         return Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(Array(entries.chunked(columns).enumerated()), id: \.offset) { rowIndex, row in
+            ForEach(Array(slice.rows.enumerated()), id: \.offset) { rowIndex, row in
                 GridRow {
-                    ForEach(Array(row.enumerated()), id: \.offset) { column, entry in
-                        let cell = Cell(row: firstRow + rowIndex, column: column)
+                    ForEach(Array(row.entries.enumerated()), id: \.element.customizationID) { column, entry in
+                        let cell = Cell(row: slice.firstRow + rowIndex, column: column)
                         LauncherTile(
                             entry: entry,
                             isHighlighted: selected == cell,
@@ -673,7 +693,7 @@ struct CaptureLauncherView: View {
                         .id(cell)
                     }
                     // A short row keeps four columns, so its tiles are as wide as the rest.
-                    ForEach(row.count ..< columns, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                    ForEach(row.entries.count ..< columns, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
                 }
             }
         }

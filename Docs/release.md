@@ -437,6 +437,35 @@ and [the OCR notes](ocr.md). Run
 `Scripts/test-capture-delivery.sh` for the application target's synthetic delivery check. It uses a
 private pasteboard and a temporary history directory.
 
+For changes to the launcher, Settings, onboarding or recovery notices, render the native windows
+and read their accessibility trees in all six languages and both appearances. Each combination gets
+a temporary home and an isolated preferences domain. The check leaves global shortcuts and the installed
+app alone. The PNGs come from AppKit’s offscreen views, which can omit sidebar material or draw a
+shortcut label twice. Check the matching accessibility report and the actual window before reporting
+a missing or duplicate control.
+
+```sh
+OMS_INTERFACE_SNAPSHOTS="$PWD/build/ui-review/final" Scripts/test-capture-delivery.sh --interface
+Scripts/test-capture-delivery.sh --capture-routing --no-build
+Scripts/test-capture-delivery.sh --upload --no-build
+Scripts/test-capture-delivery.sh --recording --no-build
+Scripts/test-capture-delivery.sh --text --no-build
+```
+
+The two `capture-launcher-*.png` images show just the capture cards and tool rows for the READMEs.
+The other PNGs have matching JSON reports. Check the minimum widths in French and Spanish and the
+nonactivating Copy Again notice. Verify spoken feedback separately with VoiceOver.
+
+To exercise the narrow toolbars and capture the Replay panel’s own test windows, run the following
+from the project root. The extended Replay cases use simulated permission states.
+
+```sh
+OMS_INPLACE_PREVIEW_DIR="$PWD/build/ui-review/annotation" \
+OMS_REPLAY_PREVIEW_DIR="$PWD/build/ui-review/replay" OMS_REPLAY_PREVIEW_EXTENDED=1 \
+swift test --package-path Packages/OhMyShotKit --no-parallel \
+  --filter 'InPlaceAnnotationTests|QuickAccessFocusTests|ReplayPanelPreviewTests'
+```
+
 On Apple silicon, run `Scripts/test-pin-annotation.sh` to check the Annotate menu on clipboard,
 file and capture pins, plus opening a shared picture. It also runs the Annotate from Clipboard
 shortcut handler directly with PNG data, a second picture as TIFF and a file URL. The check keeps

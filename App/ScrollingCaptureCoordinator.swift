@@ -22,8 +22,9 @@ final class ScrollingCaptureCoordinator {
     /// Made for each capture, so it takes the accessibility display options as they are then.
     private var panel = ScrollingPanel()
     private var run: Run?
+    private var preparingSource = false
     /// The area framed when Auto-scroll was chosen without Accessibility, framed again by the next Scrolling Capture.
-    private var keptArea: (rect: CGRect, windowID: CGWindowID?)?
+    private var keptArea: (selection: CaptureAreaSnapshot, windowID: CGWindowID?)?
     /// Says by the area why nothing was captured.
     private let notice = CopiedHUD()
     /// The keys of the Scrolling Capture shortcut, which also ends a capture; set by the composition root.
@@ -38,6 +39,7 @@ final class ScrollingCaptureCoordinator {
         let followUp: CaptureFollowUp
         #if DEBUG
         var demo: DebugRun?
+        var fixturePicture: CGImage?
         #endif
         /// A narrow strip may allow only one direction even before the first scroll.
         let onlyAxis: ScrollStitcher.Axis?
@@ -98,6 +100,17 @@ final class ScrollingCaptureCoordinator {
     }
 
     var isCapturing: Bool { run != nil }
+    var activeRequestID: UUID? { run?.followUp.requestID }
+
+    /// A fresh selection is never a request to finish another scroll. The menu, shortcut and URL
+    /// still toggle an existing capture even when the URL supplies an area.
+    func beginFromAllInOne(area: CGRect, windowID: CGWindowID?, followUp: CaptureFollowUp, copiesToClipboard: Bool) {
+        guard run == nil, !preparingSource else {
+            overlay.onNotice?(String(localized: "A scrolling capture is already running. Choose Done to finish it first."))
+            return followUp.finish(nil)
+        }
+        begin(area: area, starts: true, windowID: windowID, followUp: followUp, copiesToClipboard: copiesToClipboard)
+    }
 
     /// The shortcut, the menu, or the URL: chooses the area on the live screen, or finishes the capture
     /// under way. `autoScrolls` starts the app scrolling as soon as the capture starts.
@@ -111,7 +124,8 @@ final class ScrollingCaptureCoordinator {
         doneKeys customDoneKeys: String? = nil
     ) {
         if run != nil { return finish() }
-        guard !overlay.isActive else { return }
+        guard !overlay.isActive, !preparingSource else { return followUp.finish(nil) }
+        let followUp = captures.bindingCapturePreferences(followUp)
         captures.cancelSelfTimer()
         let app = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0.localizedName }
         overlay.freezesScreen = false
@@ -126,25 +140,22 @@ final class ScrollingCaptureCoordinator {
             return
         }
         // An area left framed when Auto-scroll asked for Accessibility is framed again.
-        let choosing = area ?? keptArea?.rect
-        let initialWindowID = area == nil ? keptArea?.windowID ?? windowID : windowID
+        let restored = keptArea?.selection.area(in: displays.layout)
+        let choosing = area ?? restored
+        let initialWindowID = area == nil && restored != nil ? keptArea?.windowID ?? windowID : windowID
         keptArea = nil
         overlay.lastArea = captures.lastRecalledArea
         let overrides = followUp.options.map(OverlayController.SessionOverrides.init(resolved:)) ?? OverlayController.SessionOverrides()
         overlay.begin(
             mode: .area, purpose: .scroll, options: .init(startsScrollingAtOnce: starts, overrides: overrides), choosing: choosing
         ) { [weak self] outcome, pickedWindowID in
-            guard let self, case .scroll(let area, let display, let auto) = outcome else { return }
+            guard let self, case .scroll(let area, let display, let auto) = outcome else { return followUp.finish(nil) }
             let selectedWindowID = pickedWindowID ?? (area == choosing ? initialWindowID : nil)
             captures.noteLastArea(area)
             let automatically = auto || autoScrolls
-            guard canStartSelection(area, windowID: selectedWindowID, autoScrolls: automatically) else { return }
-            Task {
-                await self.start(
-                    area, on: display, autoScrolls: automatically, appName: app, copiesToClipboard: copies,
-                    windowID: selectedWindowID, followUp: followUp, doneKeys: customDoneKeys
-                )
-            }
+            guard canStartSelection(area, windowID: selectedWindowID, autoScrolls: automatically) else { return followUp.finish(nil) }
+            prepareSource(area, on: display, autoScrolls: automatically, appName: app, copiesToClipboard: copies,
+                          windowID: selectedWindowID, followUp: followUp, doneKeys: customDoneKeys)
         }
     }
 
@@ -152,7 +163,7 @@ final class ScrollingCaptureCoordinator {
         guard autoScrolls, !AutoScroller.isAllowed else { return true }
         // Asked now, before anything is captured: macOS's question would be in the picture. The area is kept
         // for the next Scrolling Capture, and that is said where it was.
-        keptArea = (area, windowID)
+        keptArea = (CaptureAreaSnapshot(area, in: displays.layout), windowID)
         askForAccessibility()
         notice.show(String(localized: "Auto-scroll needs Accessibility. The area is kept for the next Scrolling Capture."), near: CGPoint(x: area.midX, y: area.midY))
         return false
@@ -162,9 +173,22 @@ final class ScrollingCaptureCoordinator {
         _ area: CGRect, autoScrolls: Bool, appName: String?, copiesToClipboard: Bool,
         windowID: CGWindowID?, followUp: CaptureFollowUp, doneKeys: String?
     ) {
-        guard let display = displays.layout.display(at: CGPoint(x: area.midX, y: area.midY)) else { return }
-        if autoScrolls, !AutoScroller.isAllowed { return askForAccessibility() }
+        guard let display = displays.layout.display(at: CGPoint(x: area.midX, y: area.midY)) else { return followUp.finish(nil) }
+        if autoScrolls, !AutoScroller.isAllowed {
+            askForAccessibility()
+            return followUp.finish(nil)
+        }
+        prepareSource(area, on: display, autoScrolls: autoScrolls, appName: appName, copiesToClipboard: copiesToClipboard,
+                      windowID: windowID, followUp: followUp, doneKeys: doneKeys)
+    }
+
+    private func prepareSource(
+        _ area: CGRect, on display: DisplayInfo, autoScrolls: Bool, appName: String?,
+        copiesToClipboard: Bool, windowID: CGWindowID?, followUp: CaptureFollowUp, doneKeys: String?
+    ) {
+        preparingSource = true
         Task {
+            defer { preparingSource = false }
             await start(
                 area, on: display, autoScrolls: autoScrolls, appName: appName, copiesToClipboard: copiesToClipboard,
                 windowID: windowID, followUp: followUp, doneKeys: doneKeys
@@ -192,16 +216,21 @@ final class ScrollingCaptureCoordinator {
         doneKeys customDoneKeys: String? = nil
     ) async {
         do {
+            guard displays.layout.containsCaptureSource(display) else { throw AutomationURLError.displayChanged }
             var source = try await capturer.scrollingSource(for: area, on: display, windowID: windowID)
             source.corners = await capturer.windowCorners(for: source.frame, on: display, layout: displays.layout, windowID: windowID)
+            guard displays.layout.containsCaptureSource(display) else { throw AutomationURLError.displayChanged }
             if let corners = source.corners { Log.capture.notice("Scrolling capture fills the window's \(corners.description, privacy: .public)") }
             // The app whose window is scrolled, which need not be the one in front when the shortcut was pressed.
             let owner = windowID.flatMap(WindowCatalog.owner(of:)).flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
                 ?? Self.appName(at: CGPoint(x: area.midX, y: area.midY)) ?? appName
-            guard let run = prepare(source, on: display, appName: owner, copiesToClipboard: copiesToClipboard, followUp: followUp) else { return }
+            guard let run = prepare(source, on: display, appName: owner, copiesToClipboard: copiesToClipboard, followUp: followUp) else {
+                return followUp.finish(nil)
+            }
             await start(run, autoScrolls: autoScrolls, doneKeys: customDoneKeys)
         } catch {
             failed(error)
+            followUp.finish(nil)
         }
     }
 
@@ -214,7 +243,7 @@ final class ScrollingCaptureCoordinator {
         let speed = min(max(captures.settings.scrollingAutoSpeed, 0.25), 3.0)
         let run = Run(
             capture: capture, display: display, appName: appName, copiesToClipboard: copiesToClipboard,
-            scrollSpeed: speed, followUp: followUp
+            scrollSpeed: speed, followUp: captures.bindingCapturePreferences(followUp)
         )
         self.run = run
         capture.onProgress = { [weak self, weak run] progress in
@@ -238,11 +267,17 @@ final class ScrollingCaptureCoordinator {
             guard self.run === run else { return }
             end(run)
             failed(error)
+            run.followUp.finish(nil)
             return
         }
         // Done or Cancel while the stream started: it was ended already, and the stream goes with it.
         guard self.run === run else {
             await capture.cancel()
+            return
+        }
+        guard displays.layout.containsCaptureSource(run.display) else {
+            cancel()
+            failed(AutomationURLError.displayChanged)
             return
         }
         // Only what the stream sees counts: the outline and the panel are this app's, left out of it.
@@ -449,13 +484,23 @@ final class ScrollingCaptureCoordinator {
     private func finish(_ run: Run) -> Task<Bool, Never> {
         // Done while Auto-scroll pushed past the end: what the pull showed past it is no part of the picture.
         if run.scroller != nil { run.capture.trimOverscroll() }
+        // Quit must see Done immediately, including while the stream drains and the last rows are stitched.
+        let followUp = captures.acceptingScreenshot(run.followUp)
+        let endDelivery = followUp.isManualScreenshot ? captures.beginManualDelivery() : nil
         end(run)
         return Task {
-            let picture = await run.capture.finish()
+            defer { endDelivery?() }
+            let result = await run.capture.finish()
+            #if DEBUG
+            let picture = run.fixturePicture ?? result
+            #else
+            let picture = result
+            #endif
             let summary = await run.capture.summary()
             guard let picture else {
                 Log.capture.error("Scrolling capture kept nothing: \(summary, privacy: .public)")
                 NSSound.beep()
+                run.followUp.finish(nil)
                 return false
             }
             Log.capture.notice("Scrolling capture: \(picture.width, privacy: .public)x\(picture.height, privacy: .public), \(run.scrolled, privacy: .public) scrolls and \(run.lost, privacy: .public) lost; \(summary, privacy: .public)")
@@ -464,7 +509,7 @@ final class ScrollingCaptureCoordinator {
             #endif
             await captures.deliverScrollingCapture(
                 picture, area: run.capture.source.frame, pixelsPerPoint: run.capture.source.pixelsPerPoint, displayID: run.display.id,
-                appName: run.appName, copiesToClipboard: run.copiesToClipboard, followUp: run.followUp
+                appName: run.appName, copiesToClipboard: run.copiesToClipboard, followUp: followUp
             )
             return true
         }
@@ -473,6 +518,7 @@ final class ScrollingCaptureCoordinator {
     func cancel() {
         guard let run else { return }
         end(run)
+        run.followUp.finish(nil)
         Task { await run.capture.cancel() }
     }
 
@@ -497,7 +543,8 @@ final class ScrollingCaptureCoordinator {
         Log.capture.error("Scrolling capture couldn't start: \(String(describing: error), privacy: .public)")
         NSSound.beep()
         // Said by the pointer, which VoiceOver hears read.
-        notice.show(String(localized: "The scrolling capture couldn’t start."), near: NSEvent.mouseLocation, duration: .milliseconds(2500))
+        let message = (error as? AutomationURLError)?.noticeText ?? String(localized: "The scrolling capture couldn’t start.")
+        notice.show(message, near: NSEvent.mouseLocation, duration: .milliseconds(2500))
     }
 
     private func makePanel(for run: Run) -> ScrollingPanel {
@@ -613,6 +660,12 @@ final class ScrollingCaptureCoordinator {
     /// Scrolling captures the user makes leave the clipboard alone, as Settings may not, for checks made on
     /// the screen with the user's word.
     var debugLeavesClipboard = false
+
+    /// A synthetic, already stitched picture. No SCStream, panel, clipboard or scroll events.
+    func debugPrepareScroll(_ source: ScrollingCapture.Source, on display: DisplayInfo, picture: CGImage, followUp: CaptureFollowUp) {
+        let fixture = prepare(source, on: display, appName: "Fixture", copiesToClipboard: false, followUp: followUp)
+        fixture?.fixturePicture = picture
+    }
 
     /// Only the accepted capture owns these settings. Scripts use the same identity after every suspension.
     final class DebugRun {

@@ -29,44 +29,99 @@ extension RecordingCoordinator {
     @discardableResult
     func present(
         _ entry: HistoryItem, displayID: CGDirectDisplayID, delivery: Delivery = .ordinary,
-        sizeReport: RecordingSizeReport? = nil, draft: RecordingDrafts.Draft? = nil
+        sizeReport: RecordingSizeReport? = nil, draft: RecordingDrafts.Draft? = nil, fallbackOriginal: RegularFileStamp? = nil,
+        uploadPermit: RecordingUploadPermit? = nil, preparedThumbnail: CGImage? = nil, clipboard: Int? = nil,
+        stillCurrent: () -> Bool = { true }
     ) async -> Bool {
         let url = history.fileURL(for: entry)
+        let clipboard = clipboard ?? files.pasteboard.changeCount
+        guard let stamp = RegularFileStamp(url), fallbackOriginal == nil || stamp == fallbackOriginal else { return false }
         func canPresent() -> Bool {
-            guard studioDeliveries[entry.id]?.isCancelled != true,
+            guard stillCurrent(), RegularFileStamp(url) == stamp, studioDeliveries[entry.id]?.isCancelled != true,
                   let current = history.item(forFileAt: url), current.id == entry.id,
                   current.effectiveContentRevision == entry.effectiveContentRevision else { return false }
             return canDeliverRecording(id: entry.id, at: url)
         }
         guard canPresent() else { return false }
         let after = settings.afterCapture(for: .recording)
-        let wantsCopy = delivery == .ordinary && after.copies
-        let copied = wantsCopy && files.copyRecording(fileAt: url)
-        let thumbnail = await HistoryStore.thumbnail(of: url, maxPixels: QuickAccessItem.thumbnailPixels) ?? Self.blankThumbnail
+        let wantsCopy = delivery != .quiet && after.copies
+        let thumbnail: CGImage
+        if let preparedThumbnail { thumbnail = preparedThumbnail }
+        else { thumbnail = await HistoryStore.thumbnail(of: url, maxPixels: QuickAccessItem.thumbnailPixels) ?? Self.blankThumbnail }
         guard canPresent() else { return false }
+        let copied = wantsCopy && files.pasteboard.changeCount == clipboard && files.copyRecording(fileAt: url)
+        let copyVersion = copied ? files.pasteboard.changeCount : clipboard
         var item = QuickAccessItem(entry, fileURL: url, thumbnail: thumbnail, displayID: displayID, recordingSizeReport: sizeReport)
         let saved = after.saves ? files.saveRecording(fileAt: url) : nil
         item.savedURL = saved?.url
         item.ownSavedURL = saved?.url
         // An unresolved draft can be recovered again on every launch. An automatic upload
         // would send it each time and could put the returned link on the clipboard.
-        if delivery == .ordinary, after.uploads { uploadKept?(entry) }
-        // Launch recovery never overwrites the clipboard. With no saved copy or retained History,
-        // keep the draft until this card is saved or explicitly dismissed, even across another quit.
-        let needsRecovery = settings.historyRetention == .never && saved?.url == nil
-            && (delivery == .quiet || (wantsCopy && !copied) || (saved?.failure != nil && !after.showsQuickAccess))
-        if needsRecovery, onRecordingSaveRecovery == nil { return false }
+        let normal = delivery == .ordinary && fallbackOriginal == nil
+        let generation = uploadPermit?.consume()
+        var requestsUpload = false
+        if normal {
+            rememberOrdinarySource(entry, stamp: stamp)
+            if let generation, after.uploads, let uploadKept {
+                let authorized = uploadAuthorization(generation, entry: entry, stamp: stamp)
+                if authorized() {
+                    requestsUpload = true
+                    uploadKept(entry, copyVersion, authorized)
+                }
+            }
+        }
+        // A request is not a receipt. Keep the original draft and the exact
+        // delivered revision while a hidden upload is its only destination.
+        let uploading = requestsUpload && (files.uploadStarted?(entry.id) ?? true)
+        let unsaved = settings.historyRetention == .never && item.validatedSavedURL == nil
+        let waitingForUpload = unsaved && uploading && !after.showsQuickAccess && saved == nil && (!wantsCopy || copied)
+        let outputFailed = (wantsCopy && !copied) || saved != nil ||
+            ((uploadPermit != nil || after.uploads) && !uploading)
+        let needsRecovery = unsaved && !waitingForUpload && (!normal || after.showsQuickAccess || outputFailed)
+        if (needsRecovery || waitingForUpload), onRecordingSaveRecovery == nil { return false }
         if let draft {
             pendingRecoveries[entry.id] = draft
+            if (needsRecovery || waitingForUpload), draft.info?.keptHistoryID == nil, let stamp = RegularFileStamp(draft.movieURL) {
+                recoveryVersions[entry.id] = (entry.effectiveContentRevision, stamp)
+            }
+        }
+        if waitingForUpload {
+            let release = acquireDeliveryLease?(entry.id)
+            files.watchRecordingUpload(entry, hasRecoverableDraft: { [weak self] in
+                self?.hasRecoveryDraft(entry.id) == true
+            }) { [weak self, item] recover in
+                defer { release?() }
+                guard let self else { return }
+                if recover {
+                    // Hand off to a card before releasing the lease. Never offer
+                    // a replacement file under the recording's original name.
+                    guard RegularFileStamp(url) == stamp else { return }
+                    onRecordingSaveRecovery?(item)
+                } else {
+                    recoveryFinished(entry.id)
+                }
+            }
         }
         let show = needsRecovery ? onRecordingSaveRecovery : onRecorded
         show?(item)
-        if !needsRecovery, draft != nil { recoveryFinished(entry.id) }
+        if !needsRecovery, !waitingForUpload, draft != nil { recoveryFinished(entry.id) }
+        if let fallbackOriginal { offerOriginal(entry, stamp: fallbackOriginal, saved: item.validatedSavedURL) }
         if let failure = saved?.failure { saveFailed?(failure, entry.id) }
         return true
     }
 
+    /// A file reference on the clipboard is not a restorable recording. Only
+    /// an untouched, independently recoverable draft can stand in for this copy.
+    func hasRecoveryDraft(_ id: UUID) -> Bool {
+        guard let expected = recoveryVersions[id], let draft = pendingRecoveries[id],
+              draft.info?.keptHistoryID == nil, history.item(id: id)?.effectiveContentRevision == expected.revision
+        else { return false }
+        return RegularFileStamp(draft.movieURL) == expected.movie
+    }
+
     func recoveryFinished(_ id: UUID) {
+        recoveryVersions.removeValue(forKey: id)
+        effectNotices.dismiss(id)
         if let draft = pendingRecoveries.removeValue(forKey: id) { drafts.remove(draft) }
         recoveryLeases.removeValue(forKey: id)?()
     }
@@ -519,6 +574,7 @@ extension RecordingCoordinator {
         )
         controller.currentHistoryRetention = { [settings] in settings.historyRetention != .never }
         controller.copyRecording = { [weak self] in self?.files.copyRecording(fileAt: $0) ?? false }
+        controller.onExportFailed = { [weak self] in self?.studioFirstDeliveries[id] = nil }
         controller.onDiscard = { [weak self] in
             guard let self else { return }
             studioDeliveries[id]?.cancel()
@@ -529,6 +585,7 @@ extension RecordingCoordinator {
         }
         controller.onSaved = { [weak self] destination, isCurrent in self?.onSaved?(id, destination, isCurrent) }
         controller.onClose = { [weak self] in
+            self?.studioFirstDeliveries[id] = nil
             self?.studioWindows[id] = nil
             self?.releaseWindowIfClosed(id)
             MemoryRelief.returnFreedPages()
@@ -546,11 +603,18 @@ extension RecordingCoordinator {
             copy: { [weak self] url in self?.files.copy(fileAt: url) },
             save: { [weak self] url in self?.saveCopy(of: url) },
             progress: { [weak self] fraction in self?.showStudioExport(fraction) },
-            makeGIF: { [weak self] movie, progress in
-                guard let self, let entry = history.item(id: id) else { throw CocoaError(.userCancelled) }
+            prepareGIF: { [weak self] in
+                guard let self, let entry = history.item(id: id),
+                      let stamp = RegularFileStamp(history.fileURL(for: entry)) else { return nil }
+                let upload = makeUploadPermit()
+                let clipboard = files.pasteboard.changeCount
                 // As large as things were on screen, as a GIF recorded is: the movie is filmed at the recording's pixels.
                 let options = GIFMaker.Options(framesPerSecond: settings.recordingGIFFrameRate, scale: 1 / max(entry.pixelsPerPoint ?? 1, 1))
-                try await keepGIF(of: movie, as: options, madeFrom: entry, displayID: studioDisplays[id], progress: progress)
+                return { [weak self] movie, stillReviewed, progress in
+                    guard let self, RegularFileStamp(history.fileURL(for: entry)) == stamp else { throw CancellationError() }
+                    try await keepGIF(of: movie, as: options, madeFrom: entry, displayID: studioDisplays[id],
+                                      uploadPermit: upload, clipboard: clipboard, stillReviewed: stillReviewed, progress: progress)
+                }
             }
         )
     }
@@ -564,7 +628,9 @@ extension RecordingCoordinator {
             throw CocoaError(.userCancelled)
         }
         guard !project.requiresRedactionReview else { throw CocoaError(.userCancelled) }
-        var first = !history.hasStudioMovie(entry)
+        let delivery = studioFirstDeliveries.removeValue(forKey: id)
+        let authorized = delivery?.revision == entry.effectiveContentRevision
+        var first = authorized && !history.hasStudioMovie(entry)
         #if DEBUG
         // The demo's movie brings no card, and so nothing on the clipboard and no saved copy.
         if id == debugStudioDemoID { first = false }
@@ -574,9 +640,12 @@ extension RecordingCoordinator {
             project: try JSONEncoder().encode(project)
         )
         let releaseDelivery = first ? acquireDeliveryLease?(id) : nil
+        effectNotices.dismiss(id)
         Log.recording.notice("Kept a Studio movie: \(movie.duration, format: .fixed(precision: 2), privacy: .public) s, \(movie.pixelWidth, privacy: .public)x\(movie.pixelHeight, privacy: .public), \(movie.byteCount, privacy: .public) bytes")
         if first {
             let displayID = studioDisplays[id] ?? displays.layout.pointerDisplay?.id ?? 0
+            let document = studioWindows[id]?.studio
+            let stamp = RegularFileStamp(history.fileURL(for: updated))
             finishing += 1
             studioDeliveries[id] = Task {
                 defer {
@@ -585,7 +654,10 @@ extension RecordingCoordinator {
                     releaseDelivery?()
                     finished()
                 }
-                await present(updated, displayID: displayID)
+                await present(updated, displayID: displayID, uploadPermit: delivery?.upload, clipboard: delivery?.clipboard) {
+                    document?.project == project && document?.hasUnexportedChanges == false
+                        && stamp != nil && RegularFileStamp(history.fileURL(for: updated)) == stamp
+                }
             }
         } else {
             onChanged?(updated)
@@ -764,24 +836,46 @@ extension RecordingCoordinator {
         let options = GIFMaker.Options(
             framesPerSecond: gifFrameRate, scale: gifScale, timeRange: edit.timeRange, adjustments: edit.adjustments
         )
-        try await keepGIF(of: history.fileURL(for: entry), as: options, madeFrom: entry, progress: progress)
+        try await keepGIF(of: history.fileURL(for: entry), as: options, madeFrom: entry, uploadPermit: makeUploadPermit(), progress: progress)
     }
 
     /// Makes a GIF of `movie` with `options` and keeps it as a recording of its own beside `entry`, the recording it was
     /// made from, with a card on `displayID` (the pointer's display when nil).
-    private func keepGIF(
+    func keepGIF(
         of movie: URL, as options: GIFMaker.Options, madeFrom entry: HistoryItem, displayID: CGDirectDisplayID? = nil,
+        uploadPermit: RecordingUploadPermit?, clipboard: Int? = nil, stillReviewed: (@MainActor () -> Bool)? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
+        let clipboard = clipboard ?? files.pasteboard.changeCount
+        let original = history.fileURL(for: entry)
+        let hadProject = history.hasStudioProject(entry)
+        let temporary = movie.standardizedFileURL != original.standardizedFileURL
+        guard let originalStamp = RegularFileStamp(original), let inputStamp = RegularFileStamp(movie) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        func currentDelivery() -> Delivery? {
+            guard !Task.isCancelled, let active = history.item(forFileAt: original), active.id == entry.id,
+                  active.effectiveContentRevision == entry.effectiveContentRevision,
+                  RegularFileStamp(original) == originalStamp, RegularFileStamp(movie) == inputStamp,
+                  history.hasStudioProject(active) == hadProject, stillReviewed?() ?? !temporary else { return nil }
+            return derivativeDelivery(of: active, reviewedTemporary: temporary)
+        }
+        guard let delivery = currentDelivery() else { throw CancellationError() }
         let destination = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).gif")
         do {
-            try Task.checkCancellation()
-            let gif = try await GIFMaker.make(from: movie, to: destination, options: options, progress: progress)
-            // Cancelled as it was finished: nothing is kept.
-            try Task.checkCancellation()
+            let gif = try await renderGIF(movie, destination, options, progress)
+            guard currentDelivery() == delivery else { throw CancellationError() }
+            // Finish all asynchronous reads before publication. No clipboard,
+            // History, Save, card or upload can start on a superseded review.
+            let thumbnail = await HistoryStore.thumbnail(of: gif.url, maxPixels: QuickAccessItem.thumbnailPixels) ?? Self.blankThumbnail
+            guard currentDelivery() == delivery else { throw CancellationError() }
             let displayID = displayID ?? displays.layout.pointerDisplay?.id ?? 0
             let file = KeptFile(url: gif.url, pixelWidth: gif.pixelWidth, pixelHeight: gif.pixelHeight, duration: gif.duration, byteCount: gif.byteCount)
-            let made = try await deliver(file, startedAt: entry.createdAt, appName: entry.appName, pixelsPerPoint: entry.pixelsPerPoint, displayID: displayID)
+            let made = try await deliver(
+                file, startedAt: entry.createdAt, appName: entry.appName, pixelsPerPoint: entry.pixelsPerPoint, displayID: displayID,
+                delivery: delivery,
+                uploadPermit: uploadPermit, preparedThumbnail: thumbnail, clipboard: clipboard
+            )
             Log.recording.notice("Made a GIF of a recording: \(gif.frameCount, privacy: .public) frames, \(gif.pixelWidth, privacy: .public)x\(gif.pixelHeight, privacy: .public), \(gif.byteCount, privacy: .public) bytes as \(made.fileName, privacy: .private)")
         } catch {
             try? FileManager.default.removeItem(at: destination)

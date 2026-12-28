@@ -43,6 +43,16 @@ public struct HistoryActions {
     public var moveToTrash: (HistoryItem) throws -> Void
     /// Erases the capture only when the original command specified permanent deletion.
     public var deleteImmediately: ((HistoryItem) throws -> Void)?
+    /// Real History stores revalidate the exact file under their mutation lock.
+    public var removeChecked: ((HistoryItem, _ immediately: Bool, RegularFileStamp) throws -> Void)?
+
+    func removal(immediately: Bool, expectedPrimary: RegularFileStamp?) -> (HistoryItem) throws -> Void {
+        guard let removeChecked else { return immediately ? deleteImmediately ?? moveToTrash : moveToTrash }
+        return { item in
+            guard let expectedPrimary else { throw CocoaError(.fileReadNoSuchFile) }
+            try removeChecked(item, immediately, expectedPrimary)
+        }
+    }
     public var isBeingEdited: (HistoryItem) -> Bool = { _ in false }
     /// The file to hand to another app when a capture is dragged out or shared: the capture's own, or a copy in the format
     /// Settings choose; nil when that copy could not be made, which the app says, and then nothing goes. Left out, the
@@ -53,6 +63,7 @@ public struct HistoryActions {
     public var filesToHandOver: (([HistoryItem]) async -> [URL]?)?
     /// Uploading, for a person who set up a destination. Left as it is, the window offers none of it.
     public var sharing = Sharing()
+    public var undo: CaptureUndoController?
 
     public struct Sharing {
         /// What the menu offers; read each time a menu opens, so a destination added or removed shows at once.
@@ -62,6 +73,8 @@ public struct HistoryActions {
         /// Whether the capture is being uploaded now.
         public var isUploading: (HistoryItem) -> Bool = { _ in false }
         public var uploadCenter: UploadCenter?
+        public var current: ((HistoryItem) -> CardUpload?)?
+        public var canRetry: ((HistoryItem) -> Bool)?
         public var retry: ((HistoryItem) -> Void)?
         public var cancel: (HistoryItem) -> Void = { _ in }
         /// Whether an earlier upload of the capture left a link that still works.

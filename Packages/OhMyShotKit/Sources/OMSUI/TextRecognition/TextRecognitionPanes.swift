@@ -653,6 +653,7 @@ struct TranslationPane: View {
     @Bindable var model: TextRecognitionModel
 
     var body: some View {
+        let request = model.downloadRequestID
         VStack(spacing: 0) {
             if model.translationFailed {
                 PanelPlaceholder(
@@ -669,15 +670,22 @@ struct TranslationPane: View {
                         text: translation.text, translated: translation.translated,
                         language: Translator.identifier(of: translation.outcome.target), wrapsText: model.wrapsText
                     )
+                    if translation.overlayUnavailable {
+                        SettingsWarning(Text(verbatim: TranslationProblem.rendering.message))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(8)
+                    }
                     TranslationStatus(model: model)
                 } else if let language = translation.outcome.needsDownload.first {
                     // The pair is what is missing; the system's sheet names the languages it downloads.
                     PanelPlaceholder(
                         symbol: "arrow.down.circle",
                         title: Text("Translating into \(Translator.name(of: translation.outcome.target)) needs a download", bundle: .module),
-                        message: Text("The download lets this Mac translate offline. If a translation service is selected, OhMyShot tries it first, including when you retry.", bundle: .module)
+                        message: Text("After the download, this Mac translates the current text offline. New translations use the service selected in Settings.", bundle: .module)
                     ) {
-                        Button { model.requestDownload(language) } label: { Text("Download…", bundle: .module) }
+                        Button { model.requestDownload(language) } label: {
+                            Text(verbatim: TranslationLanguagePair(source: language, target: translation.outcome.target).title)
+                        }
                             .padding(.top, 6)
                     }
                 } else {
@@ -698,7 +706,7 @@ struct TranslationPane: View {
         }
         // The system's sheet for a download, asked for by a Download button in this window.
         .translationTask(model.download) { session in
-            await model.prepare(session)
+            await model.prepare(session, request: request)
         }
     }
 

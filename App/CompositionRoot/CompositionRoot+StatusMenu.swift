@@ -52,7 +52,8 @@ extension CompositionRoot {
                 currentTitle: { [weak self] in
                     self?.captures.isSelfTimerRunning == true ? String(localized: "Cancel Self-Timer") : String(localized: "Self-Timer")
                 },
-                isActiveStatus: { [weak self] in self?.captures.isSelfTimerRunning == true }
+                isActiveStatus: { [weak self] in self?.captures.isSelfTimerRunning == true },
+                activeRequestID: { [weak self] in self?.captures.selfTimerRequestID }
             ) { [weak self] in
                 self?.handle(.selfTimer, from: .menu)
             },
@@ -61,7 +62,8 @@ extension CompositionRoot {
                 systemImage: "arrow.up.and.down.text.horizontal",
                 shortcut: .scrollingCapture,
                 currentTitle: { [weak self] in self?.scrolling.menuTitle ?? String(localized: "Scrolling Capture") },
-                isActiveStatus: { [weak self] in self?.scrolling.isCapturing == true }
+                isActiveStatus: { [weak self] in self?.scrolling.isCapturing == true },
+                activeRequestID: { [weak self] in self?.scrolling.activeRequestID }
             ) { [weak self] in
                 self?.handle(.scrollingCapture, from: .menu)
             },
@@ -69,7 +71,8 @@ extension CompositionRoot {
                 title: String(localized: "Cancel Scrolling Capture"),
                 systemImage: "xmark.circle",
                 currentTitle: { [weak self] in self?.scrolling.cancelMenuTitle ?? String(localized: "Cancel Scrolling Capture") },
-                isHidden: { [weak self] in self?.scrolling.isCapturing != true }
+                isHidden: { [weak self] in self?.scrolling.isCapturing != true },
+                activeRequestID: { [weak self] in self?.scrolling.activeRequestID }
             ) { [weak self] in
                 self?.scrolling.requestCancel()
             },
@@ -192,7 +195,7 @@ extension CompositionRoot {
                         title: String(localized: "Close All Pins"),
                         isEnabled: { [weak self] in !(self?.pins.isEmpty ?? true) }
                     ) { [weak self] in
-                        self?.pins.closeAll()
+                        self?.pins.requestCloseAll()
                     },
                 ]
             },
@@ -235,6 +238,19 @@ extension CompositionRoot {
                 },
             ],
             priorityEntries: [
+                .init(
+                    title: String(localized: "Unsaved Screenshots…"), systemImage: "photo.badge.exclamationmark",
+                    isHidden: { [weak self] in self?.files.recovery.hasPending != true }
+                ) { [weak self] in self?.files.recovery.showPending() },
+                .init(
+                    title: String(localized: "Undo Capture Deletion"), systemImage: "arrow.uturn.backward",
+                    isHidden: { [weak self] in self?.captureUndo.canUndo != true }
+                ) { [weak self] in _ = self?.captureUndo.undoLast() },
+                .init(
+                    id: "liveTranslationControls", title: String(localized: "Live Translate Controls"), systemImage: "slider.horizontal.3",
+                    isHidden: { [weak self] in self?.isLiveTranslationActive != true || self?.liveTranslation.canShowControls != true },
+                    children: { [weak self] in self?.liveTranslation.controlEntries() ?? [] }
+                ),
                 .init(title: String(localized: "Check for Updates…"), systemImage: "arrow.down.circle.fill",
                       isEnabled: { [weak self] in self?.updates?.status.canCheck ?? false },
                       currentTitle: { [weak self] in self?.updates?.menuTitle ?? "" },
@@ -306,7 +322,7 @@ extension CompositionRoot {
         }
     }
 
-    private func customShortcutsEntry() -> StatusItemController.Entry {
+    func customShortcutsEntry() -> StatusItemController.Entry {
         .init(
             id: "customShortcuts",
             title: String(localized: "Custom Shortcuts"),
@@ -314,20 +330,41 @@ extension CompositionRoot {
             isHidden: { [weak self] in self?.customShortcuts.shortcuts.isEmpty != false }
         ) { [weak self] in
             guard let self else { return [] }
-            return self.customShortcuts.shortcuts.map { preset in
-                StatusItemController.Entry(
-                    title: preset.displayTitle,
-                    systemImage: preset.mode.symbolName,
-                    shortcutName: preset.keyboardShortcutName,
-                    isEnabled: { [weak self] in
-                        guard let self else { return false }
-                        let canUpload = uploads.canUpload
-                        return canUpload || !preset.resolved(with: settings, hasUploadDestination: canUpload).explicitlyUploads
-                    }
-                ) { [weak self] in
-                    self?.handleCustomShortcut(id: preset.id, from: .menu)
-                }
-            }
+            return customShortcuts.shortcuts.map { customShortcutEntry($0) }
+        }
+    }
+
+    private func activeRequest(for mode: CustomCaptureShortcut.Mode) -> (id: UUID, action: String)? {
+        switch mode {
+        case .scrolling:
+            scrolling.activeRequestID.map { ($0, scrolling.menuTitle) }
+        case .selfTimer:
+            captures.selfTimerRequestID.map { ($0, String(localized: "Cancel Self-Timer")) }
+        default:
+            nil
+        }
+    }
+
+    /// A submenu is built once per opening. Hold the requested action and the
+    /// preset together through native menu tracking and deferred dispatch.
+    private func customShortcutEntry(_ preset: CustomCaptureShortcut) -> StatusItemController.Entry {
+        let request = activeRequest(for: preset.mode)
+        let isEnabled = { [weak self] in
+            guard let self, customShortcuts.shortcut(id: preset.id) == preset,
+                  activeRequest(for: preset.mode)?.id == request?.id else { return false }
+            if request != nil { return true }
+            let canUpload = uploads.canUpload
+            return canUpload || !preset.resolved(with: settings, hasUploadDestination: canUpload).explicitlyUploads
+        }
+        return .init(
+            title: request?.action ?? preset.displayTitle,
+            systemImage: preset.mode.symbolName,
+            shortcutName: preset.keyboardShortcutName,
+            isEnabled: isEnabled,
+            currentDetail: { request == nil ? nil : preset.displayTitle }
+        ) { [weak self] in
+            guard isEnabled() else { return }
+            self?.handleCustomShortcut(id: preset.id, from: .menu)
         }
     }
 

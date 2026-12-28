@@ -5,12 +5,20 @@ import OMSDesign
 /// Measure's letters and menu: F captures what the ruler measures and P pins it to the screen; a right-click opens a menu
 /// that pins it, or one of its lines alone, and clears every pinned measurement.
 extension OverlayView {
+    func canUseMeasurement() -> Bool {
+        guard let measure else { return false }
+        if let hint = measure.pendingHint { VoiceOver.announce(hint, from: self) }
+        return measure.isReadyForOutput
+    }
+
     /// F captures what the ruler measures, its lines and readings in the picture, and P pins it: Measure's letters, taken
     /// without ⌘, ⌃ or ⌥. False for any other key, and for P where Measure pins nothing.
     func handleMeasureKey(_ character: String?) -> Bool {
         switch character {
         case "f":
-            if let imprint = measure?.imprint { delegate?.overlayView(self, didCaptureMeasurement: imprint.measurement, of: imprint.frame) }
+            if canUseMeasurement(), let imprint = measure?.imprint {
+                delegate?.overlayView(self, didCaptureMeasurement: imprint.measurement, of: imprint.frame)
+            }
             return true
         case "p":
             return pinMeasurement(.all)
@@ -36,7 +44,7 @@ extension OverlayView {
     @discardableResult
     func pinMeasurement(_ part: RulerPart) -> Bool {
         guard let measure, delegate?.pinnedMeasurements(for: self) != nil else { return false }
-        guard let marks = measure.pinnable(part) else { return true }
+        guard canUseMeasurement(), let marks = measure.pinnable(part) else { return true }
         delegate?.overlayView(self, didPin: marks)
         if let said = measure.flashPinned(part) { VoiceOver.announce(said, from: self) }
         return true

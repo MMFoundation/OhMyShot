@@ -1,4 +1,6 @@
+import AVFoundation
 import CoreGraphics
+import Foundation
 import OMSCore
 @testable import OMSUI
 import Testing
@@ -6,6 +8,46 @@ import Testing
 /// The camera menu's Position and the bubble's VoiceOver actions put the bubble 24 points in from a corner.
 @MainActor
 struct CameraBubbleCornerTests {
+    @Test func automaticDeliveryNeedsTheRequestedRunningCamera() {
+        #expect(CameraBubble.matchesCamera("", running: true, connectedID: "A"))
+        #expect(CameraBubble.matchesCamera("A", running: true, connectedID: "A"))
+        #expect(!CameraBubble.matchesCamera("B", running: true, connectedID: "A"))
+        #expect(!CameraBubble.matchesCamera("", running: true, connectedID: nil))
+        #expect(!CameraBubble.matchesCamera("A", running: false, connectedID: "A"))
+    }
+
+    @Test func aStoppedCameraStaysInterruptedEvenIfTheSessionRestarts() {
+        let center = NotificationCenter()
+        let device = NSObject(), session = NSObject()
+        let watch = RecordingCameraWatch(session: session, device: device, center: center)
+        center.post(name: AVCaptureDevice.wasDisconnectedNotification, object: NSObject())
+        center.post(name: AVCaptureSession.runtimeErrorNotification, object: NSObject())
+        #expect(!watch.hadInterruption)
+        center.post(name: AVCaptureSession.didStopRunningNotification, object: session)
+        center.post(name: AVCaptureSession.didStartRunningNotification, object: session)
+        #expect(watch.hadInterruption)
+        let next = RecordingCameraWatch(session: session, device: device, center: center)
+        #expect(!next.hadInterruption)
+        center.post(name: AVCaptureDevice.wasDisconnectedNotification, object: device)
+        center.post(name: AVCaptureDevice.wasConnectedNotification, object: device)
+        #expect(next.hadInterruption)
+    }
+
+    @Test(arguments: [true, false])
+    func onlyCameraLossExtendingBeyondPauseAffectsTheTake(recovers: Bool) {
+        let center = NotificationCenter()
+        let device = NSObject(), session = NSObject()
+        let watch = RecordingCameraWatch(session: session, device: device, center: center)
+        watch.setPaused(true)
+        center.post(name: AVCaptureSession.wasInterruptedNotification, object: session)
+        center.post(name: AVCaptureDevice.wasDisconnectedNotification, object: device)
+        center.post(name: AVCaptureSession.interruptionEndedNotification, object: session)
+        if recovers { center.post(name: AVCaptureDevice.wasConnectedNotification, object: device) }
+        #expect(!watch.hadInterruption)
+        watch.setPaused(false)
+        #expect(watch.hadInterruption == !recovers)
+    }
+
     private let area = CGRect(x: 100, y: 50, width: 1000, height: 600)
 
     @Test func eachCornerIs24PointsIn() {

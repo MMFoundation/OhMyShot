@@ -35,7 +35,7 @@ extension AnnotationCanvasView {
     /// Whether the redaction tool's open suggestions should be shown: while Redact is in hand, or while
     /// a redaction mark is selected so the remaining suggestions stay visible beside it.
     var showsRedactionSuggestions: Bool {
-        session.tool == .redact || session.currentKind == .redact
+        session.offersRedactionSuggestions
     }
 
     private func redactionSuggestionsChanged() {

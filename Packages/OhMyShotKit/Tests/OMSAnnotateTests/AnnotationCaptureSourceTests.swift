@@ -151,6 +151,25 @@ struct AnnotationCaptureSourceTests {
         #expect(try await loaded.itemForEditing(item, in: history) == item)
     }
 
+    @Test func openingAnEditablePairRejectsAReplacementWhileTheOriginalLoads() async throws {
+        let fixture = try Fixture()
+        let history = fixture.history
+        defer { try? FileManager.default.removeItem(at: history.directory) }
+        let item = try #require(history.item(id: fixture.item.id))
+        let opening = try HistoryImageBatch([item], store: history)
+        let loaded = try #require(await AnnotationCaptureSource.load(item, from: history))
+        let (same, file) = try await loaded.fileForEditing(item, in: history, original: opening)
+        #expect(same == item && loaded.document == fixture.document)
+        try file.validate()
+        let unmasked = try Data(contentsOf: history.originalURL(for: item))
+        try unmasked.write(to: history.fileURL(for: item), options: .atomic)
+        #expect(throws: HistoryImageBatch.Failure.changed) { try file.validate() }
+        await #expect(throws: HistoryImageBatch.Failure.changed) {
+            _ = try await loaded.fileForEditing(item, in: history, original: opening)
+        }
+        #expect(try Data(contentsOf: history.fileURL(for: item)) == unmasked)
+    }
+
     @Test func missingBothMarksAndRenditionNeverOpensTheOriginal() async throws {
         let fixture = try Fixture(), history = fixture.history, item = fixture.item
         defer { try? FileManager.default.removeItem(at: history.directory) }

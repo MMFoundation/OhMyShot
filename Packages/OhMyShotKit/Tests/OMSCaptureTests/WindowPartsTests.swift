@@ -154,6 +154,45 @@ struct WindowPartsTests {
 
 #if DEBUG
 extension WindowPartsTests: OverlayControllerTestSupport {
+    @Test(arguments: [CGFloat(8), 15, 16], ["plainClick", "plainReturn", "allClick", "allReturn"])
+    func windowWheelOnlyOffersPartsTheCurrentSetupCanAccept(side: CGFloat, route: String) async throws {
+        let controller = try makeController()
+        defer { controller.cancel() }
+        controller.freezesScreen = false
+        let offset = Self.displayA.frame.minX
+        let target = window.with(frame: window.frame.offsetBy(dx: offset, dy: 0))
+        controller.injectHoverWindows([target])
+        let child = WindowElement(frame: CGRect(x: offset + 176, y: 291, width: side, height: 22), name: "icon")
+        let parent = WindowElement(frame: chain[0].frame.offsetBy(dx: offset, dy: 0), name: "button")
+        let all = route.hasPrefix("all")
+        var result: OverlayController.Outcome?
+        controller.begin(mode: .window, options: .init(allInOne: all ? .init() : nil)) { result = $0 }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        let point = CGPoint(x: 180, y: 300)
+        controller.overlayView(view, didMovePointerTo: view.global(point))
+        try #require(view.hoveredWindow == target)
+        view.canReadElements = { true }
+        view.readElements = { _, _, _, _ in [child, parent] }
+        let step = try inward()
+        view.scrollWheel(with: try notch(step))
+        await view.elementLookup?.value
+        try #require(view.pickedElement == parent)
+        view.scrollWheel(with: try notch(step))
+        let expected = all && side < 16 ? parent : child
+        #expect(view.pickedElement == expected)
+        if route.hasSuffix("Click") {
+            view.mouseDown(with: try overlayMouseEvent(.leftMouseDown, at: point))
+            view.mouseUp(with: try overlayMouseEvent(.leftMouseUp, at: point))
+        } else {
+            view.keyDown(with: try key("\r", code: 36))
+        }
+        if all {
+            #expect(controller.allInOneSetup?.area == expected.frame && controller.isActive)
+        } else {
+            #expect(result?.takenArea == child.frame && !controller.isActive)
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func scrollingUsesAndValidatesTheWindowAtMouseDown(delayedAlpha: Bool, closed: Bool) async throws {
         let controller = try makeController()

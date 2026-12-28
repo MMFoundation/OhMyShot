@@ -68,6 +68,12 @@ public final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffe
         }
     }
 
+    public func requestStop(at time: CMTime) {
+        queue.async { [writer] in
+            writer.assumeIsolated { $0.stopAcceptingSamples(at: time) }
+        }
+    }
+
     /// Ends the movie at `time` (host clock) and closes it. Throws `RecordingWriter.WriterError.noFrames`
     /// when the camera sent nothing; the file is then gone.
     public func finish(at time: CMTime) async throws -> RecordingWriter.Statistics {

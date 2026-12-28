@@ -125,12 +125,18 @@ struct ReplayResilienceTests {
         let ring = try ReplayRingBuffer(format: .choose(width: 320, height: 240, framesPerSecond: 30), maxDuration: 15)
         defer { ring.close() }
         ring.appendAudio(TestMedia.audio(at: 0, channels: 1), to: .microphone)
-        ring.isMicrophoneMuted = true
+        let bytes = ring.stats().estimatedBytes
+        ring.setMicrophoneMuted(true, at: TestMedia.time(0.5))
         ring.appendAudio(TestMedia.audio(at: 1, channels: 1), to: .microphone)
         #expect(ring.takeMicrophoneLevel() == 0)
-        ring.isMicrophoneMuted = false
+        ring.setMicrophoneMuted(false, at: TestMedia.time(2))
+        // These packets arrived late. The second one crosses the click.
+        ring.appendAudio(TestMedia.audio(at: 1.5, channels: 1), to: .microphone)
+        ring.appendAudio(TestMedia.audio(at: 1.99, channels: 1), to: .microphone)
         #expect(ring.takeMicrophoneLevel() == 0)
+        #expect(ring.stats().estimatedBytes == bytes)
         ring.appendAudio(TestMedia.audio(at: 2, channels: 1), to: .microphone)
+        #expect(ring.stats().estimatedBytes > bytes)
         #expect(ring.takeMicrophoneLevel() > 0)
         #expect(ring.takeMicrophoneLevel() == 0)
     }

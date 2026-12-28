@@ -3,6 +3,7 @@ import CoreServices
 import Foundation
 import OMSAnnotate
 import OMSCore
+import OMSUI
 import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -72,16 +73,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || (requester.map { $0.hasPrefix("com.apple.systempreferences") || $0.hasPrefix("com.apple.settings.") } ?? false)
         func cancelQuit() {
             Relauncher.isRelaunchRequested = false
-            root?.replay?.resumeAfterCancelledQuit()
+            root?.cancelCaptureQuit()
             decidingQuit = false
             sender.reply(toApplicationShouldTerminate: false)
         }
         let quit = { [self] (mayQuit: Bool) in
-            guard mayQuit, root?.captures.hasInPlaceWork != true, root?.annotations.isEditing != true else { return cancelQuit() }
+            guard mayQuit, root?.hasUnreviewedCaptureLoss != true else { return cancelQuit() }
             guard reopens else { return sender.reply(toApplicationShouldTerminate: true) }
-            Relauncher.startNewCopy { started in
+            Relauncher.startNewCopy { [self] started in
                 Relauncher.isRelaunchRequested = false
-                guard !started else { return sender.reply(toApplicationShouldTerminate: true) }
+                if started {
+                    guard root?.hasUnreviewedCaptureLoss != true else { return cancelQuit() }
+                    return sender.reply(toApplicationShouldTerminate: true)
+                }
                 cancelQuit()
                 let alert = NSAlert()
                 alert.messageText = String(localized: "Couldn’t reopen OhMyShot")
@@ -94,9 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A pending history lookup must not open an editor after the quit gate has checked for one.
             root.cancelLatestAnnotation()
             let closeEditors: (() async -> Bool)?
-            if root.captures.hasInPlaceWork || root.annotations.isEditing {
+            if root.captures.hasInPlaceWork || root.captures.hasPendingManualWork || root.annotations.isEditing {
                 closeEditors = {
                     guard await root.captures.finishInPlaceBeforeQuitting() else { return false }
+                    await root.captures.waitForManualDeliveries()
                     return await root.annotations.closeBeforeQuitting()
                 }
             } else {
@@ -131,6 +136,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Whether deleting a capture erases it rather than moving it to the Trash, for the File menu's name for ⌘⌫.
     var deletesCapturesImmediately: Bool { root?.settings.deletesCapturesImmediately ?? false }
+
+    static func editingProject(in window: NSWindow?) -> Bool {
+        let editor = (window?.sheetParent ?? window)?.windowController as? AnnotationEditorWindowController
+        return editor?.confirmsSaveOnClose == true
+    }
+
+    var hasUnsavedScreenshots: Bool { root?.files.recovery.hasPending == true }
+    var canUndoCaptureDeletion: Bool { root?.captureUndo.canUndo == true }
+
+    @objc func showUnsavedScreenshots(_ sender: Any?) {
+        root?.files.recovery.showPending()
+    }
+
+    @objc func undoCaptureDeletion(_ sender: Any?) {
+        _ = root?.captureUndo.undoLast()
+    }
 
     @objc func showAbout(_ sender: Any?) {
         root?.showSettings(.about)

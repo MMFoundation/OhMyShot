@@ -170,6 +170,45 @@ struct EditorShortcutKeysTests {
         #expect(copies == 1)
     }
 
+    @Test(arguments: [false, true])
+    func legacyBackgroundShortcutHasOneOwnerAndPreservesTheWindowBinding(hasPreset: Bool) throws {
+        let defaults = scratch.make()
+        let action = EditorKey("b", modifiers: [.shift, .command])
+        EditorShortcuts(defaults: defaults).setKey(action, for: .pen)
+        let shortcuts = EditorShortcuts(defaults: defaults)
+        let event = try key("B", keyCode: 11, modifiers: [.command, .shift, .capsLock])
+        let (canvas, session, editor) = try makeEditorCanvas(defaults: defaults, shortcuts: shortcuts)
+        defer { editor.close() }
+        #expect(editor.performKeyEquivalent(with: event) && session.tool == .pen)
+        let overlay = InPlaceAnnotationView(
+            frame: try whiteCapture(), scale: 1, size: CGSize(width: 400, height: 200),
+            selection: CGRect(x: 40, y: 10, width: 200, height: 50),
+            actions: .init(copy: { _ in }, save: { _ in }, openInEditor: { _ in }, cancel: {}),
+            toolPreferences: EditorToolPreferences(defaults: scratch.make()),
+            areaBackground: hasPreset ? BackdropPresets.roundedShadow : nil
+        )
+        overlay.toolbar.shortcuts = shortcuts
+        overlay.canvas.shortcuts = shortcuts
+        let window = mountInPlace(overlay)
+        defer { window.close() }
+        overlay.begin()
+        #expect(tags(overlay.toolbar)["Pen"] == (hasPreset ? "Pen" : "Pen (⇧⌘B)"))
+        #expect(window.performKeyEquivalent(with: event))
+        #expect(overlay.toolbar.appliesBackground == !hasPreset)
+        #expect(overlay.session.tool == (hasPreset ? .select : .pen))
+        #expect(shortcuts.key(for: .pen) == action)
+        // Neither the legacy binding nor the background toggle interrupts typing in either editor.
+        for view in [canvas, overlay.canvas] {
+            view.session.tool = .text
+            view.placeText(at: CGPoint(x: 100, y: 40), settings: view.session.settings(for: .text))
+            try #require(view.isEditingText)
+            _ = view.window?.performKeyEquivalent(with: event)
+            #expect(view.isEditingText && view.session.tool == .text)
+            view.endEditing()
+        }
+        #expect(overlay.toolbar.appliesBackground == !hasPreset)
+    }
+
     /// Space given to an action does it once Space is pressed and let go, once, never on its repeats while it is held.
     /// Held for a drag it still pans the picture, and letting go then does nothing; nor after a click without a move,
     /// another key, a modifier, or the window losing the keys while it was held, nor when it was down before the canvas had
@@ -376,5 +415,7 @@ struct EditorShortcutKeysTests {
         #expect(EditorView.copyWithoutClosingTitle(copyKey: nil) == "Copy Without Closing")
         #expect(EditorView.saveActionHelp(saveKey: EditorShortcut.save.defaultKey) == "Save a Copy (⌘S)")
         #expect(EditorView.saveActionHelp(saveKey: nil) == "Save a Copy")
+        #expect(EditorView.exportActionHelp(saveKey: EditorKey("j", modifiers: .control)) == "Export Image (⌃J)")
+        #expect(EditorView.exportActionHelp(saveKey: nil) == "Export Image")
     }
 }

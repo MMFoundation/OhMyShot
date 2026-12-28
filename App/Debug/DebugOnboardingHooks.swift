@@ -123,6 +123,7 @@ struct DebugOnboardingHooks {
         settings.showQuickAccess = false
         settings.historyRetention = .never
         settings.playSounds = false
+        settings.uploadAfterCapture = true
         let history = HistoryStore(directory: folder)
         let displays = DisplayTopology()
         let capturer = ScreenCapturer(content: ShareableContentCache())
@@ -137,15 +138,16 @@ struct DebugOnboardingHooks {
         defer { overlay.cancel(); cards.dismissFirstCaptureHint(); cards.dismissAll() }
         let progress = OnboardingProgress(defaults: defaults)
         progress.move(to: .capture)
-        var ordinaryCards = 0, delivered = 0, finished = 0
+        var ordinaryCards = 0, delivered = 0, finished = 0, uploads = 0
         var retained = false, clipboardReportedCorrectly = false, focusKept = false
         captures.onCaptured = { _, _ in ordinaryCards += 1 }
-        let entry = await captures.deliverDemo(image, displayID: displays.layout.primary?.id ?? 0, followUp: .init(deliverCard: { item, isCopied in
+        captures.uploadKept = { _, _ in uploads += 1 }
+        let entry = await captures.deliverDemo(image, displayID: displays.layout.primary?.id ?? 0, followUp: .init(origin: .practice, deliverCard: { item, isCopied in
             delivered += 1
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let key = NSApp.keyWindow
             cards.add(item)
-            cards.showFirstCaptureHint(for: item.id, isCopied: isCopied)
+            cards.showFirstCaptureHint(for: item.id, isCopied: isCopied, skippedAutomaticUpload: true)
             focusKept = front == NSWorkspace.shared.frontmostApplication?.processIdentifier && key === NSApp.keyWindow
             clipboardReportedCorrectly = !isCopied
             _ = history.removeExpired(retention: .never, keeping: cards.itemIDs)
@@ -165,6 +167,7 @@ struct DebugOnboardingHooks {
         }))
         overlay.cancel()
         let success = delivered == 1 && ordinaryCards == 0 && finished == 1 && retained && released
+            && uploads == 0 && settings.uploadAfterCapture
             && hintShown && hintClosed && focusKept && clipboardReportedCorrectly && cancelled == 1
             && progress.status == .completed && !settings.showQuickAccess && settings.historyRetention == .never
             && beforeClipboard == NSPasteboard.general.changeCount

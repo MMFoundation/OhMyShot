@@ -503,6 +503,8 @@ struct AccessibilityToggle: View {
                     Button(action: allow) {
                         permissions.hasAsked(.accessibility) ? Text("Open System Settings", bundle: .module) : Text("Allow…", bundle: .module)
                     }
+                    .accessibilityLabel(Text(verbatim: permissions.hasAsked(.accessibility)
+                        ? Permission.accessibility.openSettingsLabel : Permission.accessibility.allowLabel))
                     .controlSize(.small)
                 }
             }

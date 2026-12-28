@@ -153,12 +153,23 @@ extension QuickAccessController {
     /// editor or Capture History) is not the card's to take: its Trash leaves it, and takes only a copy of its own, if any.
     /// An outdated copy cannot mark the capture saved or clear a failure. The card still owns an export it made itself.
     public func markSaved(_ id: UUID, at url: URL, byCard: Bool = false, isCurrent: Bool = true) {
+        markSaved(id, file: QuickAccessItem.SavedFile(url), byCard: byCard, isCurrent: isCurrent)
+    }
+
+    /// Keep the identity observed when the write returned, including across receipt presentation.
+    func markSaved(_ id: UUID, file: QuickAccessItem.SavedFile, byCard: Bool, isCurrent: Bool) {
+        let url = file.url
         pruneSavedCopiesIfNeeded()
-        if let history, history.item(id: id) == nil {
+        let entry = history?.item(id: id)
+        if history != nil, entry == nil {
             savedCopiesByID[id] = nil
             return
         }
         let currentItem = visibleOrRecentlyClosedItem(id)
+        // An editor or pin can report a save without going through the card's Save action.
+        // The working file itself cannot be the independent copy that releases recovery.
+        if let primary = currentItem?.fileURL ?? entry.flatMap({ history?.fileURL(for: $0) }),
+           Self.sameFileURL(url, primary) { return }
         var copies = SavedCopies(
             saved: currentItem?.savedFile ?? savedCopiesByID[id]?.saved,
             owned: currentItem?.ownedFile ?? savedCopiesByID[id]?.owned
@@ -171,7 +182,7 @@ extension QuickAccessController {
                 // A newer, still-valid export wins over a late result for an earlier picture.
                 if replacesSaved, copies.saved?.validatedURL != nil { return }
                 if copies.saved == nil || copies.owned == nil || replacesOwned {
-                    copies.owned = QuickAccessItem.SavedFile(url)
+                    copies.owned = file
                 }
             } else {
                 guard replacesSaved || replacesOwned else { return }
@@ -181,12 +192,19 @@ extension QuickAccessController {
             recordCopies(copies, for: id)
             return
         }
-        copies.saved = QuickAccessItem.SavedFile(url)
+        copies.saved = file
         if byCard { copies.owned = copies.saved }
         else if replacesOwned { copies.owned = nil }
         recordCopies(copies, for: id)
-        clearFailure(for: id)
-        resolveRecovery(id)
+        if copies.saved?.validatedURL != nil {
+            clearFailure(for: id)
+            resolveSavedCapture(id)
+        }
+    }
+
+    /// A replaced primary is no longer the picture backed by a previous receipt.
+    func invalidateSavedCopy(of item: QuickAccessItem) {
+        if item.savedFile != nil { update(item, keepsSaved: false) }
     }
 
     private func recordCopies(_ copies: SavedCopies, for id: UUID) {

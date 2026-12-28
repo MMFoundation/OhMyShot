@@ -100,7 +100,7 @@ struct CaptureLauncherTests {
         scrolling = true
         #expect(launcher.activeEntries.map(\.title) == ["Cancel Scrolling Capture"])
         #expect(launcher.captureTiles.first?.currentTitle?() == "Finish Scrolling Capture")
-        // An optional command with a shortcut is a tile while it is there, never a cancellation.
+        // An optional tool with a shortcut stays in Tools while available.
         #expect(launcher.toolTiles.isEmpty)
         formula = true
         #expect(launcher.toolTiles.map(\.title) == ["Capture Formula"])
@@ -191,14 +191,14 @@ struct CaptureLauncherTests {
         #expect(launcher.rows.map { $0.entries.map(\.title) }.prefix(4) == [
             ["Cancel Scrolling Capture"], ["Capture Area", "Capture Window"], ["Pick Color"], ["More Area Captures"],
         ])
-        #expect(launcher.rows.map(\.columns).prefix(4) == [1, 4, 4, 2])
+        #expect(launcher.rows.map(\.columns).prefix(4) == [1, 4, 2, 2])
         scrolling = false
         #expect(launcher.rows.first?.entries.map(\.title) == ["Capture Area", "Capture Window"])
     }
 
     /// The launcher replaces the status menu on a left click, so every command in it is there exactly once: a
-    /// command with a shortcut as a tile, where its keys can be changed, and one without as a row.
-    @Test func everyStatusMenuCommandAppearsOnceAsATileExactlyWhenItHasAShortcut() {
+    /// command with a shortcut exposes an editor on its card or Tools row.
+    @Test func everyShortcutCommandAppearsOnceWithAnInlineEditor() {
         let launcher = model(
             [
                 .init(title: "All-In-One", shortcut: .allInOne) {},
@@ -238,8 +238,8 @@ struct CaptureLauncherTests {
     }
 
     /// The status menu keeps Pin from Clipboard and Hide Pins in Images & Pins' menus; with shortcuts of their own they
-    /// are tiles too, after the tools, and Restore Recently Closed is one among the history's.
-    @Test func thePinCommandsAndRestoreRecentlyClosedAreTiles() {
+    /// also appear in Tools alongside Restore Recently Closed and the other history commands.
+    @Test func thePinCommandsAndRestoreRecentlyClosedStayInPairedToolsRows() {
         let launcher = model(
             [.init(title: "Capture Area", shortcut: .captureArea) {}],
             tools: [.init(title: "Pick Color", shortcut: .pickColor) {}],
@@ -256,7 +256,9 @@ struct CaptureLauncherTests {
         #expect(launcher.toolTiles.map(\.title) == ["Pick Color", "Pin from Clipboard", "Hide Pins", "Capture History…", "Restore Recently Closed"])
         #expect(launcher.moreRows.isEmpty)
         #expect(launcher.imageRows.map(\.title) == ["From Clipboard", "Pins"])
-        #expect(launcher.rows.map { $0.entries.map(\.title) }[1] == ["Pick Color", "Pin from Clipboard", "Hide Pins", "Capture History…"])
+        #expect(launcher.rows.map { $0.entries.map(\.title) }[1...3] == [
+            ["Pick Color", "Pin from Clipboard"], ["Hide Pins", "Capture History…"], ["Restore Recently Closed"],
+        ])
     }
 
     /// The launcher scrolling the arrow keys' command into view moves another under a pointer that stays still: that
@@ -540,12 +542,21 @@ struct CaptureLauncherTests {
         #expect(session.isRecording && session.editing == .captureArea)
         #expect(input.isPausedForRecording && !input.isEnabled)
 
-        // Pressing ⇧⌘K assigns it to Capture Area and clears both previous owners.
+        // A conflict asks before either command is changed. Escape or Cancel leaves both owners alone.
+        var ownerNames = ""
+        session.confirmReassignment = { ownerNames = $0; return false }
         let assignEvent = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
             timestamp: 1, windowNumber: 0, context: nil, characters: "K",
             charactersIgnoringModifiers: "k", isARepeat: false, keyCode: UInt16(kVK_ANSI_K)
         ))
+        #expect(session.processEvent(assignEvent, menu: nil, takenBySystem: { _ in false }))
+        #expect(ownerNames.contains(CaptureShortcut.captureWindow.title) && ownerNames.contains(CaptureShortcut.captureFullscreen.title))
+        #expect(assignment(.captureArea) == nil && assignment(.captureWindow) == .keys(existing))
+        #expect(assignment(.captureFullscreen) == .keys(existing))
+        #expect(!session.isRecording && input.isEnabled && !input.isPausedForRecording)
+        session.confirmReassignment = { _ in true }
+        session.begin(.captureArea)
         #expect(session.processEvent(assignEvent, menu: nil, takenBySystem: { _ in false }))
         #expect(!session.isRecording)
         #expect(!input.isPausedForRecording && input.isEnabled)

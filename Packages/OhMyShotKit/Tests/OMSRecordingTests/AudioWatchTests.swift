@@ -40,6 +40,48 @@ struct AudioWatchTests {
         #expect(watch.isStalled(at: 13.5))
     }
 
+    @Test func aGapBetweenUITicksSurvivesRecoveryOrStop() {
+        var watch = AudioWatch(startedAt: 0)
+        watch.bufferArrived(at: 4.2)
+        #expect(!watch.isStalled(at: 9))
+        #expect(!watch.hadInterruption(at: 9))
+        #expect(watch.hadInterruption(at: 9.7))
+        watch.bufferArrived(at: 9.8)
+        #expect(!watch.isStalled(at: 10))
+        #expect(watch.hadInterruption(at: 10))
+    }
+
+    @Test func aGapBeforePauseOrMuteCannotBeErasedByResuming() {
+        var watch = AudioWatch(startedAt: 0)
+        watch.bufferArrived(at: 1)
+        var muted = watch
+        watch.pause(at: 6)
+        watch.resume(at: 60)
+        muted.setMuted(true, at: 6)
+        muted.setMuted(false, at: 60)
+        #expect(watch.hadInterruption(at: 61))
+        #expect(muted.hadInterruption(at: 61))
+        #expect(!watch.isStalled(at: 61) && !muted.isStalled(at: 61))
+    }
+
+    @Test(arguments: [false, true])
+    func deliberateMuteAndPauseCanOverlapInEitherOrder(resumeFirst: Bool) {
+        var watch = AudioWatch(startedAt: 0)
+        watch.bufferArrived(at: 1)
+        watch.setMuted(true, at: 2)
+        watch.pause(at: 30)
+        watch.bufferArrived(at: 40)
+        if resumeFirst {
+            watch.resume(at: 50)
+            watch.setMuted(false, at: 80)
+        } else {
+            watch.setMuted(false, at: 50)
+            watch.resume(at: 80)
+        }
+        #expect(!watch.hadInterruption(at: 84.9))
+        #expect(watch.hadInterruption(at: 85))
+    }
+
     @Test func nothingIsStalledWhilePaused() {
         var watch = AudioWatch(startedAt: 0)
         watch.bufferArrived(at: 3)

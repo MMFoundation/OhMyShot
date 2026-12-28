@@ -64,6 +64,9 @@ struct QuickAccessHistoryFixture {
                 #expect(throws: Never.self) { try FileManager.default.removeItem(at: item.fileURL) }
             }
         )
+        // Confirm destructive test actions without ever opening a system alert.
+        actions.confirmLoss = { _, _, _ in true }
+        actions.recordingDecision = { _ in .discard }
         configure(&actions)
         let cards = QuickAccessController(actions: actions, history: history)
         QuickAccessWindowTests.fixLayout(of: cards)

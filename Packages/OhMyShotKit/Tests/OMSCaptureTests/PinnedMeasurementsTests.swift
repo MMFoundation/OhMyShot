@@ -215,6 +215,40 @@ struct MeasurePinningSessionTests {
         menu.performActionForItem(at: index)
     }
 
+    @Test func onlyConfirmedMeasurementsCanLeaveTheRuler() async throws {
+        let store = PinnedMeasurements(presentsWindows: false)
+        let controller = controller(pinningInto: store)
+        defer { controller.cancel() }
+        var copies: [String] = []
+        var captures: [RulerMeasurement] = []
+        controller.onCopyMeasurement = { text, _, _ in copies.append(text) }
+        controller.onCaptureMeasurement = { _, value in captures.append(value) }
+        let view = try await measure(with: controller)
+        let ruler = try #require(view.measure)
+        let copy = try Fixtures.key(8, "c", modifiers: .command)
+        let pin = try Fixtures.key(35, "p")
+        let capture = try Fixtures.key(3, "f")
+        ruler.beginBox(at: CGPoint(x: 15, y: 20))
+        ruler.dragBox(to: CGPoint(x: 380, y: 280))
+        for pending in [false, true] {
+            if pending { view.finishMeasureBox(with: []) }
+            try #require(ruler.isFindingEdges == pending)
+            #expect(view.performKeyEquivalent(with: copy))
+            view.keyDown(with: pin)
+            view.keyDown(with: capture)
+            view.keyDown(with: try Fixtures.key(36, "\r"))
+            try #require(controller.isActive && copies.isEmpty && store.isEmpty && captures.isEmpty)
+        }
+        view.keyDown(with: try Fixtures.key(36, "\r", modifiers: .option))
+        try #require(ruler.isReadyForOutput && !ruler.isFindingEdges)
+        #expect(view.performKeyEquivalent(with: copy))
+        view.keyDown(with: pin)
+        view.keyDown(with: capture)
+        #expect(copies == ["365 × 260 pt"] && store.count == 1)
+        #expect(captures.first?.shape == .box(CGRect(x: 30, y: 40, width: 730, height: 520)))
+        #expect(!controller.isActive)
+    }
+
     @Test func pinnedMeasurementsOutliveTheSessionUntilMeasuresShortcutClearsThem() async throws {
         let store = PinnedMeasurements(presentsWindows: false)
         let controller = controller(pinningInto: store)

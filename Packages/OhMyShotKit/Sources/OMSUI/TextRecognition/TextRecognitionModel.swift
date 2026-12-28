@@ -75,9 +75,10 @@ final class TextRecognitionModel {
         let isTextOnly: Bool
         /// Snapshot of the text translated when `isTextOnly` is true, so edits invalidate the cache.
         let sourceText: String?
-        /// The cloud model asked to translate it (Settings › Text › Cloud translation), whether it could or this Mac
-        /// translated in its place (`cloudTranslation`); nil when this Mac alone was.
+        /// The selected provider when this reading began. `cloudTranslation` says whether it was used.
         let cloudModel: CloudModel?
+
+        var overlayUnavailable: Bool { !isTextOnly && !outcome.translations.isEmpty && image == nil }
     }
 
     /// What the cloud model made of the last translation it was asked for.
@@ -108,9 +109,10 @@ final class TextRecognitionModel {
     private(set) var image: CGImage?
     private(set) var allowsCloud = true
     var notice: String?
-    /// The uncropped image when the user crops to a sub-region, so Full Image can restore it.
+    /// Keep the image as it was at the first crop. Only rotate its full bitmap when restoring it.
     private(set) var fullImage: CGImage?
-    private(set) var isCropped = false
+    private var croppedQuarterTurns: Int?
+    var isCropped: Bool { croppedQuarterTurns != nil }
     private(set) var scale: CGFloat = 1
     private(set) var phase: Phase = .loading
     private(set) var lines: [OCRLine] = []
@@ -290,7 +292,7 @@ final class TextRecognitionModel {
     }
 
     private struct LoadOptions {
-        var preservesFullImage = false
+        var croppedQuarterTurns: Int?
         var allowsCloud: Bool
         var automaticallyReadsCloud = true
         var seededCloudReading: CloudReading?
@@ -315,13 +317,9 @@ final class TextRecognitionModel {
         analysis?.cancel()
         self.elements = elements
         allowsCloud = options.allowsCloud
-        if options.preservesFullImage {
-            fullImage = fullImage ?? self.image
-            isCropped = true
-        } else {
-            fullImage = image
-            isCropped = false
-        }
+        // Commit orientation together with the pixels, after the user has accepted replacing edits.
+        croppedQuarterTurns = options.croppedQuarterTurns
+        if !isCropped { fullImage = image }
         self.image = image
         self.scale = max(scale, 1)
         phase = .loading
@@ -468,7 +466,7 @@ final class TextRecognitionModel {
         // The cloud model's reading is of this picture, which stays: Read with shows it again and sends nothing.
         var kept = cloudResult
         if let cloudTablesAsRead { kept?.tables = cloudTablesAsRead }
-        guard readFresh(image, preservesFullImage: isCropped, automaticallyReadsCloud: false) else { return }
+        guard readFresh(image, croppedQuarterTurns: croppedQuarterTurns, automaticallyReadsCloud: false) else { return }
         cloudResult = kept
     }
 
@@ -553,7 +551,7 @@ final class TextRecognitionModel {
         generation += 1
         image = nil
         fullImage = nil
-        isCropped = false
+        croppedQuarterTurns = nil
         clearResults()
     }
 
@@ -564,7 +562,8 @@ final class TextRecognitionModel {
         guard let current = image else { return }
         let change: PictureChange = clockwise ? .rotateRight : .rotateLeft
         guard let rotated = change.apply(to: current) else { return }
-        guard readFresh(rotated, preservesFullImage: false) else { return }
+        let turns = croppedQuarterTurns.map { ($0 + (clockwise ? 1 : 3)) % 4 }
+        guard readFresh(rotated, croppedQuarterTurns: turns) else { return }
         announce(clockwise
             ? String(localized: "Rotated image right", bundle: .module)
             : String(localized: "Rotated image left", bundle: .module))
@@ -577,14 +576,23 @@ final class TextRecognitionModel {
         let clamped = pixelRect.integral.intersection(bounds)
         guard !clamped.isNull, clamped.width >= 8, clamped.height >= 8,
               let cropped = current.cropping(to: clamped) else { return }
-        guard readFresh(cropped, preservesFullImage: true) else { return }
+        guard readFresh(cropped, croppedQuarterTurns: croppedQuarterTurns ?? 0) else { return }
         announce(String(localized: "Recognizing selected area", bundle: .module))
     }
 
     /// Restores the full uncropped image and re-runs OCR on it.
     func restoreFullImage() {
-        guard isCropped, let full = fullImage else { return }
-        guard readFresh(full, preservesFullImage: false) else { return }
+        guard let turns = croppedQuarterTurns, let fullImage else { return }
+        let restored: CGImage?
+        switch turns {
+        case 1: restored = PictureChange.rotateRight.apply(to: fullImage)
+        case 2: restored = PictureChange.rotateRight.apply(to: fullImage).flatMap(PictureChange.rotateRight.apply)
+        case 3: restored = PictureChange.rotateLeft.apply(to: fullImage)
+        default: restored = fullImage
+        }
+        // Restoring can reveal content outside the selection. Read it on this Mac unless explicitly asked.
+        guard let restored, readFresh(restored, croppedQuarterTurns: nil, automaticallyReadsCloud: false) else { return }
+        if translates, translationCloudModel != nil { translates = false }
         announce(String(localized: "Restored full image", bundle: .module))
     }
 
@@ -685,15 +693,18 @@ final class TextRecognitionModel {
     }
 
     @discardableResult
-    private func readFresh(_ image: CGImage, preservesFullImage: Bool, automaticallyReadsCloud: Bool = true) -> Bool {
+    private func readFresh(_ image: CGImage, croppedQuarterTurns: Int?, automaticallyReadsCloud: Bool = true) -> Bool {
         let nextElements = if let freshElements { freshElements() } else { elements }
         let refiner = if let freshSecondReadingRefiner { freshSecondReadingRefiner() } else {
             TextRecognitionWindowController.secondReadingRefiner
         }
+        // A transform continues the current reading. In particular, rotating a restored page
+        // must not re-enable automatic uploads after Full Image switched to on-device OCR.
+        let continueCloud = automaticallyReadsCloud && readsInCloud && activeCloudModel == cloudModel
         return loadInternal(
             image: image, scale: scale, analyze: freshAnalyzer?() ?? makeFreshAnalyzer(), elements: nextElements,
             secondReadingRefiner: refiner,
-            options: .init(preservesFullImage: preservesFullImage, allowsCloud: allowsCloud, automaticallyReadsCloud: automaticallyReadsCloud)
+            options: .init(croppedQuarterTurns: croppedQuarterTurns, allowsCloud: allowsCloud, automaticallyReadsCloud: continueCloud)
         )
     }
 
@@ -732,8 +743,6 @@ final class TextRecognitionModel {
         secondReadingTask?.cancel()
         secondReadingTask = nil
         clearTranslation()
-        download = nil
-        finishDownload(false)
         lines = []
         translationLines = []
         devicePhase = .loading
@@ -1292,6 +1301,9 @@ final class TextRecognitionModel {
     private var deviceTranslationLines: [OCRLine] { translationLines.isEmpty ? lines : translationLines }
 
     private func clearTranslation() {
+        // A late system completion must never retranslate a replacement image, target or source.
+        download = nil
+        finishDownload(false)
         translationTask?.cancel()
         translationTask = nil
         cachedTranslation = nil
@@ -1301,16 +1313,20 @@ final class TextRecognitionModel {
         cloudTranslation = nil
     }
 
-    private func refreshTranslation() {
+    private func refreshTranslation(afterDownload: Bool = false) {
         // The reading may finish before the Settings observer has run.
         if translates, translationProvider != translationCloudModel { translates = false }
         clearTranslation()
-        if translates { translate() }
+        if translates { translate(afterDownload: afterDownload) }
     }
 
     /// Translates what was read, unit by unit. For unedited on-device readings, also draws the translation
     /// over the image; for Cloud OCR or manually edited text, runs text-only paragraph translation.
     func translate() {
+        translate(afterDownload: false)
+    }
+
+    private func translate(afterDownload: Bool) {
         translationProvider = translationCloudModel
         guard let image, phase == .ready else { return }
         translationTask?.cancel()
@@ -1334,7 +1350,9 @@ final class TextRecognitionModel {
             var cloudState: CloudTranslationState?
             do {
                 let units = textOnly ? Self.textOnlyUnits(from: snapshotText) : TranslationUnits.group(lines, image: image)
-                let outcome = try await Self.outcome(of: units, to: target, with: translator, cloud: cloud, state: &cloudState)
+                // Download resumed a local fallback. Only an explicit retry should contact the failed service again.
+                let outcome = try await Self.outcome(of: units, to: target, with: translator,
+                                                     cloud: afterDownload ? nil : cloud, state: &cloudState)
                 guard !Task.isCancelled, self?.translationCloudModel == cloud?.model else { return }
                 let rendering: TranslationOverlay.Rendering? = (textOnly || outcome.translations.isEmpty) ? nil : await TranslationOverlay.render(
                     image, lines: lines, units: units, translations: outcome.translations, language: outcome.target, scale: scale
@@ -1349,13 +1367,20 @@ final class TextRecognitionModel {
                 cloudTranslation = cloudState
                 isTranslating = false
                 Log.capture.notice("OCR panel translated \(outcome.translations.count, privacy: .public) of \(units.count, privacy: .public) units into \(outcome.target.minimalIdentifier, privacy: .public) (textOnly: \(textOnly, privacy: .public), cloud: \(cloudState?.logName ?? "none", privacy: .public)); \(outcome.inTarget.count, privacy: .public) already in it, \(outcome.needsDownload.count, privacy: .public) languages to download, \(rendering?.truncated.count ?? 0, privacy: .public) shortened")
-                announceTranslation(outcome, cloud: cloudState)
+                if cachedTranslation?.overlayUnavailable == true {
+                    announce(TranslationProblem.rendering.message)
+                } else if let source = outcome.needsDownload.first {
+                    announce(TranslationLanguagePair(source: source, target: outcome.target).title)
+                } else {
+                    announceTranslation(outcome, cloud: cloudState)
+                }
             } catch {
                 guard !Task.isCancelled, self?.translationCloudModel == cloud?.model else { return }
                 Log.capture.error("OCR panel translation failed: \(String(describing: error), privacy: .public)")
                 self?.cloudTranslation = cloudState
                 self?.isTranslating = false
                 self?.translationFailed = true
+                self?.announce(TranslationProblem.translation.message)
             }
         }
     }
@@ -1413,15 +1438,10 @@ final class TextRecognitionModel {
 
     /// The session the system made for a download: once the language is in, translates again. Declined
     /// or failed, the Download button stays.
-    func prepare(_ session: TranslationSession) async {
-        let request = downloadRequestID
-        do {
-            try await session.prepareTranslation()
-            prepared(request, succeeded: true)
-        } catch {
-            Log.capture.notice("Language download not completed: \(String(describing: error), privacy: .public)")
-            prepared(request, succeeded: false)
-        }
+    func prepare(_ session: TranslationSession, request: UUID?) async {
+        guard let request, request == downloadRequestID, !Task.isCancelled else { return }
+        let succeeded = await TranslationLanguageDownload.prepare(session)
+        prepared(request, succeeded: succeeded)
     }
 
     /// The download `request` came in, or didn't. Only the download asked for last is let go, whoever asked for it told,
@@ -1431,7 +1451,7 @@ final class TextRecognitionModel {
         guard let request, request == downloadRequestID else { return }
         download = nil
         finishDownload(succeeded)
-        if succeeded, translates { refreshTranslation() }
+        if succeeded, translates { refreshTranslation(afterDownload: true) }
     }
 
     /// Tells whoever asked for the download asked for last whether its languages came in, once, and lets it go.

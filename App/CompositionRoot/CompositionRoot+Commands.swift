@@ -25,7 +25,22 @@ extension CompositionRoot {
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
             return
         }
+        // Ending an active session must never reopen permission repair or ask the
+        // user to resolve an unrelated annotation before capture can stop.
+        if (shortcut == .recordScreen || shortcut == .recordAudio) && (recordings.isRecording || recordings.isCountingDown) {
+            record(shortcut)
+            return
+        }
         switch shortcut {
+        case .liveTranslate where isLiveTranslationActive:
+            liveTranslation.stop()
+            return
+        case .scrollingCapture where scrolling.isCapturing:
+            scrolling.finish()
+            return
+        case .selfTimer where captures.isSelfTimerRunning:
+            captures.cancelSelfTimer()
+            return
         case .openHistory:
             showHistory()
             return
@@ -222,13 +237,25 @@ extension CompositionRoot {
     /// Runs a user-defined custom capture shortcut with its per-shortcut overrides applied over global settings.
     func handleCustomShortcut(id: UUID, from source: UsageTelemetry.Source) {
         guard let preset = customShortcuts.shortcut(id: id) else { return }
-        let options = preset.resolved(with: settings, hasUploadDestination: uploads.canUpload)
         let keepsLauncherOpen = source == .hotkey && preset.mode.keepsLauncherOpen
         let launcherWindowID = keepsLauncherOpen ? statusItem?.launcherWindowID : nil
         if !keepsLauncherOpen { statusItem?.dismissLauncher() }
         Log.signposter.emitEvent("hotkey")
         Log.hotkeys.notice("hotkey.custom.\(preset.mode.rawValue, privacy: .public)")
         recordCustomUse(mode: preset.mode, from: source)
+        // The keys shown on Done or Cancel must keep working even if the preset's
+        // destination was removed. Only the original request owns the result.
+        switch preset.mode {
+        case .scrolling where scrolling.isCapturing:
+            scrolling.finish()
+            return
+        case .selfTimer where captures.isSelfTimerRunning:
+            captures.cancelSelfTimer()
+            return
+        default:
+            break
+        }
+        let options = preset.resolved(with: settings, hasUploadDestination: uploads.canUpload)
         quickAccess.dismissFirstCaptureHint()
         guard canStartCustomShortcut(preset, options: options) else {
             if keepsLauncherOpen { statusItem?.dismissLauncher() }
@@ -374,6 +401,16 @@ extension CompositionRoot {
         // Told once: by the capture's follow-up when one takes it on, else as this returns.
         var followUpTakesDone = false
         defer { if !followUpTakesDone { done?(nil) } }
+        // An approved stop requires neither a fresh permission nor the
+        // original display. Only a new recording needs the requested target.
+        if case .recordScreen = command, recordings.isRecording || recordings.isCountingDown {
+            recordings.recordScreen()
+            return
+        }
+        if case .scrollingCapture = command, scrolling.isCapturing {
+            scrolling.finish()
+            return
+        }
         func followUp(doing action: CaptureAction?) -> CaptureFollowUp? {
             guard let followUp = self.followUp(for: action, kept: kept, done: done, requestID: requestID, isManualScreenshot: false) else { return nil }
             followUpTakesDone = true
@@ -394,6 +431,10 @@ extension CompositionRoot {
         }
         let area = target?.area
         recordUse(of: command.usageName, from: .automation)
+        if case .selfTimer = command, captures.isSelfTimerRunning {
+            captures.cancelSelfTimer()
+            return
+        }
         guard canPerform(command) else { return }
         switch command {
         case .allInOne:
@@ -416,7 +457,7 @@ extension CompositionRoot {
             followUp.cursorOverride = cursor
             captures.selfTimer(delay: seconds, area: area, on: region.display == nil ? nil : target.display, followUp: followUp)
         case .scrollingCapture(_, let start, let autoScrolls):
-            scrolling.begin(autoScrolls: autoScrolls, area: area, starts: start, followUp: .init(asksForName: false))
+            scrolling.begin(autoScrolls: autoScrolls, area: area, starts: start, followUp: .init(origin: .automation, asksForName: false))
         case .pin(let file):
             if let file { pin(fileAt: file) } else { choosePicturesToPin() }
         case .recordScreen:
@@ -462,7 +503,7 @@ extension CompositionRoot {
             colorPicker.pickColor()
         case .measure:
             captures.cancelSelfTimer()
-            measurer.measure(asksForName: false)
+            measurer.measure(followUp: .init(origin: .automation, asksForName: false))
         case .drawOnScreen:
             toggleScreenDrawing()
         case .screenGuides:

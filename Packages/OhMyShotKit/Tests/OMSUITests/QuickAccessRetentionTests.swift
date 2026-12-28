@@ -1074,10 +1074,11 @@ struct QuickAccessRetentionTests {
         var retryAttempts = 0
         try await fixture(configure: { actions in
             actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
-            actions.save = { _, asks in
+            actions.save = { item, asks in
                 #expect(asks)
                 retryAttempts += 1
-                return .saved(URL(filePath: "/tmp/retried.png"))
+                do { return .saved(try Self.savedCopy(of: item, named: "retried.png")) }
+                catch { return .failed(.saving(error, into: nil)) }
             }
         }) { cards, make in
             defer { cards.dismissAll() }

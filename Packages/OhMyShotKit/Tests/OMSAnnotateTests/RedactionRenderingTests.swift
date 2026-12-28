@@ -9,6 +9,29 @@ import Vision
 @testable import OMSAnnotate
 
 struct RedactionRenderingTests {
+    /// Two independent antialiased half-pixels at a shared edge can leave the underlying
+    /// picture visible, even though the two redaction rectangles meet exactly.
+    @Test(arguments: [1, 2])
+    func adjacentSolidMasksCoverEveryExportedPixelAfterFractionalPlacement(scale: Int) throws {
+        let s = CGFloat(scale)
+        let base = try whiteCapture(width: 400 * scale, height: 200 * scale)
+        let seam = 200 * s + 0.5
+        let boxes = [
+            CGRect(x: 100 * s, y: 20 * s, width: seam - 100 * s, height: 30 * s),
+            CGRect(x: seam, y: 20 * s, width: 300 * s - seam, height: 30 * s)
+        ]
+        let marks = boxes.map { Annotation(shape: .redaction(Redaction(rect: $0)), style: Style(color: .black)) }
+        var document = AnnotationDocument(pixelSize: CGSize(width: base.width, height: base.height), scale: s, items: marks)
+        document.canvas = CGRect(x: 50 * s, y: 10 * s, width: 300 * s, height: 130 * s)
+        let suggestion = RedactionSuggestion(rect: CGRect(x: 100 * s, y: 20 * s, width: 200 * s, height: 30 * s), label: "Example")
+        #expect(!suggestion.needsCover(in: document.canvas, masks: boxes))
+        let pixels = Pixels(try #require(AnnotationRenderer.flatten(document, base: base)))
+        let region = pixels.region(CGRect(x: 50 * s, y: 10 * s, width: 200 * s, height: 30 * s))
+        #expect(region.enumerated().allSatisfy { $0.element == ($0.offset % 4 == 3 ? 255 : 0) })
+        #expect(pixels[50 * scale - 1, 20 * scale].r == 255)
+        #expect(pixels[250 * scale, 20 * scale].r == 255)
+    }
+
     private let scale: CGFloat = 2
     private let markID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AB")!
 

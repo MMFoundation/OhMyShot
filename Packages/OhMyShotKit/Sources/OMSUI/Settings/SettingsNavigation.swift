@@ -211,7 +211,9 @@ extension SettingsTab {
                     String(localized: "Dim the rest of the screen", bundle: .module),
                     String(localized: "Red frame", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_RECORDED_AREA", defaultValue: "highlight, border, dim, mask", bundle: .module)),
-                SettingsSearchRow(String(localized: "Audio", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_AUDIO", defaultValue: "microphone, mic, system audio, sound, voice", bundle: .module)),
+                SettingsSearchRow(String(localized: "Audio", bundle: .module), terms: [
+                    String(localized: "Voice Isolation", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_AUDIO", defaultValue: "microphone, mic, system audio, sound, voice", bundle: .module)),
                 SettingsSearchRow(String(localized: "Clicks", bundle: .module), terms: [
                     String(localized: "Accent rings", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_CLICKS", defaultValue: "mouse clicks, click highlight, cursor", bundle: .module)),
@@ -269,7 +271,12 @@ extension SettingsTab {
                     String(localized: "Play confirmation sound after saving", bundle: .module),
                     String(localized: "Pause in Low Power Mode", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_REPLAY_HUD", defaultValue: "status indicator, corner badge, overlay, toast, chime, low power", bundle: .module)),
-                SettingsSearchRow(String(localized: "After recording", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_AFTER_RECORDING", defaultValue: "clipboard, auto save, video, movie", bundle: .module)),
+                SettingsSearchRow(String(localized: "After recording", bundle: .module), terms: [
+                    String(localized: "Copy", bundle: .module),
+                    String(localized: "Quick Access", bundle: .module),
+                    String(localized: "Save", bundle: .module),
+                    String(localized: "Upload", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_AFTER_RECORDING", defaultValue: "clipboard, auto save, video, movie", bundle: .module)),
             ]
         case .text:
             [
@@ -440,7 +447,7 @@ extension SettingsTab {
             // The All-In-One shortcut is independent of the Capture pane's optional toolbar row.
             if self == .capture, hidden.contains(customizeToolbar), row.terms.contains(customizeToolbar) { return nil }
             var visible = row
-            if self == .screenshots, hidden.contains(upload) {
+            if self == .screenshots || self == .recording, hidden.contains(upload) {
                 visible.terms.removeAll { $0 == upload }
             }
             if self == .general, hidden.contains(customizeMenu), row.terms.contains(customizeMenu) {
@@ -462,15 +469,57 @@ extension SettingsTab {
     /// matching controls still has just one scroll target in the sidebar.
     private func results(for query: String, hiding hidden: Set<String>) -> SettingsSearchGroup? {
         guard !query.isEmpty else { return nil }
+        if query.contains("›") { return matchingPath(query, hiding: hidden) }
         if let direct = matchingGroup(query, hiding: hidden) { return direct }
-        // A path copied from a guide, or a pane followed by a setting, should work
-        // without giving a partial match priority over the full control name.
-        guard query.contains(where: { $0.isWhitespace || $0 == "›" }) else { return nil }
+        // Without separators, prefer a full control name before trying a pane prefix.
+        guard query.contains(where: \.isWhitespace) else { return nil }
         for name in [paneTitle, title] + searchKeywords {
             guard let prefix = query.range(of: name, options: [.anchored, .caseInsensitive, .diacriticInsensitive], locale: .current),
-                  let next = query[prefix.upperBound...].first, next.isWhitespace || next == "›" else { continue }
-            let rest = query[prefix.upperBound...].drop(while: { $0.isWhitespace || $0 == "›" })
+                  let next = query[prefix.upperBound...].first, next.isWhitespace else { continue }
+            let rest = query[prefix.upperBound...].drop(while: \.isWhitespace)
             if !rest.isEmpty, let group = matchingGroup(String(rest), hiding: hidden) { return group }
+        }
+        return nil
+    }
+
+    private static func samePathSegment(_ label: String, _ typed: String) -> Bool {
+        let suffix = CharacterSet(charactersIn: "….")
+        return label.trimmingCharacters(in: suffix).compare(
+            typed.trimmingCharacters(in: suffix), options: [.caseInsensitive, .diacriticInsensitive], locale: .current
+        ) == .orderedSame
+    }
+
+    /// A copied Help path names a pane, then a row, then optionally one of that row's controls.
+    /// Do not silently jump to a similarly named control under a different parent.
+    private func matchingPath(_ query: String, hiding hidden: Set<String>) -> SettingsSearchGroup? {
+        let parts = query.components(separatedBy: " › ")
+        guard (2...3).contains(parts.count), !parts.contains(""),
+              ([paneTitle, title] + searchKeywords).contains(where: { Self.samePathSegment($0, parts[0]) })
+        else { return nil }
+        if parts.count == 2 {
+            // “Mark Up” and “All-In-One” also occur in earlier rows' controls.
+            // A copied row name takes precedence over substring hits elsewhere.
+            let leaf = parts[1]
+            let rows = drawnRows(hiding: hidden)
+            if let exact = Self.searchIndex[self]?.first(where: { Self.samePathSegment($0.title, leaf) }) {
+                guard rows.contains(where: { $0.title == exact.title }) else { return nil }
+                return .init(tab: self, rank: .row, hits: [.init(row: exact.title, label: exact.title)])
+            }
+            for row in rows {
+                if let label = row.terms.first(where: { Self.samePathSegment($0, leaf) }) {
+                    return .init(tab: self, rank: .row, hits: [.init(row: row.title, label: label)])
+                }
+            }
+            return matchingGroup(leaf, hiding: hidden)
+        }
+        let parent = parts[1], leaf = parts[2]
+        for row in drawnRows(hiding: hidden) where Self.samePathSegment(row.title, parent) {
+            if let label = row.terms.first(where: { $0.localizedStandardContains(leaf) }) {
+                return .init(tab: self, rank: .row, hits: [.init(row: row.title, label: label)])
+            }
+            if row.keywords.contains(where: { $0.localizedStandardContains(leaf) }) {
+                return .init(tab: self, rank: .keyword, hits: [.init(row: row.title, label: row.title)])
+            }
         }
         return nil
     }
@@ -515,8 +564,9 @@ extension SettingsTab {
         guard query.contains("›") else { return query }
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "「」“”"))
         var parts = query.components(separatedBy: "›").map { $0.trimmingCharacters(in: trim) }
-        let root = String(localized: "Settings…", bundle: .module).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
-        if parts.first?.localizedCaseInsensitiveCompare(root) == .orderedSame { parts.removeFirst() }
+        if let first = parts.first, samePathSegment(String(localized: "Settings…", bundle: .module), first) {
+            parts.removeFirst()
+        }
         return parts.joined(separator: " › ")
     }
 

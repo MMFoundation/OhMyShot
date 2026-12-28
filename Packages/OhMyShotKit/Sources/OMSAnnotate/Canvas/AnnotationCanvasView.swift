@@ -71,10 +71,27 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     public var onSave: (() -> Void)?
     public var onSaveProject: (() -> Void)?
     public var onSaveAs: (() -> Void)?
+    var onToolsMenu: ((NSEvent) -> Void)?
+    /// nil lets a saved custom binding run. false leaves the key with the focused editor.
+    var onBackgroundShortcut: ((NSEvent) -> Bool?)?
     public var onPrint: (() -> Void)?
     /// Asks for the size to scale the picture to, which the host shows its own way.
     public var onImageSize: (() -> Void)?
+    /// A narrow uncovered strip can sit inside the hit slop of a mask or its handle.
+    /// Keep the selection (and thus the visible style) until the gesture resolves.
+    private struct SuggestionPress {
+        let target: RedactionSuggestion
+        let location: CGPoint
+        let revision: UInt64
+        let selection: [Annotation.ID]
+
+        func isClick(at point: CGPoint) -> Bool {
+            hypot(point.x - location.x, point.y - location.y) < 4
+        }
+    }
+
     private enum Drag {
+        indirect case suggestion(SuggestionPress, continuing: Drag)
         /// A shape dragged out from `start`; `beyondClick` once the pointer has gone 4 points or more from
         /// it, so it draws rather than clicks.
         case creating(id: Annotation.ID, tool: AnnotationTool, start: CGPoint, beyondClick: Bool)
@@ -102,7 +119,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         var editsMarks: Bool {
             switch self {
             case .creating, .drawing, .highlighting, .moving, .reshaping, .scaling, .rotating: true
-            case .cropping, .panning, .marquee: false
+            case .cropping, .panning, .marquee, .suggestion: false
             }
         }
     }
@@ -552,11 +569,34 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     ///   with Reduce Motion.
     func updateSuggestions(fadingIn: Bool = false) {
         let open = showsRedactionSuggestions && drag?.hidesSuggestions != true ? session.openRedactionSuggestions : []
+        let previous = suggestions.count
         suggestions.show(open, in: host.bounds, fadingIn: fadingIn) { viewRect(session.coveringRect(of: $0)) }
+        if previous != open.count { updateAccessibility() }
+    }
+
+    /// A click on an existing mask still selects it. Only the uncovered part of the text
+    /// can take precedence over a handle or the tolerance around an existing mark.
+    private func suggestedClick(at point: CGPoint) -> RedactionSuggestion? {
+        guard showsRedactionSuggestions, drag?.hidesSuggestions != true,
+              let suggestion = session.redactionSuggestion(at: point) else { return nil }
+        if session.document.redactedRects.contains(where: { $0.standardized.contains(point) }) { return nil }
+        if !suggestion.rect.contains(point) {
+            let location = viewPoint(point)
+            if session.selection.count == 1, let item = session.selectedItems.first, handle(at: location, of: item) != nil { return nil }
+            if groupHandle(at: location) != nil { return nil }
+        }
+        if session.tool == .select, let hit = hitItem(at: point) {
+            guard suggestion.rect.contains(point) else { return nil }
+            switch hit.shape {
+            case .redaction, .image: break
+            default: return nil
+            }
+        }
+        return suggestion
     }
 
     public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        guard let suggestion = session.redactionSuggestion(at: documentPoint(point)) else { return "" }
+        guard let suggestion = suggestedClick(at: documentPoint(point)) else { return "" }
         return suggestion.label + "\n" + String(localized: "Click to redact", bundle: .module)
     }
 
@@ -1632,13 +1672,23 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             return
         }
 
+        func deferForSuggestion(_ continuation: @autoclosure () -> Drag) -> Bool {
+            guard event.clickCount == 1, event.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]),
+                  let suggestion = suggestedClick(at: point) else { return false }
+            let press = SuggestionPress(target: suggestion, location: location, revision: session.documentRevision, selection: session.selection)
+            drag = .suggestion(press, continuing: continuation())
+            return true
+        }
+
         if session.selection.count == 1, let item = session.selectedItems.first, let handle = handle(at: location, of: item) {
+            if deferForSuggestion(.reshaping(handle: handle, original: item)) { return }
             session.beginLiveChange()
             drag = .reshaping(handle: handle, original: item)
             return
         }
 
         if let (handle, box) = groupHandle(at: location) {
+            if deferForSuggestion(.scaling(handle: handle, originals: session.selectedItems, box: box)) { return }
             session.beginLiveChange()
             drag = .scaling(handle: handle, originals: session.selectedItems, box: box)
             return
@@ -1658,6 +1708,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
                 session.select(selection)
                 return
             }
+            if deferForSuggestion(.moving(start: point, originals: session.selection.contains(item.id) ? session.selectedItems : [item])) { return }
             if !session.selection.contains(item.id) { session.select([item.id]) }
             session.beginLiveChange()
             var originals = session.selectedItems
@@ -1683,7 +1734,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
                 onCopy?()
                 return
             }
-            if !shift, session.currentKind == .redact, session.acceptRedactionSuggestion(at: point) {
+            if !shift, let suggestion = suggestedClick(at: point), session.acceptRedactionSuggestion(suggestion) {
                 return
             }
             if !shift { session.select([]) }
@@ -1691,7 +1742,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             selectionLayer.marqueeRect = nil
             return
         }
-        session.select([])
+        // Keep the visible style through a click on a suggestion. A real drag clears the
+        // selection on its first live update and draws with the tool's own defaults.
+        if tool != .redact || session.redactionSuggestion(at: point) == nil { session.select([]) }
         if tool.dragsShape {
             // Dragged out from the press, corner to corner or end to end.
             session.beginLiveChange()
@@ -1739,6 +1792,20 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         let shift = event.modifierFlags.contains(.shift)
         var document = session.document
         switch drag {
+        case .suggestion(let press, let continuation):
+            guard !press.isClick(at: location) else { return }
+            guard session.documentRevision == press.revision, session.selection == press.selection, showsRedactionSuggestions else {
+                self.drag = nil
+                return
+            }
+            if case .moving(_, let originals) = continuation {
+                session.select(originals.map(\.id))
+                NSCursor.closedHand.set()
+            }
+            session.beginLiveChange()
+            self.drag = continuation
+            // Deliver the first real movement too. Returning to the start remains a drag.
+            mouseDragged(with: event)
         case .creating(let id, let tool, let start, let beyondClick):
             if !beyondClick, hypot(location.x - viewPoint(start).x, location.y - viewPoint(start).y) >= 4 {
                 self.drag = .creating(id: id, tool: tool, start: start, beyondClick: true)
@@ -1869,6 +1936,10 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             onViewportChange?()
         }
         switch drag {
+        case .suggestion(let press, _):
+            guard press.isClick(at: location), session.documentRevision == press.revision,
+                  session.selection == press.selection, showsRedactionSuggestions else { return }
+            session.acceptRedactionSuggestion(press.target)
         case .creating(let id, let tool, let start, _):
             let startView = viewPoint(start)
             let clicked = hypot(location.x - startView.x, location.y - startView.y) < 4
@@ -1883,7 +1954,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             } else if clicked || session.document.item(id) == nil {
                 session.cancelLiveChange()
                 // A click with the redaction tool on a suggestion covers it.
-                if tool == .redact { session.acceptRedactionSuggestion(at: start) }
+                if tool == .redact, let suggestion = suggestedClick(at: start) { session.acceptRedactionSuggestion(suggestion) }
                 return
             }
             session.fitCanvas(holding: [id])
@@ -2215,6 +2286,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
             } else {
                 cursor = .crosshair
             }
+        } else if NSEvent.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]),
+                  suggestedClick(at: documentPoint(location)) != nil {
+            cursor = .pointingHand
         } else if let knob = rotationKnob(), hypot(knob.point.x - location.x, knob.point.y - location.y) <= SelectionLayer.handleSize / 2 + 4 {
             cursor = .openHand
         } else if session.selection.count == 1, let item = session.selectedItems.first, let handle = handle(at: location, of: item) {
@@ -2225,8 +2299,6 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         } else if (session.tool == .select || NSEvent.modifierFlags.contains(.command)),
                   hitItem(at: documentPoint(location), pressing: true, includingInterior: NSEvent.modifierFlags.contains(.command)) != nil {
             cursor = .openHand
-        } else if showsRedactionSuggestions, session.redactionSuggestion(at: documentPoint(location)) != nil {
-            cursor = .pointingHand
         } else {
             cursor = switch session.tool {
             case .select: .arrow
@@ -2300,7 +2372,10 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
     }
 
     func cancelDragWithEscape() -> Bool {
-        if case .marquee(_, let initialSelection, _) = drag {
+        if case .suggestion = drag {
+            drag = nil
+            onViewportChange?()
+        } else if case .marquee(_, let initialSelection, _) = drag {
             drag = nil
             selectionLayer.marqueeRect = nil
             session.select(initialSelection)
@@ -2358,7 +2433,11 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
         let isCanvas = window?.firstResponder === self
         let isTextEditor = editing != nil && window?.firstResponder === editing?.view
         guard isCanvas || isTextEditor else { return super.performKeyEquivalent(with: event) }
+        if let result = onBackgroundShortcut?(event) { return result }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if isCanvas, event.keyCode == 48, flags.subtracting(.capsLock) == .option {
+            return handleKey(event)
+        }
         // ⌘Return commits text editing cleanly without inserting a newline.
         if isTextEditor, editing?.view.hasMarkedText() == false, (event.keyCode == 36 || event.keyCode == 76), flags == .command {
             endEditing()
@@ -2856,7 +2935,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate, NSMenuItemV
 
     func updateAccessibility() {
         let count = session.document.items.count
-        let suggestions = showsRedactionSuggestions ? session.openRedactionSuggestions.count : 0
+        let suggestions = self.suggestions.count
         // One count to a string, so each takes its language's plural: the marks in the label, the suggestions as its
         // value, which VoiceOver reads after it.
         setAccessibilityLabel(String(localized: "Capture, \(count) marks", bundle: .module))

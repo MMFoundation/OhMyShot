@@ -1670,6 +1670,40 @@
         }
       }
     },
+    "Back to color card" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a la tarjeta de color"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revenir à la fiche de couleur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーカードに戻る"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回颜色卡片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回顏色卡片"
+          }
+        }
+      }
+    },
     "Back to the area as drawn: %@" : {
       "comment" : "VoiceOver announcement when B again or Command-Z undoes the fit of a capture area. The argument is the size in pixels, such as 640 × 480.",
       "localizations" : {
@@ -2143,6 +2177,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "擷取"
+          }
+        }
+      }
+    },
+    "Capture Live" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturar ahora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturer en direct"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の画面を撮影"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截取实时画面"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取即時畫面"
           }
         }
       }
@@ -3951,6 +4019,40 @@
         }
       }
     },
+    "Compare this color" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparar este color"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparer cette couleur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この色と比較"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比较此颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比較此顏色"
+          }
+        }
+      }
+    },
     "Computer Audio" : {
       "localizations" : {
         "es" : {
@@ -5626,6 +5728,40 @@
         }
       }
     },
+    "Finding edges… Press Option-Return to keep the box as drawn." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando bordes… Pulsa Opción-Retorno para conservar el recuadro tal como lo dibujaste."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Détection des bords… Appuyez sur Option-Retour pour garder le cadre tel quel."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エッジを検出中… 描いた枠をそのまま使うにはOption＋Returnキーを押してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在查找边缘… 按 Option-Return 保留原来的选框。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在尋找邊緣… 按 Option-Return 保留原本的選框。"
+          }
+        }
+      }
+    },
     "First corner set. Use the arrows to extend the other corner, then press Return." : {
       "localizations" : {
         "es" : {
@@ -6749,6 +6885,40 @@
         }
       }
     },
+    "Make both sides at least %lld pixels long." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz que ambos lados midan al menos %lld píxeles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque côté doit mesurer au moins %lld pixels."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両辺を%lldピクセル以上にしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请让选区的宽度和高度均不少于 %lld 像素。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請讓選取區域的寬度和高度均不少於 %lld 像素。"
+          }
+        }
+      }
+    },
     "Mark Up" : {
       "localizations" : {
         "es" : {
@@ -7804,6 +7974,40 @@
         }
       }
     },
+    "Part of the screen couldn’t be frozen. Try again or capture the entire selection as it looks now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo congelar parte de la pantalla. Reinténtalo o captura toda la selección tal como se ve ahora."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de l’écran n’a pas pu être figée. Réessayez ou capturez toute la sélection telle qu’elle apparaît maintenant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面の一部を静止できませんでした。もう一度試すか、選択範囲全体を現在の表示のまま撮影してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分屏幕未能冻结。请重试，或按当前显示的内容重新截取整个选区。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分螢幕無法凍結。請再試一次，或依目前顯示的內容重新擷取整個選取區域。"
+          }
+        }
+      }
+    },
     "Part of the window" : {
       "localizations" : {
         "es" : {
@@ -8038,6 +8242,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從螢幕拾取顏色 (I)"
+          }
+        }
+      }
+    },
+    "Pick a comparison color · Esc Back" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un color para comparar · Esc Volver"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir une couleur à comparer · Échap Retour"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比較する色を選択 · Esc 戻る"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取对比色 · Esc 返回"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取比較用的顏色 · Esc 返回"
+          }
+        }
+      }
+    },
+    "Pick a second color to compare. Click, Option-click, or press Return or C to use it. Press Escape to return to the color card." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un segundo color para comparar. Haz clic, haz clic con Opción o pulsa Retorno o C para usarlo. Pulsa Escape para volver a la tarjeta de color."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez une seconde couleur à comparer. Cliquez, faites un Option-clic ou appuyez sur Retour ou C pour l’utiliser. Appuyez sur Échap pour revenir à la fiche de couleur."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比較する2つ目の色を選んでください。クリック、Option＋クリック、Returnキー、Cキーのいずれかで確定します。Escキーでカラーカードに戻ります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取第二种颜色进行比较。点按、按住 Option 点按，或按 Return 或 C 键即可使用该颜色。按 Esc 键返回颜色卡片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取第二種顏色來比較。按一下、按住 Option 鍵並按一下，或按 Return 或 C 鍵即可使用此顏色。按 Esc 鍵返回顏色卡片。"
           }
         }
       }
@@ -8554,6 +8826,7 @@
       }
     },
     "Press D or 1–5 to change the Self-Timer delay for this capture." : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -8863,6 +9136,40 @@
         }
       }
     },
+    "Press Return to confirm the box." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsa Retorno para confirmar el recuadro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyez sur Retour pour confirmer le cadre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Returnキーを押して枠を確定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Return 确认选框。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Return 確認選框。"
+          }
+        }
+      }
+    },
     "Press Return to start recording, or Escape to cancel." : {
       "localizations" : {
         "es" : {
@@ -9064,6 +9371,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移前或放開滑鼠前，按 Tab 鍵即可調整選取範圍。調整後按 Return 鍵確認。"
+          }
+        }
+      }
+    },
+    "Press Tab to switch notations. The arrow keys move the crosshair a pixel, ten with Shift." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsa Tabulador para cambiar de notación. Las flechas mueven la cruz un píxel, o diez con Mayúsculas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyez sur Tab pour changer de notation. Les touches fléchées déplacent le réticule d’un pixel, de dix avec Maj."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabキーで表記を切り替えられます。矢印キーで十字線が1ピクセルずつ、Shiftキーを押しながらだと10ピクセルずつ移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Tab 键切换表示法。方向键可将十字准线移动一个像素，按住 Shift 键则移动十个像素。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Tab 鍵切換表示法。方向鍵可將十字準線移動一個像素，按住 Shift 則移動十個。"
           }
         }
       }
@@ -9574,6 +9915,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "錄製選項"
+          }
+        }
+      }
+    },
+    "Release to finish measuring." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suelta para terminar de medir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relâchez pour terminer la mesure."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放すと計測が完了します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "松开即可完成测量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放開即可完成測量。"
           }
         }
       }
@@ -12805,6 +13180,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "影片"
+          }
+        }
+      }
+    },
+    "Waiting for the frozen screen…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando a que se congele la pantalla…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente du gel de l’écran…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面の静止を待っています…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待屏幕冻结…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等候螢幕凍結…"
           }
         }
       }

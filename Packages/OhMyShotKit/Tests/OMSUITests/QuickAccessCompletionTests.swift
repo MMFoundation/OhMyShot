@@ -51,6 +51,11 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     func dismissesOnlyAfterSuccess(command: CardCommand) async throws {
         for succeeds in [false, true] {
             var actions = actions(succeeds: succeeds)
+            let folder = try exportDirectory()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let valid = try Self.writeExport(in: folder, named: "verified.png")
+            actions.save = { _, _ in succeeds ? .saved(valid) : .cancelled }
+            actions.saveAs = { _ in succeeds ? .saved(valid) : .cancelled }
             var closed: [QuickAccessItem] = []
             actions.closed = { closed.append($0) }
             let (controller, capture) = try present(actions)
@@ -185,16 +190,52 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     @Test func saveAllClosesSavedCardsAndKeepsFailures() async throws {
         var actions = actions(succeeds: true)
         let successful = try item(), failed = try item()
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let valid = try Self.writeExport(in: folder, named: "batch.png")
+        var batches = [[URL]]()
+        actions.didSave = { _ in Issue.record("A batch should show one receipt") }
+        actions.didSaveBatch = { urls, attempted in
+            #expect(attempted == 2)
+            batches.append(urls)
+        }
         actions.save = { item, asks in
             #expect(!asks)
-            return item.id == successful.id ? .saved(URL(filePath: "/tmp/saved.png")) : .failed(Self.diskFull)
+            return item.id == successful.id ? .saved(valid) : .failed(Self.diskFull)
         }
         let controller = QuickAccessController(actions: actions)
         controller.add(successful)
         controller.add(failed)
         controller.saveAll()
-        for _ in 0..<20 { await Task.yield() }
+        try await requireEventually { !controller.hasPendingWrites }
         #expect(controller.itemIDs == [failed.id])
+        #expect(batches == [[valid]])
+        controller.dismissAll()
+    }
+
+    @Test func batchReceiptLeavesOutAReplacementAtTheSameName() async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try item(), second = try item()
+        let oldURL = try Self.writeExport(in: folder, named: "first.png")
+        let lastURL = try Self.writeExport(in: folder, named: "last.png")
+        var configured = actions(succeeds: true)
+        var results = [[URL]]()
+        configured.save = { capture, _ in
+            if capture.id == first.id { return .saved(oldURL) }
+            try! Data([0x2A]).write(to: oldURL, options: .atomic)
+            return .saved(lastURL)
+        }
+        configured.didSaveBatch = { urls, count in
+            #expect(count == 2)
+            results.append(urls)
+        }
+        let controller = QuickAccessController(actions: configured)
+        controller.add(first)
+        controller.add(second)
+        controller.saveAll()
+        try await requireEventually { !controller.hasPendingWrites }
+        #expect(results == [[lastURL]])
         controller.dismissAll()
     }
 
@@ -280,7 +321,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         controller.closeDueCards(at: ProcessInfo.processInfo.systemUptime + 3600)
         #expect(controller.item(capture.id) != nil)
 
-        outcome = .saved(URL(filePath: "/tmp/saved.png"))
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        outcome = .saved(try Self.writeExport(in: folder, named: "retried.png"))
         controller.perform(command, on: capture, keyed: false)
         for _ in 0..<20 { await Task.yield() }
         #expect(controller.isEmpty)
@@ -467,7 +510,11 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         #expect(!controller.showFailure(Self.diskFull, for: capture.id))
         controller.add(capture)
         #expect(controller.showFailure(Self.diskFull, for: capture.id))
-        controller.markSaved(capture.id, at: URL(filePath: "/tmp/saved.png"))
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        controller.markSaved(capture.id, at: folder.appending(path: "missing.png"))
+        #expect(try card(in: controller).failure == Self.diskFull)
+        controller.markSaved(capture.id, at: try Self.writeExport(in: folder, named: "saved.png"))
         #expect(try card(in: controller).failure == nil)
     }
 
@@ -608,7 +655,11 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
     }
 
     @Test func keepsCardOpenAfterActionsWhenClosesAfterActionIsOff() async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
         var actions = actions(succeeds: true)
+        let savedFile = try Self.writeExport(in: folder, named: "saved.png")
+        actions.save = { _, _ in .saved(savedFile) }
         actions.preferences = { QuickAccessPreferences(closesAfterAction: false) }
         actions.sharing.hasLink = { _ in true }
         let (controller, capture) = try present(actions)
@@ -649,7 +700,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         #expect(!singleTitles.contains("Combine All into Collage…"))
         #expect(!singleTitles.contains("Export All as PDF…"))
 
-        controller.markSaved(first.id, at: URL(filePath: "/tmp/saved.png"))
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        controller.markSaved(first.id, at: try Self.writeExport(in: folder, named: "saved.png"))
         let savedTitles = try #require(firstCard.menu(for: click)).items.map(\.title)
         #expect(savedTitles.contains("Show in Finder"))
 
@@ -738,6 +791,246 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         #expect(revealed == [capture.id])
         #expect(saveCalls == 0)
         #expect(controller.item(capture.id) != nil)
+    }
+
+    @Test func aMovedSavedFileChangesActionsWithoutSilentlySavingOrRevealingHistory() async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var configured = actions(succeeds: true)
+        var writes = 0, reveals = 0
+        let exported = try Self.writeExport(in: folder, named: "current.png")
+        configured.save = { _, _ in writes += 1; return .cancelled }
+        configured.reveal = { _ in reveals += 1 }
+        let (controller, capture) = try present(configured)
+        defer { controller.dismissAll() }
+        controller.markSaved(capture.id, at: exported, byCard: true)
+        let view = try card(in: controller)
+        #expect(view.saveButton.title == String(localized: "Saved", bundle: .module))
+        let first = try #require(view.menu(for: rightClick()))
+        #expect(first.items.contains { $0.title == CaptureDeletionWording(immediately: false).action(including: exported.lastPathComponent) })
+        try FileManager.default.removeItem(at: exported)
+        controller.perform(.save, on: capture, keyed: true)
+        #expect(reveals == 1 && writes == 0)
+        view.setHovering(false)
+        view.setHovering(true)
+        let again = String(localized: "Save Again", bundle: .module)
+        #expect(view.saveButton.title == again)
+        #expect(view.saveButton.toolTip == String(localized: "The saved copy moved or changed.", bundle: .module))
+        let second = try #require(view.menu(for: rightClick()))
+        #expect(second.items.contains { $0.title == again })
+        #expect(!second.items.contains { $0.title == String(localized: "Show in Finder", bundle: .module) })
+        #expect(!second.items.contains { $0.title == String(localized: "Show Original in Finder", bundle: .module) })
+        #expect(!second.items.contains { $0.title == CaptureDeletionWording(immediately: false).action(including: exported.lastPathComponent) })
+        controller.perform(.save, on: capture, keyed: true)
+        try await requireEventually { writes == 1 }
+        #expect(reveals == 1)
+    }
+
+    private func fileAction(_ title: String, in view: CaptureCardView, voiceOver: Bool) throws -> () -> Void {
+        if voiceOver {
+            let action = try #require(view.accessibilityCustomActions()?.first { $0.name == title })
+            return { _ = action.handler?() }
+        }
+        let menu = try #require(view.menu(for: rightClick()))
+        let entry = try #require(menu.item(withTitle: title))
+        let selector = try #require(entry.action)
+        return { _ = NSApplication.shared.sendAction(selector, to: view, from: entry) }
+    }
+
+    enum MenuChange: CaseIterable { case differentExport, replacedExport, unreportedReplacement, noExport, replacedPrimary }
+
+    @Test(arguments: MenuChange.allCases, [false, true])
+    func oldFileActionsCannotRevealOrDeleteADifferentFile(change: MenuChange, voiceOver: Bool) throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let primary = try Self.writeExport(in: folder, named: "capture.png")
+        let first = try Self.writeExport(in: folder, named: "A.png")
+        var capture = try QuickAccessWindowTests.inMemoryItem(fileURL: primary)
+        capture.savedURL = first
+        capture.ownSavedURL = first
+        let view = CaptureCardView(item: capture, size: .medium)
+        var commands = [CardCommand]()
+        view.onCommand = { commands.append($0) }
+        let deletion = CaptureDeletionWording(immediately: false)
+        let reveal = try fileAction("Show in Finder", in: view, voiceOver: voiceOver)
+        let remove = try fileAction(deletion.action(including: "A.png"), in: view, voiceOver: voiceOver)
+        switch change {
+        case .differentExport:
+            let second = try Self.writeExport(in: folder, named: "B.png")
+            capture.savedURL = second
+            capture.ownSavedURL = second
+        case .replacedExport:
+            try Data([2]).write(to: first, options: .atomic)
+            capture.savedURL = first
+            capture.ownSavedURL = first
+        case .unreportedReplacement:
+            try Data([2]).write(to: first, options: .atomic)
+        case .noExport:
+            capture.savedURL = nil
+            capture.ownSavedURL = nil
+        case .replacedPrimary:
+            try Data([3]).write(to: primary, options: .atomic)
+        }
+        view.item = capture
+        reveal()
+        remove()
+        #expect(commands.isEmpty)
+        if change != .unreportedReplacement {
+            let title = change == .noExport ? "Show Original in Finder" : "Show in Finder"
+            try fileAction(title, in: view, voiceOver: voiceOver)()
+        }
+        try fileAction(deletion.action(including: capture.validatedOwnSavedURL?.lastPathComponent), in: view, voiceOver: voiceOver)()
+        #expect(commands == (change == .unreportedReplacement ? [.moveToTrash] : [.reveal, .moveToTrash]))
+    }
+
+    @Test func manualSaveReceiptsAreNotShownForTimedSaves() async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saved = try Self.writeExport(in: folder, named: "receipt.png")
+        var configured = actions(succeeds: true)
+        var receipts = [URL]()
+        configured.preferences = { .init(closeAfter: 1, closeAction: .saveAndClose, closesAfterAction: false) }
+        configured.save = { _, _ in .saved(saved) }
+        configured.didSave = { receipts.append($0) }
+        let (controller, capture) = try present(configured)
+        defer { controller.dismissAll() }
+        controller.perform(.save, on: capture, keyed: false)
+        try await requireEventually { receipts == [saved] }
+        let second = try item()
+        controller.add(second)
+        controller.closeDueCards(at: .greatestFiniteMagnitude)
+        try await requireEventually { controller.item(second.id) == nil }
+        #expect(receipts == [saved])
+    }
+
+    enum DeliveryWrite: CaseIterable { case save, saveAs, saveAll, timer }
+
+    @Test(arguments: DeliveryWrite.allCases, [false, true])
+    func pendingWritesVetoQuitAndMissingOrReplacedFilesCannotDismiss(_ route: DeliveryWrite, replaced: Bool) async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "missing.png")
+        if replaced {
+            try Data([1]).write(to: url)
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        }
+        var resumes: CheckedContinuation<SaveOutcome, Never>?
+        var receipts = 0, releases = 0
+        try await QuickAccessHistoryFixture()(configure: { actions in
+            actions.preferences = { .init(closeAfter: 5, closeAction: .saveAndClose) }
+            actions.save = { _, _ in await withCheckedContinuation { resumes = $0 } }
+            actions.saveAs = { _ in await withCheckedContinuation { resumes = $0 } }
+            actions.didSave = { _ in receipts += 1 }
+        }) { cards, make in
+            cards.clock = { 0 }
+            cards.showExportFailure = { _ in }
+            let capture = try make(), trigger = try make()
+            cards.insertIntoStack(capture)
+            cards.insertIntoStack(trigger)
+            cards.dismiss(trigger.id)
+            switch route {
+            case .save: cards.perform(.save, on: capture, keyed: true)
+            case .saveAs: cards.perform(.saveAs, on: capture, keyed: true)
+            case .saveAll: cards.saveAll()
+            case .timer: cards.closeDueCards(at: 10)
+            }
+            #expect(cards.hasPendingWrites && !cards.canQuit())
+            try await requireEventually { resumes != nil }
+            cards.holdForRecovery(capture.id) { releases += 1 }
+            #expect(cards.hasPendingWrites && !cards.canQuit())
+            resumes?.resume(returning: .saved(url))
+            try await requireEventually { !cards.hasPendingWrites }
+            #expect(cards.item(capture.id) != nil && cards.failure(for: capture.id) != nil)
+            #expect(receipts == 0 && releases == 0 && cards.item(capture.id)?.validatedSavedURL == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedCopyHasOneAccessibleHoldUntilExplicitSuccessOrDiscard(save: Bool) async throws {
+        let folder = try exportDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saved = try Self.writeExport(in: folder, named: "explicit.png")
+        var attempts = 0, writes = 0, prompts = 0
+        var configured = actions(succeeds: false)
+        configured.preferences = { .init(closeAfter: 1, closeAction: .saveAndClose, closesAfterAction: false) }
+        configured.keepsHistory = { false }
+        configured.copy = { _ in attempts += 1; return attempts == 2 }
+        configured.save = { _, _ in writes += 1; return .saved(saved) }
+        configured.unsavedCaptureDecision = { _ in prompts += 1; return .keepOpen }
+        let (controller, capture) = try present(configured)
+        let card = try card(in: controller)
+        controller.holdForUnsavedScreenshot(capture.id, copyFailed: true)
+        controller.holdForUnsavedScreenshot(capture.id, copyFailed: true)
+        controller.closeDueCards(at: .greatestFiniteMagnitude)
+        #expect(controller.pendingScreenshotRevisions == [capture.id: capture.contentRevision])
+        #expect(!controller.hasPendingWrites && writes == 0 && !card.allowsToss())
+        #expect(card.copyButton.title == String(localized: "Copy Again", bundle: .module))
+        #expect((card.accessibilityValue() as? String)?.contains(String(localized: "Screenshot wasn’t copied", bundle: .module)) == true)
+        #expect(card.accessibilityCustomActions()?.contains { $0.name == String(localized: "Copy Again", bundle: .module) } == true)
+        controller.perform(.copy, on: capture, keyed: true)
+        try await requireEventually { attempts == 1 }
+        controller.dismissAll()
+        #expect(!controller.canQuit() && prompts == 2 && !controller.isEmpty)
+        controller.perform(save ? .save : .copy, on: capture, keyed: true)
+        try await requireEventually { controller.pendingScreenshotRevisions.isEmpty && !controller.hasPendingWrites }
+        #expect(controller.canQuit() && prompts == 2 && !card.copyFailed)
+        controller.dismiss(capture.id)
+        #expect(controller.isEmpty && prompts == 2 && writes == (save ? 1 : 0))
+    }
+
+    @Test func pendingUploadOrSaveKeepsTheOnlyCardWithoutClaimingAClipboardFailure() async throws {
+        var prompts = 0
+        var configured = actions(succeeds: false)
+        configured.preferences = { .init(closeAfter: 1, closeAction: .close, closesAfterAction: false) }
+        configured.keepsHistory = { false }
+        configured.unsavedCaptureDecision = { _ in prompts += 1; return .keepOpen }
+        let (controller, capture) = try present(configured)
+        let card = try card(in: controller)
+        controller.holdForUnsavedScreenshot(capture.id, copyFailed: false)
+        controller.setUpload(.uploading(fraction: 0.5), for: capture.id)
+        controller.dismissAll()
+        #expect(!controller.canQuit() && prompts == 2 && !controller.isEmpty && !card.copyFailed)
+        controller.setUpload(nil, for: capture.id)
+        controller.closeDueCards(at: .greatestFiniteMagnitude)
+        #expect(!controller.isEmpty && !card.allowsToss())
+        controller.setUpload(.finished(linkCopied: false), for: capture.id)
+        controller.dismiss(capture.id)
+        #expect(controller.isEmpty && controller.canQuit() && prompts == 2)
+    }
+
+    @Test func cancellingASwipeRestoresTheOnlyCardAndItsControls() throws {
+        var configured = actions(succeeds: false)
+        var prompts = 0
+        configured.keepsHistory = { false }
+        configured.unsavedCaptureDecision = { _ in prompts += 1; return .keepOpen }
+        let (controller, capture) = try present(configured)
+        defer { controller.remove(capture.id) }
+        controller.holdForUnsavedScreenshot(capture.id, copyFailed: true)
+        let view = try card(in: controller)
+        view.applySwipePhase(.began, deltaX: 0, at: 1)
+        view.applySwipePhase(.changed, deltaX: view.bounds.width * (view.slidesFromLeft ? -1 : 1), at: 1.2)
+        view.applySwipePhase(.ended, deltaX: 0, at: 1.3)
+        #expect(prompts == 1 && controller.item(capture.id) != nil)
+        #expect(view.swipeTranslation == 0 && view.layer?.shadowOffset.width == 0)
+        #expect(view.flyOff(over: 300) == nil && view.copyFailed)
+    }
+
+    @Test func failedCopyHoldsAcrossUndoButNotAfterExplicitDiscard() async throws {
+        var prompts = 0
+        try await QuickAccessHistoryFixture()(configure: { actions in
+            actions.keepsHistory = { false }
+            actions.unsavedCaptureDecision = { _ in prompts += 1; return .discard }
+        }) { cards, make in
+            let capture = try make()
+            cards.insertIntoStack(capture)
+            cards.holdForUnsavedScreenshot(capture.id, copyFailed: true)
+            cards.perform(.moveToTrash, on: capture, keyed: true)
+            #expect(cards.undoTrash())
+            #expect(cards.pendingScreenshotRevisions.count == 1)
+            cards.dismiss(capture.id)
+            #expect(prompts == 1 && cards.isEmpty && cards.pendingScreenshotRevisions.isEmpty)
+        }
     }
 
     @Test func recentlyClosedPrunesDeletedFilesAndClearsMissingSavedCopy() throws {

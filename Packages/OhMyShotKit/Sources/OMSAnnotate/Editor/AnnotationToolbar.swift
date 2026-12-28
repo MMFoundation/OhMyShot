@@ -9,6 +9,7 @@ class AnnotationToolbar: NSView {
     var toolChips: [AnnotationTool: RailChip] = [:]
     private(set) var selected: AnnotationTool
     private(set) var isLocked = false
+    private var changeLock: ((AnnotationTool) -> Void)?
     var shortcuts: EditorShortcuts = .shared {
         didSet { showKeys() }
     }
@@ -36,6 +37,7 @@ class AnnotationToolbar: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(label)
+        setAccessibilityHelp(String(localized: "Press ⌥Tab on the canvas to open the tools menu.", bundle: .module))
         keyObservers = [EditorShortcuts.didChange, EditorToolPreferences.didChange].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.showKeys() }
@@ -94,16 +96,46 @@ class AnnotationToolbar: NSView {
     final func selectTool(_ tool: AnnotationTool, locked: Bool, onLock: @escaping (AnnotationTool) -> Void) {
         selected = tool
         isLocked = locked && tool.isPutDownAfterMark
+        changeLock = onLock
         for (candidate, chip) in toolChips {
             chip.updateLockAction(for: candidate, locked: candidate == tool && isLocked, onLock: onLock)
         }
+        showKeys()
         applyAppearance()
     }
 
+    func displayedKey(for action: EditorShortcut) -> EditorKey? { shortcuts.key(for: action) }
+
     func showKeys() {
         for (tool, chip) in toolChips {
-            chip.toolTip = tool.help(key: shortcuts.key(for: tool.shortcut), keepsToolsInHand: toolPreferences.keepsToolsInHand)
+            let active = selected == tool && changeLock != nil
+            chip.toolTip = tool.help(key: displayedKey(for: tool.shortcut), keepsToolsInHand: !active && toolPreferences.keepsToolsInHand,
+                                     locked: active && isLocked)
         }
+    }
+
+    /// A keyboard route to the active tool's action, shared with the contextual menu.
+    func addLockAction(to menu: NSMenu) {
+        guard selected.isPutDownAfterMark else { return }
+        let title = isLocked ? String(localized: "Unlock Tool", bundle: .module) : String(localized: "Lock Tool", bundle: .module)
+        let item = menu.addItem(withTitle: title, action: #selector(toggleCurrentLock), keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: isLocked ? "lock.open" : "lock", accessibilityDescription: nil)
+        item.target = self
+        menu.addItem(.separator())
+    }
+
+    @objc private func toggleCurrentLock() {
+        guard selected.isPutDownAfterMark else { return }
+        changeLock?(selected)
+    }
+
+    func showToolsMenu(for event: NSEvent) {
+        guard let menu = menu(for: event), let window else { return }
+        let level = window.level
+        if level >= .popUpMenu { window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1) }
+        defer { window.level = level }
+        let anchor = stack.orientation == .vertical ? CGPoint(x: bounds.maxX + 4, y: bounds.maxY) : CGPoint(x: bounds.minX, y: bounds.minY)
+        menu.popUp(positioning: nil, at: anchor, in: self)
     }
 
     override func viewDidChangeEffectiveAppearance() {

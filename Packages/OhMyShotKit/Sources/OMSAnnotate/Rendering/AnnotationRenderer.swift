@@ -115,8 +115,10 @@ nonisolated public enum AnnotationRenderer {
     ) {
         switch redaction.method {
         case .solid:
-            context.setFillColor(color)
-            context.fill(redaction.rect.standardized)
+            // A shared fractional edge must not leave two antialiased half-fills with the
+            // original visible between them. Cover whole capture pixels as filters do.
+            context.setFillColor(color.copy(alpha: 1) ?? CGColor(gray: 0, alpha: 1))
+            context.fill(redaction.rect.standardized.integral)
         case .blur, .pixelate, .erase:
             switch coverage {
             case let .filtered(image, rect):

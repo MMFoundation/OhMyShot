@@ -34,10 +34,12 @@ enum MainMenu {
         file.addItem(withTitle: String(localized: "Open"), action: Selector(("openCapture:")), keyEquivalent: "o")
         file.addItem(.separator())
         file.addItem(withTitle: String(localized: "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        file.addItem(withTitle: String(localized: "Save"), action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
+        let save = file.addItem(withTitle: String(localized: "Save"), action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
         // Answered by the editor and Capture History, with a card's key and a pin's: a copy where and how the person chooses.
         let saveAs = file.addItem(withTitle: String(localized: "Save As…"), action: Selector(("saveScreenshotAs:")), keyEquivalent: "s")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
+        let saveProject = file.addItem(withTitle: String(localized: "Save Project"), action: Selector(("saveCurrentProject:")), keyEquivalent: "")
+        saveProject.isHidden = true
         // Answered by the editor: a copy of the capture with its marks still editable.
         let project = file.addItem(withTitle: String(localized: "Save a Copy as Project…"), action: Selector(("saveProject:")), keyEquivalent: "s")
         project.keyEquivalentModifierMask = [.command, .option, .shift]
@@ -58,8 +60,16 @@ enum MainMenu {
         file.addItem(.separator())
         let trash = file.addItem(withTitle: String(localized: "Move to Trash"), action: Selector(("moveToTrash:")), keyEquivalent: "\u{8}")
         trash.keyEquivalentModifierMask = .command
-        // Named as Settings › General › Deleting says each time the menu opens: Move to Trash, or Delete.
-        fileMenuNaming = FileMenuNaming(trash: trash) { [weak settingsTarget] in settingsTarget?.deletesCapturesImmediately ?? false }
+        let undoDeletion = file.addItem(withTitle: String(localized: "Undo Capture Deletion"), action: #selector(AppDelegate.undoCaptureDeletion(_:)), keyEquivalent: "")
+        undoDeletion.target = settingsTarget
+        undoDeletion.isHidden = true
+        let recover = file.addItem(withTitle: String(localized: "Unsaved Screenshots…"), action: #selector(AppDelegate.showUnsavedScreenshots(_:)), keyEquivalent: "")
+        recover.target = settingsTarget
+        recover.isHidden = true
+        fileMenuNaming = FileMenuNaming(
+            app: settingsTarget, trash: trash, save: save, saveAs: saveAs, saveProject: saveProject,
+            undoDeletion: undoDeletion, recover: recover
+        )
         file.delegate = fileMenuNaming
 
         let edit = submenu(String(localized: "Edit"), in: menu)
@@ -114,16 +124,33 @@ enum MainMenu {
     private static var fileMenuNaming: FileMenuNaming?
 
     private final class FileMenuNaming: NSObject, NSMenuDelegate {
+        weak var app: AppDelegate?
         let trash: NSMenuItem
-        let deletesImmediately: () -> Bool
+        let save: NSMenuItem
+        let saveAs: NSMenuItem
+        let saveProject: NSMenuItem
+        let undoDeletion: NSMenuItem
+        let recover: NSMenuItem
 
-        init(trash: NSMenuItem, deletesImmediately: @escaping () -> Bool) {
+        init(app: AppDelegate, trash: NSMenuItem, save: NSMenuItem, saveAs: NSMenuItem,
+             saveProject: NSMenuItem, undoDeletion: NSMenuItem, recover: NSMenuItem) {
+            self.app = app
             self.trash = trash
-            self.deletesImmediately = deletesImmediately
+            self.save = save
+            self.saveAs = saveAs
+            self.saveProject = saveProject
+            self.undoDeletion = undoDeletion
+            self.recover = recover
         }
 
         func menuNeedsUpdate(_ menu: NSMenu) {
-            trash.title = deletesImmediately() ? String(localized: "Delete") : String(localized: "Move to Trash")
+            let isProject = AppDelegate.editingProject(in: NSApp.keyWindow ?? NSApp.mainWindow)
+            save.title = isProject ? String(localized: "Export Image") : String(localized: "Save")
+            saveAs.title = isProject ? String(localized: "Export Image As…") : String(localized: "Save As…")
+            saveProject.isHidden = !isProject
+            trash.title = app?.deletesCapturesImmediately == true ? String(localized: "Delete") : String(localized: "Move to Trash")
+            undoDeletion.isHidden = app?.canUndoCaptureDeletion != true
+            recover.isHidden = app?.hasUnsavedScreenshots != true
         }
     }
 

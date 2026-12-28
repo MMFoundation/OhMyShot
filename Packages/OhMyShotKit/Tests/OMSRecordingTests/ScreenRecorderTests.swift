@@ -220,6 +220,86 @@ struct ScreenRecorderTests {
         #expect(recorder.state == .finished)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func stopDuringStreamStartupUsesTheFirstCutoff(soundOnly: Bool, earlierSamples: Bool) async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let audio = RecordingAudio(system: true, microphone: .systemDefault)
+        let recorder: ScreenRecorder
+        if soundOnly {
+            recorder = try ScreenRecorder(soundOf: audio, filter: SCContentFilter(), movieURL: url)
+        } else {
+            recorder = try ScreenRecorder(movieURL: url, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+                                          audio: audio)
+        }
+        let writer = recorder.writer
+        let cutoff = TestMedia.time(1)
+        try await recorder.start { _ in
+            // startCapture hasn't returned. A late packet from before the click
+            // is kept, but even the first frame must be refused if it is newer.
+            #expect(recorder.state == .idle)
+            #expect(recorder.requestStop(at: cutoff) == cutoff)
+            #expect(recorder.requestStop(at: TestMedia.time(2)) == cutoff)
+            for time in earlierSamples ? [0.0, 1.0, 1.5] : [1.0, 1.5] {
+                if !soundOnly { try await TestMedia.append(TestMedia.frame(at: time), to: writer) }
+                try await TestMedia.append(TestMedia.audio(at: time), to: .systemAudio, of: writer)
+                try await TestMedia.append(TestMedia.audio(at: time, channels: 1), to: .microphone, of: writer)
+            }
+        }
+        #expect(recorder.requestStop() == cutoff)
+        if earlierSamples {
+            let stats = try await recorder.stop()
+            #expect(stats.framesWritten == (soundOnly ? 0 : 1))
+            #expect(stats.audioBuffersWritten == 1 && stats.microphoneBuffersWritten == 1)
+            #expect(abs(stats.duration.seconds - 1) < 0.001)
+        } else {
+            await #expect(throws: RecordingWriter.WriterError.noFrames) { try await recorder.stop() }
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+        #expect(recorder.state == .finished)
+    }
+
+    @Test func cancellingBeforeStartupClosesTheUnstartedWriter() async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try ScreenRecorder(movieURL: url, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+                                          audio: .none)
+        await recorder.cancel()
+        try await recorder.start { _ in Issue.record("A cancelled setup started recording") }
+        #expect(recorder.state == .finished && !FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func stopKeepsDelayedPreStopSamplesAndRejectsLaterAudioAndVideo() async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try ScreenRecorder(
+            movieURL: url, format: .choose(width: 320, height: 240, framesPerSecond: 30),
+            audio: RecordingAudio(system: true, microphone: .systemDefault)
+        )
+        try await recorder.start { _ in }
+        let writer = recorder.writer
+        let start = ScreenRecorder.hostTime().seconds.rounded(.down) - TestMedia.origin - 1
+        try await TestMedia.append(TestMedia.frame(at: start), to: writer)
+        let stop = recorder.requestStop()
+        let boundary = stop.seconds - TestMedia.origin
+        // Simulate an asynchronous stream shutdown. The pre-stop data arrives
+        // after the click and must make it into the completed recording.
+        recorder.queue.sync {
+            writer.assumeIsolated { writer in
+                for time in [boundary - 0.15, boundary + 0.5] {
+                    writer.appendFrame(TestMedia.frame(at: time))
+                    writer.appendAudio(TestMedia.audio(at: time), to: .systemAudio)
+                    writer.appendAudio(TestMedia.audio(at: time, channels: 1), to: .microphone)
+                }
+            }
+        }
+        #expect(recorder.requestStop() == stop)
+        let statistics = try await recorder.stop()
+        #expect(statistics.framesWritten == 2)
+        #expect(statistics.audioBuffersWritten == 1 && statistics.microphoneBuffersWritten == 1)
+        #expect(abs(statistics.duration.seconds - (boundary - start)) < 0.001)
+    }
+
     @Test func transitionsPrecedeLaterSamplesWhileTheMainActorIsBusy() async throws {
         let url = TestMedia.temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -260,6 +340,23 @@ struct ScreenRecorderTests {
         await recorder.cancel()
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func stopRemembersMissingSoundWithoutWaitingForAnotherTick(system: Bool, muted: Bool) async throws {
+        let url = TestMedia.temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try ScreenRecorder(
+            soundOf: RecordingAudio(system: system, microphone: .systemDefault), filter: SCContentFilter(), movieURL: url
+        )
+        try await recorder.start { _ in }
+        recorder.isMicrophoneMuted = muted
+        let cutoff = ScreenRecorder.hostTime() + CMTime(value: 6, timescale: 1)
+        recorder.requestStop(at: cutoff)
+        #expect(recorder.requestStop() == cutoff)
+        let stats = await recorder.currentStatistics()
+        #expect(stats.hadAudioInterruption == (system || !muted))
+        await recorder.cancel()
+    }
+
     @Test func mutingMicrophoneLivePropagatesToWriterAndZeroesMeter() async throws {
         let url = TestMedia.temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -271,28 +368,32 @@ struct ScreenRecorderTests {
         try await recorder.start { sink = $0 as? any SCStreamOutput }
         let output = try #require(sink)
         let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
-        func deliverTone() {
+        let beforeMute = ScreenRecorder.hostTime().seconds - TestMedia.origin - 1
+        func deliverTone(at time: Double) {
             recorder.queue.sync {
-                output.stream?(stream, didOutputSampleBuffer: TestMedia.audio(at: 0, channels: 1), of: .microphone)
+                output.stream?(stream, didOutputSampleBuffer: TestMedia.audio(at: time, channels: 1), of: .microphone)
             }
         }
         #expect(!recorder.isMicrophoneMuted)
         #expect(!recorder.writer.isMicrophoneMuted)
-        deliverTone()
+        deliverTone(at: beforeMute)
         #expect(try #require(recorder.takeMicrophoneLevel()) > 0)
-        deliverTone()
+        deliverTone(at: beforeMute + 0.02)
 
         recorder.isMicrophoneMuted = true
         #expect(recorder.isMicrophoneMuted)
         #expect(recorder.writer.isMicrophoneMuted)
         #expect(recorder.takeMicrophoneLevel() == 0)
-        deliverTone()
+        let duringMute = ScreenRecorder.hostTime().seconds - TestMedia.origin
+        deliverTone(at: duringMute)
 
         recorder.isMicrophoneMuted = false
         #expect(!recorder.isMicrophoneMuted)
         #expect(!recorder.writer.isMicrophoneMuted)
         #expect(recorder.takeMicrophoneLevel() == 0)
-        deliverTone()
+        deliverTone(at: duringMute)
+        #expect(recorder.takeMicrophoneLevel() == 0)
+        deliverTone(at: ScreenRecorder.hostTime().seconds - TestMedia.origin + 0.02)
         #expect(try #require(recorder.takeMicrophoneLevel()) > 0)
         await recorder.cancel()
     }

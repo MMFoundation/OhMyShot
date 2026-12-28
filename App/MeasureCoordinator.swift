@@ -24,8 +24,13 @@ final class MeasureCoordinator {
     /// Shows the overlay with the ruler.
     /// - Parameter copiesToClipboard: false for scripted checks, which never touch the clipboard.
     func measure(copiesToClipboard: Bool = true, options: ResolvedCaptureOptions? = nil, asksForName: Bool = true) {
+        measure(followUp: .init(asksForName: asksForName, options: options), copiesToClipboard: copiesToClipboard)
+    }
+
+    /// Preserve the originating request for a screenshot taken with F, including URL requests.
+    func measure(followUp: CaptureFollowUp, copiesToClipboard: Bool = true) {
         guard !overlay.isActive else { return }
-        configureOverlay(copiesToClipboard: copiesToClipboard, followUp: .init(asksForName: asksForName, options: options))
+        configureOverlay(copiesToClipboard: copiesToClipboard, followUp: followUp)
         overlay.begin(mode: .area, purpose: .measure) { [weak self] outcome in
             guard let self else { return }
             overlay.onMeasureUnitChange = nil
@@ -50,15 +55,17 @@ final class MeasureCoordinator {
         overlay.onCopyMeasurement = { [weak self] text, point, closing in
             self?.copy(text, toClipboard: copiesToClipboard, closingAt: closing ? point : nil)
         }
-        // What a kept capture is named from, read while the app measured over is still in front.
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName
-        let title = captures.frontWindowTitle()
+        let context = captures.overlayContext(copiesToClipboard: copiesToClipboard, followUp: followUp)
         overlay.onCaptureMeasurement = { [weak self] frame, measurement in
             guard let self else { return }
             let marks = AnnotationDocument(pixelSize: CGSize(width: frame.image.width, height: frame.image.height), measurement: measurement)
+            let followUp = captures.acceptingScreenshot(context.followUp)
+            // Register the confirmed measurement before yielding the main actor to a possible Quit.
+            let endDelivery = followUp.isManualScreenshot ? captures.beginManualDelivery() : nil
             Task {
+                defer { endDelivery?() }
                 await self.captures.deliverMeasured(
-                    frame, marks: marks, appName: app, windowTitle: title, copiesToClipboard: copiesToClipboard, followUp: followUp
+                    frame, marks: marks, appName: context.app, windowTitle: context.title, copiesToClipboard: copiesToClipboard, followUp: followUp
                 )
             }
         }

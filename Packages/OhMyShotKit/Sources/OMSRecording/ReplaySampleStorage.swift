@@ -78,12 +78,30 @@ extension ReplayRingBuffer {
     struct AudioHistory {
         private var chunks = ReplayDeque<AudioChunk>()
         private(set) var bytes = 0
+        var latestEnd: Double? { chunks.last?.end.seconds }
+        // New sound can arrive while a Save command waits for its export.
+        // Retain gaps in the rolling window, excluding intentional mute.
+        private var gaps = ReplayDeque<(start: Double, end: Double)>()
 
-        mutating func append(_ chunk: AudioChunk) {
+        mutating func noteGap(until end: Double, listeningSince start: Double?) {
+            guard let start else { return }
+            let last = max(start, latestEnd ?? start)
+            if end - last >= AudioWatch.stallAfter { gaps.append((last, end)) }
+        }
+
+        func includesGap(from start: CMTime, until end: CMTime) -> Bool {
+            let index = gaps.lowerBound { $0.end > start.seconds }
+            guard index < gaps.endIndex else { return false }
+            let gap = gaps[index]
+            return min(gap.end, end.seconds) - gap.start >= AudioWatch.stallAfter
+        }
+
+        mutating func append(_ chunk: AudioChunk, listeningSince start: Double? = nil) {
             if let last = chunks.last {
                 guard chunk.pts > last.pts, chunk.end > last.end,
                       chunk.pts >= last.end - CMTime(value: 1, timescale: 1000) else { return }
             }
+            noteGap(until: chunk.pts.seconds, listeningSince: start)
             chunks.append(chunk)
             bytes += chunk.data.count
         }
@@ -92,6 +110,7 @@ extension ReplayRingBuffer {
             while let first = chunks.first, first.end.seconds < cutoff {
                 bytes -= chunks.removeFirst().data.count
             }
+            while let first = gaps.first, first.end <= cutoff { gaps.removeFirst() }
         }
 
         func snapshot(from start: CMTime, until end: CMTime) -> [AudioChunk] {
