@@ -332,6 +332,7 @@ final class CompositionRoot {
     var collageRequestID: UUID?
     var comparisonWindow: ScreenshotComparisonWindowController?
     var pdfExportTask: Task<Void, Never>?
+    var latestAnnotationTask: Task<Void, Never>?
     var observations: [Task<Void, Never>] = []
     /// Vision's text models, compiled again in the background once a cleaner or a macOS update takes them.
     private var textModelWarmup: TextModelWarmup?
@@ -973,6 +974,7 @@ final class CompositionRoot {
         if guidesStorage?.isActive == true { guidesStorage?.stop() }
         liveTranslationStorage?.stop()
         pdfExportTask?.cancel()
+        cancelLatestAnnotation()
         comparisonWindow?.close()
         textCopier.cancelCombinedText()
         textReader.stop()

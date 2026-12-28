@@ -34,6 +34,8 @@ public final class StatusItemController {
         public let isEnabled: (() -> Bool)?
         /// Asked each time the menu opens, for an entry whose title follows what is going on.
         public let currentTitle: (() -> String)?
+        /// A second line of live information, separate from the command name used for keyboard focus.
+        public let currentDetail: (() -> String?)?
         /// Asked each time the menu opens, for an entry shown only while it applies.
         public let isHidden: (() -> Bool)?
         /// Asked each time the menu opens, for an entry with a checkmark while it is on.
@@ -48,8 +50,13 @@ public final class StatusItemController {
         private let immediate: Bool
 
         func invokeFromMenu() {
-            if immediate { perform() }
-            else { Task { @MainActor in perform() } }
+            // Availability can change during menu tracking or while the popover is being dismissed.
+            func invokeIfAvailable() {
+                guard isHidden?() != true, isEnabled?() != false else { return }
+                perform()
+            }
+            if immediate { invokeIfAvailable() }
+            else { Task { @MainActor in invokeIfAvailable() } }
         }
 
         public init(
@@ -62,6 +69,7 @@ public final class StatusItemController {
             shortcutName: KeyboardShortcuts.Name? = nil,
             isEnabled: (() -> Bool)? = nil,
             currentTitle: (() -> String)? = nil,
+            currentDetail: (() -> String?)? = nil,
             isHidden: (() -> Bool)? = nil,
             isChecked: (() -> Bool)? = nil,
             isActiveStatus: (() -> Bool)? = nil,
@@ -78,6 +86,7 @@ public final class StatusItemController {
             self.shortcutName = shortcutName ?? shortcut?.name
             self.isEnabled = isEnabled
             self.currentTitle = currentTitle
+            self.currentDetail = currentDetail
             self.isHidden = isHidden
             self.isChecked = isChecked
             self.isActiveStatus = isActiveStatus
@@ -98,6 +107,7 @@ public final class StatusItemController {
             shortcutName = nil
             isEnabled = nil
             currentTitle = nil
+            currentDetail = nil
             self.isHidden = isHidden
             isChecked = nil
             isActiveStatus = nil
@@ -117,6 +127,7 @@ public final class StatusItemController {
             shortcutName = nil
             isEnabled = nil
             currentTitle = nil
+            currentDetail = nil
             isHidden = nil
             isChecked = nil
             isActiveStatus = nil
@@ -352,7 +363,10 @@ public final class StatusItemController {
         let model = makeLauncherModel()
         launcherHighlight.clear()
         launcherModel = model
-        for key in keys { _ = handleLauncherKey(code: key, modifiers: []) }
+        // A scripted picture may move focus, but must never run a real command.
+        for key in keys where (123 ... 126).contains(key) || key == 48 {
+            _ = handleLauncherKey(code: key, modifiers: [])
+        }
         launcherModel = nil
         let view = CaptureLauncherView(model: model, highlight: launcherHighlight, perform: { _ in }, showMenu: { _, _ in })
             .background(Color(nsColor: .windowBackgroundColor))
@@ -381,7 +395,7 @@ public final class StatusItemController {
             updateVisibility()
             if let statusItem { applyIdleAppearance(to: statusItem) }
         }
-        refreshOpenLauncher()
+        refreshOpenLauncher(preservingKeyboardSelection: true)
     }
 
     private func includingStream(_ description: String) -> String {
@@ -543,15 +557,18 @@ public final class StatusItemController {
             menu.addItem(item)
         }
 
+        // This menu replaces the whole launcher while the ordinary recorder owns the icon. Keep
+        // a way back to the active production desk without stopping either output.
+        if let studio = captureEntries.first(where: { $0.id == "liveProduction" }),
+           studio.isActiveStatus?() == true, studio.isHidden?() != true {
+            menu.addItem(activeItem(for: studio))
+        }
         if let streamControl, streamControl.isHidden?() != true {
-            let item = menuTarget.item(for: streamControl)
-            item.title = streamControl.currentTitle?() ?? streamControl.title
-            if let symbol = streamControl.systemImage {
-                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            }
-            menu.addItem(item)
-            if actions.togglePause != nil || actions.toggleMicrophone != nil ||
-                actions.drawOnScreen != nil || actions.toggleCameraFill != nil { menu.addItem(.separator()) }
+            menu.addItem(activeItem(for: streamControl))
+        }
+        if menu.numberOfItems > 0, actions.togglePause != nil || actions.toggleMicrophone != nil ||
+            actions.drawOnScreen != nil || actions.toggleCameraFill != nil {
+            menu.addItem(.separator())
         }
         if let togglePause = actions.togglePause {
             add(paused ? String(localized: "Resume", bundle: .module) : String(localized: "Pause", bundle: .module),
@@ -732,6 +749,10 @@ public final class StatusItemController {
 
     /// Rebuilds the visible launcher popover in place when the user switches style or hides an item.
     public func refreshOpenLauncher() {
+        refreshOpenLauncher(preservingKeyboardSelection: false)
+    }
+
+    private func refreshOpenLauncher(preservingKeyboardSelection: Bool) {
         guard launcher.isShown else { return }
         if menuBarStyle() == .nativeMenu {
             dismissLauncher()
@@ -739,7 +760,9 @@ public final class StatusItemController {
         }
         let model = makeLauncherModel()
         launcherModel = model
-        launcherHighlight.clear()
+        // A stream transitioning between connecting, live and recovering can insert or remove a row.
+        // The keyboard tracks command identity across such changes and consumes a stale Return safely.
+        if !preservingKeyboardSelection || !launcherHighlight.fromKeys { launcherHighlight.clear() }
         guard let host = launcher.contentViewController as? NSHostingController<CaptureLauncherView> else { return }
         let maxHeight = host.rootView.maxHeight
         host.rootView = makeLauncherView(for: model, maxHeight: maxHeight)
@@ -750,15 +773,17 @@ public final class StatusItemController {
             model: model,
             highlight: launcherHighlight,
             shortcutSession: launcherShortcutSession,
-            perform: { [weak self] entry in
-                self?.dismissLauncher()
-                entry.invokeFromMenu()
-            },
+            perform: { [weak self] entry in self?.performLauncherAction(entry) },
             showMenu: { [weak self] entry, anchor in
                 self?.showLauncherMenu(entry, below: anchor)
             },
             maxHeight: maxHeight
         )
+    }
+
+    private func performLauncherAction(_ entry: Entry) {
+        dismissLauncher()
+        entry.invokeFromMenu()
     }
 
     private func showLauncher() {
@@ -841,7 +866,7 @@ public final class StatusItemController {
         case 123: direction = .left
         case 124: direction = .right
         case 36, 76, 49:
-            return launcherHighlight.press(in: model.rows)
+            return launcherHighlight.press(in: model.rows, perform: performLauncherAction)
         default:
             return false
         }
@@ -869,9 +894,14 @@ public final class StatusItemController {
 
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        let model = makeLauncherModel()
-        addActiveEntries(model.activeEntries, to: menu)
-        addCustomizedSections(from: model, to: menu)
+        let layout = makeLauncherModel().makeLayout(includingFooter: false)
+        addActiveEntries(layout.active, to: menu)
+        for section in layout.slices {
+            for entry in section.entries {
+                menu.addItem(menuTarget.item(for: entry))
+            }
+            menu.addItem(.separator())
+        }
         if let onCustomizeMenuBar {
             menu.addItem(menuTarget.item(for: Entry(
                 title: String(localized: "Customize Menu Bar…", bundle: .module),
@@ -896,25 +926,17 @@ public final class StatusItemController {
     private func addActiveEntries(_ entries: [Entry], to menu: NSMenu) {
         guard !entries.isEmpty else { return }
         for entry in entries {
-            let item = menuTarget.item(for: entry)
-            if let symbol = entry.currentSystemImage?() ?? entry.systemImage {
-                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            }
-            menu.addItem(item)
+            menu.addItem(activeItem(for: entry))
         }
         menu.addItem(.separator())
     }
 
-    private func addCustomizedSections(from model: CaptureLauncherModel, to menu: NSMenu) {
-        for section in model.orderedSections {
-            // Native Settings, Debug and Quit are added separately even when App is hidden.
-            let items = section == .app ? model.customizableAppRows : model.entries(for: section)
-            guard !items.isEmpty else { continue }
-            for entry in items {
-                menu.addItem(menuTarget.item(for: entry))
-            }
-            menu.addItem(.separator())
+    private func activeItem(for entry: Entry) -> NSMenuItem {
+        let item = menuTarget.item(for: entry)
+        if let symbol = entry.currentSystemImage?() ?? entry.systemImage {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
+        return item
     }
 
     private func addDebugEntries(to menu: NSMenu) {

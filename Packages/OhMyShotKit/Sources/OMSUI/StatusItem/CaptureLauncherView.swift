@@ -43,9 +43,39 @@ struct CaptureLauncherModel {
     /// Settings reorders the full set of commands, including temporarily hidden and promoted shortcuts.
     private var commands: [Entry] { captureEntries + toolEntries + pinEntries + historyEntries }
 
-    var captureTiles: [Entry] { arranged(allCaptureTiles.filter { !Self.isStatus($0) }) }
+    /// One reading of live state per layout. Re-checking each entry for the priority area and then its
+    /// original section could show a command twice, or omit it entirely, as a session started or stopped.
+    private struct VisibleCommands {
+        let active: [Entry]
+        let captures: [Entry]
+        let tools: [Entry]
+        let more: [Entry]
+    }
 
-    var toolTiles: [Entry] { arranged(allToolTiles.filter { !Self.isStatus($0) }) }
+    private var visibleCommands: VisibleCommands {
+        var active = visible(priorityEntries)
+        var captures = [Entry?](repeating: nil, count: Self.captureShortcuts.count)
+        var tools: [Entry] = []
+        var more: [Entry] = []
+        for entry in commands where entry.kind == .item && entry.isHidden?() != true {
+            if Self.isStatus(entry) {
+                active.append(entry)
+            } else if let shortcut = entry.shortcut {
+                if let index = Self.captureShortcuts.firstIndex(of: shortcut) {
+                    if captures[index] == nil { captures[index] = entry }
+                } else {
+                    tools.append(entry)
+                }
+            } else {
+                more.append(entry)
+            }
+        }
+        return VisibleCommands(active: active, captures: captures.compactMap { $0 }, tools: tools, more: more)
+    }
+
+    var captureTiles: [Entry] { arranged(visibleCommands.captures) }
+
+    var toolTiles: [Entry] { arranged(visibleCommands.tools) }
 
     var allCaptureTiles: [Entry] {
         let candidates = commands
@@ -58,19 +88,16 @@ struct CaptureLauncherModel {
 
     /// Commands that exist only while something runs (a waiting update, cancelling a scrolling capture,
     /// self-timer, drawing on screen, live translation, or a Studio export): they lead the launcher, so they are one click away.
-    var activeEntries: [Entry] {
-        visible(priorityEntries) + visible(commands).filter(Self.isStatus)
-    }
+    var activeEntries: [Entry] { visibleCommands.active }
 
     /// All commands without a shortcut in More, in their default order, including hidden ones.
     var allMoreRows: [Entry] {
-        commands.filter { $0.kind == .item && $0.shortcut == nil && !Self.isStatus($0) }
+        // Keep named actions such as Live Production in Settings even while promoted to the top.
+        commands.filter { $0.kind == .item && $0.shortcut == nil && ($0.id != nil || !Self.isStatus($0)) }
     }
 
     /// Visible commands without a shortcut in More, in the user's chosen order.
-    var moreRows: [Entry] {
-        arranged(allMoreRows)
-    }
+    var moreRows: [Entry] { arranged(visibleCommands.more) }
 
     /// All Images & Pins rows in their default order, including hidden ones.
     var allImageRows: [Entry] {
@@ -79,7 +106,7 @@ struct CaptureLauncherModel {
 
     /// Visible Images & Pins rows in the user's chosen order.
     var imageRows: [Entry] {
-        arranged(allImageRows)
+        arranged(visible(imageEntries))
     }
 
     /// All customizable App & Help rows in their default order (excluding Debug and Quit, which stay reachable).
@@ -92,7 +119,7 @@ struct CaptureLauncherModel {
 
     /// Visible customizable App & Help rows in the user's chosen order.
     var customizableAppRows: [Entry] {
-        arranged(allCustomizableAppRows)
+        arranged(visible(allCustomizableAppRows))
     }
 
     /// Always-available footer commands (Debug in debug builds, and Quit) so the user can never lock themselves out.
@@ -112,27 +139,14 @@ struct CaptureLauncherModel {
 
     /// Visible categories in the user's chosen order.
     var orderedSections: [MenuBarSection] {
-        sectionLayout.arranged(MenuBarSection.allCases, id: \.rawValue)
-    }
-
-    /// Whether the `.app` category is shown (so footer rows join it rather than rendering in a separate bottom group).
-    var showsAppSection: Bool {
-        orderedSections.contains(.app)
-    }
-
-    /// Entries for a given category, already filtered and ordered by `tileLayout`.
-    func entries(for section: MenuBarSection) -> [Entry] {
-        switch section {
-        case .capture: captureTiles
-        case .tools: toolTiles
-        case .more: moreRows
-        case .imagesAndPins: imageRows
-        case .app: appRows
-        }
+        sectionLayout.isDefault ? MenuBarSection.allCases : sectionLayout.arranged(MenuBarSection.allCases, id: \.rawValue)
     }
 
     private func arranged(_ entries: [Entry]) -> [Entry] {
-        tileLayout.arranged(visible(entries)) { $0.customizationID }
+        guard !tileLayout.order.isEmpty else {
+            return tileLayout.hidden.isEmpty ? entries : entries.filter { tileLayout.shows($0.customizationID) }
+        }
+        return tileLayout.arranged(entries) { $0.customizationID }
     }
 
     // MARK: The arrow keys' path
@@ -160,6 +174,8 @@ struct CaptureLauncherModel {
         let isTileGrid: Bool
         let columns: Int
         let firstRow: Int
+
+        var endRow: Int { firstRow + (entries.count + columns - 1) / columns }
     }
 
     static let tileColumns = 4
@@ -171,32 +187,53 @@ struct CaptureLauncherModel {
         let slices: [SectionSlice]
 
         var rows: [Row] {
-            active.map { Row(entries: [$0], columns: 1) }
-                + slices.flatMap { slice in
-                    slice.entries.chunked(slice.columns).map { Row(entries: Array($0), columns: slice.columns) }
+            var rows: [Row] = []
+            rows.reserveCapacity(slices.last?.endRow ?? active.count)
+            for entry in active { rows.append(Row(entries: [entry], columns: 1)) }
+            for slice in slices {
+                if slice.columns == 1 {
+                    for entry in slice.entries { rows.append(Row(entries: [entry], columns: 1)) }
+                } else {
+                    for start in stride(from: 0, to: slice.entries.count, by: slice.columns) {
+                        let end = min(start + slice.columns, slice.entries.count)
+                        rows.append(Row(entries: Array(slice.entries[start ..< end]), columns: slice.columns))
+                    }
                 }
+            }
+            return rows
         }
     }
 
-    var layout: Layout {
+    var layout: Layout { makeLayout(includingFooter: true) }
+
+    /// The native menu supplies its own Settings, Debug and Quit commands after the customizable sections.
+    func makeLayout(includingFooter: Bool) -> Layout {
         let compact = style == .compactList
-        let active = activeEntries
+        let commands = visibleCommands
+        let sections = orderedSections
         var slices: [SectionSlice] = []
-        var nextRow = active.count
-        for section in orderedSections {
-            let items = entries(for: section)
+        var nextRow = commands.active.count
+        for section in sections {
+            let items: [Entry] = switch section {
+            case .capture: arranged(commands.captures)
+            case .tools: arranged(commands.tools)
+            case .more: arranged(commands.more)
+            case .imagesAndPins: imageRows
+            case .app: includingFooter ? appRows : customizableAppRows
+            }
             guard !items.isEmpty else { continue }
             let isTiles = !compact && (section == .capture || section == .tools)
             let cols = compact ? 1 : (isTiles ? Self.tileColumns : Self.rowColumns)
-            slices.append(SectionSlice(section: section, entries: items, isTileGrid: isTiles, columns: cols, firstRow: nextRow))
-            nextRow += (items.count + cols - 1) / cols
+            let slice = SectionSlice(section: section, entries: items, isTileGrid: isTiles, columns: cols, firstRow: nextRow)
+            slices.append(slice)
+            nextRow = slice.endRow
         }
         // If the user hid the App section completely, keep Debug/Quit reachable at the bottom.
-        if !showsAppSection {
+        if includingFooter && !sections.contains(.app) {
             let cols = compact ? 1 : Self.rowColumns
             slices.append(SectionSlice(section: nil, entries: footerRows, isTileGrid: false, columns: cols, firstRow: nextRow))
         }
-        return Layout(active: active, slices: slices)
+        return Layout(active: commands.active, slices: slices)
     }
 
     var rows: [Row] { layout.rows }
@@ -266,18 +303,20 @@ final class LauncherHighlight {
         let id: String
         let title: String
         let active: Bool
+        let submenu: Bool
 
         init(_ entry: StatusItemController.Entry) {
             id = entry.customizationID
             title = entry.currentTitle?() ?? entry.title
             active = entry.isActiveStatus?() == true
+            submenu = entry.children != nil
         }
     }
 
     var cell: Cell?
     var fromKeys = false
     private var selected: Command?
-    private var pressed: Command?
+    @ObservationIgnored private var pressed: Command?
     private(set) var presses = 0
     /// Where the pointer was when the arrow keys last moved the highlight.
     var keysPointer: CGPoint?
@@ -302,6 +341,7 @@ final class LauncherHighlight {
     }
 
     func move(_ direction: CaptureLauncherModel.Direction, in rows: [Row], pointer: CGPoint) {
+        pressed = nil
         cell = CaptureLauncherModel.move(from: currentCell(in: rows), direction,
                                         rows: rows.map { ($0.entries.count, $0.columns) }) { cell in
             rows[cell.row].entries[cell.column].isEnabled?() != false
@@ -311,9 +351,11 @@ final class LauncherHighlight {
         keysPointer = pointer
     }
 
-    func press(in rows: @autoclosure () -> [Row]) -> Bool {
+    func press(in rows: @autoclosure () -> [Row],
+               perform: (StatusItemController.Entry) -> Void = { _ in }) -> Bool {
         guard fromKeys else { return false }
-        guard let current = currentCell(in: rows()), let selected else {
+        let rows = rows()
+        guard let current = currentCell(in: rows), let selected else {
             // Consume the key instead of letting the newly focused button act on a stale selection.
             clear()
             return true
@@ -321,6 +363,9 @@ final class LauncherHighlight {
         cell = current
         pressed = selected
         presses += 1
+        // A newly promoted row may be replacing the selected cell right now. Dispatch actions
+        // directly from keyDown so Stop cannot be lost or delivered to a later stream session.
+        if !selected.submenu { perform(rows[current.row].entries[current.column]) }
         return true
     }
 
@@ -328,9 +373,21 @@ final class LauncherHighlight {
         pressed == Command(entry) && entry.isHidden?() != true && entry.isEnabled?() != false
     }
 
+    /// Only a submenu waits for the row's anchor. Retire its request before opening a nested run loop.
+    func consumeMenuPress(_ sequence: Int, for entry: StatusItemController.Entry) -> Bool {
+        guard entry.children != nil, sequence == presses, fromKeys, pressed == selected, didPress(entry) else { return false }
+        self.pressed = nil
+        return true
+    }
+
+    func cancelMenuPress(_ sequence: Int) {
+        if sequence == presses, pressed?.submenu == true { pressed = nil }
+    }
+
     func hover(_ cell: Cell, inside: Bool, pointer: CGPoint) {
         if inside {
             guard !fromKeys || pointer != keysPointer else { return }
+            pressed = nil
             self.cell = cell
             fromKeys = false
         } else if self.cell == cell, !fromKeys {
@@ -367,46 +424,56 @@ struct CaptureLauncherView: View {
         // Only alive while the popover is open. Re-read countdowns, cancellations, and menu availability.
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let layout = model.layout
-            let selected = highlight.currentCell(in: layout.rows)
-            let content = VStack(alignment: .leading, spacing: 0) {
-                header
-                if let banner = inlineShortcutBanner {
-                    Text(verbatim: banner)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(.bottom, 6)
-                }
-                if !layout.active.isEmpty {
-                    VStack(spacing: model.style == .compactList ? 2 : 4) {
-                        ForEach(Array(layout.active.enumerated()), id: \.offset) { index, entry in
-                            row(entry, at: Cell(row: index, column: 0), selected: selected, emphasized: true)
-                        }
-                    }
-                    Divider().padding(.horizontal, 8).padding(.vertical, model.style == .compactList ? 6 : 8)
-                }
-                ForEach(Array(layout.slices.enumerated()), id: \.offset) { index, slice in
-                    sectionView(slice, isFirst: index == 0, selected: selected)
-                }
-            }
-            .padding(model.style == .compactList ? 6 : 8)
-            .frame(width: launcherWidth)
-            .fixedSize(horizontal: false, vertical: true)
+            // Moving the pointer changes only the highlight. Keep those reads inside the reader
+            // so hovering does not rebuild sections or re-query the availability of every command.
             ScrollViewReader { proxy in
-                ScrollView(.vertical) { content }
+                let selected = highlight.currentCell(in: layout.rows)
+                ScrollView(.vertical) { commands(in: layout, selected: selected) }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(width: launcherWidth)
                     .frame(maxHeight: maxHeight)
                     .onChange(of: highlight.fromKeys ? selected : nil) { _, cell in
                         if let cell { proxy.scrollTo(cell) }
                     }
+                    // If the selected menu disappears before receiving its anchor, the same menu
+                    // returning later must not reopen from a previous key. Keep stale Return consumed.
+                    .onChange(of: selected == nil ? highlight.presses : nil, initial: true) { _, sequence in
+                        if let sequence { highlight.cancelMenuPress(sequence) }
+                    }
             }
             .coordinateSpace(.named(Self.space))
         }
+    }
+
+    private func commands(in layout: CaptureLauncherModel.Layout, selected: Cell?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if let banner = inlineShortcutBanner {
+                Text(verbatim: banner)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(.bottom, 6)
+            }
+            if !layout.active.isEmpty {
+                VStack(spacing: model.style == .compactList ? 2 : 4) {
+                    ForEach(Array(layout.active.enumerated()), id: \.offset) { index, entry in
+                        row(entry, at: Cell(row: index, column: 0), selected: selected, emphasized: true)
+                    }
+                }
+                Divider().padding(.horizontal, 8).padding(.vertical, model.style == .compactList ? 6 : 8)
+            }
+            ForEach(Array(layout.slices.enumerated()), id: \.offset) { index, slice in
+                sectionView(slice, isFirst: index == 0, selected: selected)
+            }
+        }
+        .padding(model.style == .compactList ? 6 : 8)
+        .frame(width: launcherWidth)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var inlineShortcutBanner: String? {
@@ -518,8 +585,9 @@ struct CaptureLauncherView: View {
     }
 
     private func hideAction(for entry: Entry) -> (() -> Void)? {
-        guard let hideItem = model.hideItem, entry.isCustomizableInMenuBar else { return nil }
-        let id = entry.customizationID
+        // Promoted rows never request a hide action. Recheck promotion at invocation, since a menu
+        // may stay open across a state change, without polling each visible action on every hover.
+        guard let hideItem = model.hideItem, let id = entry.id else { return nil }
         return {
             guard entry.isCustomizableInMenuBar else { return }
             shortcutSession.stop()
@@ -595,7 +663,6 @@ struct CaptureLauncherView: View {
                             entry: entry,
                             isHighlighted: selected == cell,
                             isRinged: selected == cell && highlight.fromKeys,
-                            highlight: highlight,
                             shortcutSession: shortcutSession,
                             hover: { hover(cell, $0) },
                             perform: performAndStopRecording,

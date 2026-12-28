@@ -18,6 +18,27 @@ struct HistoryScanSpeedTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_HISTORY_SPEED"] != nil))
+    func validatingTheAnnotateLatestCommand() throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        var previous = 0
+        for count in [300, 1_000, 5_000] {
+            for index in previous..<count {
+                _ = try store.add(
+                    data: Data([1]), name: String(format: "Capture-%06d", index), fileExtension: "png",
+                    kind: .screenshot, pixelWidth: 200, pixelHeight: 100, appName: "Demo"
+                )
+            }
+            previous = count
+            let full = milliseconds { _ = store.latestScreenshot() }
+            let cold = milliseconds { _ = makeStore(store.directory).hasScreenshot() }
+            #expect(store.hasScreenshot())
+            let repeated = milliseconds { _ = store.hasScreenshot() }
+            print("HISTORY_MENU_BENCH captures=\(count) full_ms=\(full) cold_ms=\(cold) repeated_ms=\(repeated)")
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_HISTORY_SPEED"] != nil))
     func listingTheHistory() throws {
         for count in [300, 1_000, 5_000] {
             let store = HistoryStore(directory: FileManager.default.temporaryDirectory.appending(path: "HistoryScanSpeed-\(UUID().uuidString)"))

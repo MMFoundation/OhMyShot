@@ -6,6 +6,40 @@ The log distinguishes measured CPU time and footprint from macOS process energy 
 Targets: idle CPU 0.0% (60 s average), fewer than 1 idle wakeup per second, footprint under 30 MB after
 launch and under 60 MB after use.
 
+## Live Production, launcher and history after 0.13.2
+
+Measured against `3a796594` on an M3 Max, macOS 27.4, Xcode 27.2 and Swift 6.4. These are Release
+measurements of individual operations with synthetic inputs. The monitor numbers count Core Image
+renders per second after warmup. A still can reuse its rendered buffer while the engine continues
+to check the input lease. A changed source, format, geometry or dissolve requires fresh pixels.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Two different still images, 4K monitors | 23.99 renders/s | 0 renders/s |
+| Moving Program and still Preview, 4K monitors | 24.15 renders/s | 11.87 renders/s |
+| Two moving images, minimized with no outputs | 23.78 renders/s | 0 renders/s |
+| Minimized with the camera sink active | 41.69 renders/s | 29.94 renders/s |
+| Layout and keyboard rows, 43 commands, default cards | 85.87 µs | 21.98 µs |
+| Layout and keyboard rows, 43 commands, compact list | 89.06 µs | 22.81 µs |
+| Annotate Latest Capture availability, 5,000 screenshots, new store | 206.19 ms | 8.23 ms |
+| Same availability check, repeated | 225.42 ms | 0.039 ms |
+
+Four runs per engine configuration and revision gave the monitor medians. The in-memory camera
+sink still received about 30 frames/s while minimized. The launcher measured main-thread CPU time
+over 24 alternating batches of 1,000 layouts on each revision. The history check used seven trials
+per revision with the same files. A new store can still benefit from the file system cache.
+When the user activates the command, finding the newest screenshot still requires a full listing.
+It now runs off the main actor and the editor rechecks the selected file on return.
+
+The history grid now derives its selection once per view evaluation. With 5,000 synthetic rows and
+one selected screenshot, validating the grid's twelve commands took 0.246 ms instead of 11.671 ms.
+With a source-app filter it took 0.585 ms instead of 9.707 ms. These are medians of five alternating
+rounds of nine measurements with the same `-Osize` build settings. They exclude drawing and file I/O.
+
+Run `Scripts/test-live-production.sh` for frame reuse, minimization, interrupted dissolves and
+launcher regressions. Run `OMS_HISTORY_SPEED=1 swift test --package-path Packages/OhMyShotKit -c release --filter HistoryScanSpeedTests`
+for a local comparison with a full history scan.
+
 ## OhMyShot 0.12.0 build 18 on Apple silicon
 
 The following checks use an M3 Max running macOS 27.3 and Xcode 27.2 (27B5019j).

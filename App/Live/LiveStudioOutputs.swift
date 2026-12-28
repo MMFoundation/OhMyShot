@@ -98,6 +98,7 @@ extension LiveStudioModel {
         clearSensitivePreview()
         hub.stopAll()
         camera.stop()
+        finishLayerAdjustments()
     }
 
     func shutdown() async -> Bool {

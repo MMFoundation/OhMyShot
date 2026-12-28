@@ -42,7 +42,16 @@ final class LiveStudioWindow: NSWindowController, NSWindowDelegate {
 
     func present() {
         NSApp.activate(ignoringOtherApps: true)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        model.setMonitorVisible(false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        model.setMonitorVisible(true)
     }
 
     @objc private func stopForPrivacy() {

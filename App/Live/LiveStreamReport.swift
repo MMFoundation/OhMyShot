@@ -12,11 +12,12 @@ extension LiveStudioModel {
         case .stopping: return String(localized: "Stopping…")
         case .attached: break
         }
-        guard monitor.streamAttemptID == session.attempt.id else { return String(localized: "Connecting…") }
-        switch monitor.connection {
+        let status = streamStatus
+        guard status.streamAttemptID == session.attempt.id else { return String(localized: "Connecting…") }
+        switch status.connection {
         case .idle, .connecting: return String(localized: "Connecting…")
-        case .publishing where monitor.isSendingVideo: return String(localized: "Live")
-        case .publishing where !session.hasStarted && monitor.reconnects == 0: return String(localized: "Waiting for video…")
+        case .publishing where status.isSendingVideo: return String(localized: "Live")
+        case .publishing where !session.hasStarted && status.reconnects == 0: return String(localized: "Waiting for video…")
         case .publishing, .reconnecting: return String(localized: "Recovering…")
         case .failed, .rejected: return String(localized: "Disconnected")
         }
@@ -97,29 +98,75 @@ struct LiveStreamReport {
         sending = accumulated + (sendingSince.map { max(0, now - $0) } ?? 0)
     }
 
-    private func time(_ seconds: Double) -> String {
-        Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond))
+    fileprivate struct Metric: Identifiable {
+        let title: String
+        let value: String
+        var warning = false
+        var id: String { title }
     }
 
-    var rows: [(String, String)] {
+    fileprivate var timings: LiveReportTimings {
+        // The monitor samples much faster than the displayed clocks. Compare at display precision.
+        LiveReportTimings(elapsed: Int(elapsed), sending: Int(sending), kbps: kbps)
+    }
+
+    fileprivate var delivery: [Metric] {
         [
-            (String(localized: "Session duration"), time(elapsed)),
-            (String(localized: "Sending video"), time(sending)),
-            (String(localized: "Time to first video"), firstVideoMS.map { "\($0) ms" } ?? "—"),
-            (String(localized: "Local send rate"), "\(kbps) kb/s"),
-            (String(localized: "Last media sent"), lastMediaAgeMS.map { "\($0) ms" } ?? "—"),
-            (String(localized: "Last video frame sent"), lastVideoAgeMS.map { "\($0) ms" } ?? "—"),
-            (String(localized: "Queued data"), "\(pendingBytes) B · \(queueAgeMS) ms"),
-            (String(localized: "Server acknowledged"), acknowledgedBytes.map { "\($0) B" } ?? "—"),
-            (String(localized: "Reconnects / consecutive retries"), "\(reconnects) / \(retryStreak)"),
-            (String(localized: "Missed frames / busy surfaces"), "\(missedFrames) / \(surfaceDrops)"),
-            (String(localized: "Encoder / network drops"), "\(encoderDrops) / \(networkDrops)"),
-            (String(localized: "Audio lost to network / mixing"), "\(audioDropMS) ms / \(audioClockDropMS) ms"),
-            (String(localized: "Recording surface drops"), "\(movieSurfaceDrops)")
+            Metric(title: String(localized: "Time to first video"), value: firstVideoMS.map { "\($0) ms" } ?? "—"),
+            Metric(title: String(localized: "Last media sent"), value: lastMediaAgeMS.map { "\($0) ms" } ?? "—"),
+            Metric(title: String(localized: "Last video frame sent"), value: lastVideoAgeMS.map { "\($0) ms" } ?? "—"),
+            Metric(title: String(localized: "Queued data"), value: "\(pendingBytes) B · \(queueAgeMS) ms"),
+            Metric(title: String(localized: "Server acknowledged"), value: acknowledgedBytes.map { "\($0) B" } ?? "—"),
+            Metric(title: String(localized: "Reconnects / consecutive retries"), value: "\(reconnects) / \(retryStreak)", warning: retryStreak > 0)
         ]
     }
 
-    var summary: String { rows.map { "\($0.0)  \($0.1)" }.joined(separator: "\n") }
+    fileprivate var losses: [Metric] {
+        [
+            Metric(title: String(localized: "Missed frames / busy surfaces"), value: "\(missedFrames) / \(surfaceDrops)",
+                   warning: missedFrames > 0 || surfaceDrops > 0),
+            Metric(title: String(localized: "Encoder / network drops"), value: "\(encoderDrops) / \(networkDrops)",
+                   warning: encoderDrops > 0 || networkDrops > 0),
+            Metric(title: String(localized: "Audio lost to network / mixing"), value: "\(audioDropMS) ms / \(audioClockDropMS) ms",
+                   warning: audioDropMS > 0 || audioClockDropMS > 0),
+            Metric(title: String(localized: "Recording surface drops"), value: "\(movieSurfaceDrops)", warning: movieSurfaceDrops > 0)
+        ]
+    }
+
+    var summary: String {
+        (timings.metrics + delivery + losses).map { "\($0.title)  \($0.value)" }.joined(separator: "\n")
+    }
+}
+
+fileprivate struct LiveReportTimings {
+    let elapsed: Int
+    let sending: Int
+    let kbps: Int
+
+    var metrics: [LiveStreamReport.Metric] {
+        [
+            .init(title: String(localized: "Session duration"), value: Duration.seconds(elapsed).formatted(.time(pattern: .hourMinuteSecond))),
+            .init(title: String(localized: "Sending video"), value: Duration.seconds(sending).formatted(.time(pattern: .hourMinuteSecond))),
+            .init(title: String(localized: "Local send rate"), value: "\(kbps) kb/s")
+        ]
+    }
+}
+
+private struct LiveReportHighlights: View {
+    let timings: LiveReportTimings
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            ForEach(timings.metrics) { metric in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: metric.title).foregroundStyle(.secondary)
+                    Text(verbatim: metric.value).font(.title3.weight(.semibold)).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
 }
 
 struct LiveStreamReportView: View {
@@ -128,24 +175,46 @@ struct LiveStreamReportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Streaming Statistics").font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                ForEach(report.rows, id: \.0) { label, value in
-                    GridRow {
-                        Text(verbatim: label).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(verbatim: value).monospacedDigit().gridColumnAlignment(.trailing)
-                    }
+            HStack {
+                Text("Streaming Statistics").font(.headline)
+                Spacer()
+                Button(copied ? String(localized: "Copied") : String(localized: "Copy Summary")) {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(report.summary, forType: .string)
                 }
+                .controlSize(.small)
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { copied = false }
+                }
+            }
+            LiveReportHighlights(timings: report.timings)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(report.delivery) { LiveReportRow(metric: $0) }
+                Divider()
+                ForEach(report.losses) { LiveReportRow(metric: $0) }
             }
             Text("Times are estimates. Server acknowledgements include RTMP overhead and don’t confirm playback.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button(copied ? String(localized: "Copied") : String(localized: "Copy Summary")) {
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(report.summary, forType: .string)
-            }
         }
         .font(.callout)
         .padding(16)
-        .frame(width: 420, alignment: .leading)
+        .frame(width: 464, alignment: .leading)
+    }
+}
+
+/// Row-sized, value-only inputs keep live age samples from invalidating static counters.
+private struct LiveReportRow: View {
+    let metric: LiveStreamReport.Metric
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: metric.title).frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: metric.value).monospacedDigit().multilineTextAlignment(.trailing)
+                .fontWeight(metric.warning ? .semibold : .regular)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

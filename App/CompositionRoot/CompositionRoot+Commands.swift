@@ -564,11 +564,25 @@ extension CompositionRoot {
     /// Annotate Latest Capture: the newest screenshot in the history, in the editor, whether its card is still up or not.
     /// Beeps when there is none.
     private func annotateLatestCapture() {
-        guard let entry = history.latestScreenshot() else {
-            Log.hotkeys.notice("Annotate Latest Capture: no screenshot in the history")
-            return NSSound.beep()
+        guard latestAnnotationTask == nil else { return }
+        latestAnnotationTask = Task { [weak self, history] in
+            let listed = await history.loadItems().first { $0.kind == .screenshot }
+            // After a cancelled quit a new command may already own the slot.
+            guard let self, !Task.isCancelled else { return }
+            latestAnnotationTask = nil
+            // A capture may be deleted and its name reused while the listing runs off the main actor.
+            guard let listed, let entry = history.item(forFileAt: history.fileURL(for: listed)),
+                  entry.id == listed.id, entry.kind == .screenshot else {
+                Log.hotkeys.notice("Annotate Latest Capture: no screenshot in the history")
+                return NSSound.beep()
+            }
+            annotate(entry, displayID: quickAccess.item(entry.id)?.displayID)
         }
-        annotate(entry, displayID: quickAccess.item(entry.id)?.displayID)
+    }
+
+    func cancelLatestAnnotation() {
+        latestAnnotationTask?.cancel()
+        latestAnnotationTask = nil
     }
 
     /// The URL API's `add-quick-access-overlay`: a copy of a picture or a recording joins the history and gets a card,

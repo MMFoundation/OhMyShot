@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import Synchronization
 
 public enum LiveEncoderMode: String, CaseIterable, Codable, Sendable {
     case automatic, hardware, software
@@ -31,8 +32,17 @@ public struct LiveFormat: Codable, Equatable, Sendable {
 
 /// A retained, read-only image. Producers must stop writing before handing the buffer to the program.
 public struct LiveFrame: @unchecked Sendable {
+    private static let sequence = Atomic<UInt64>(0)
+
     public let buffer: CVPixelBuffer
-    public init(_ buffer: CVPixelBuffer) { self.buffer = buffer }
+    /// Copies of one delivery share its revision. A new delivery gets its own
+    /// even if Core Video recycled the address of a previously released buffer.
+    public let revision: UInt64
+
+    public init(_ buffer: CVPixelBuffer) {
+        self.buffer = buffer
+        revision = Self.sequence.wrappingAdd(1, ordering: .relaxed).newValue
+    }
 }
 
 public enum LiveAudioInput: String, CaseIterable, Codable, Sendable {

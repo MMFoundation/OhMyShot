@@ -21,5 +21,5 @@ for configuration in debug release; do
         --jobs 2 --no-parallel -c "$configuration"
 done
 swift test --package-path Packages/OhMyShotKit --jobs 2 \
-    --filter 'StreamMenuTests|CaptureLauncherTests|ReplayUITests|LauncherCommandRegressionTests'
+    --filter 'StreamMenuTests|CaptureLauncherTests|ReplayUITests|LauncherCommandRegressionTests|LauncherLayoutValidationTests'
 Scripts/test-capture-delivery.sh --live-production "$@"

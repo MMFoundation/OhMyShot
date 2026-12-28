@@ -161,6 +161,15 @@ public final class HistoryStore: Sendable {
     /// Each capture's file name by its id, as records are written and read: `item(id:)` reads one sidecar, not the
     /// whole history. A name it holds is checked against the record before it is trusted.
     private let fileNames = Mutex<[UUID: String]>([:])
+    /// A repeated menu check can skip unchanged recording sidecars ahead of the first screenshot.
+    /// Revalidate the candidate on every check, even when an edit leaves the directory unchanged.
+    private struct ScreenshotHint: Sendable {
+        let revision: RegularFileStamp.Revision
+        let recordings: [(url: URL, stamp: RegularFileStamp)]
+        let unavailable: [URL]
+        let candidate: (name: String, id: UUID)?
+    }
+    private let screenshotHint = Mutex<ScreenshotHint?>(nil)
     /// Writes a record's bytes to its sidecar; a test makes it fail.
     private let writeRecordData: @Sendable (Data, URL) throws -> Void
     private let listDirectory: @Sendable (String) throws -> [String]
@@ -780,7 +789,7 @@ public final class HistoryStore: Sendable {
                 guard try Self.exists(url.deletingPathExtension(), regular: true) else { continue }
                 item = try readRecord(at: url)
             } else {
-                guard let record = record(at: url), FileManager.default.fileExists(atPath: fileURL(for: record).path(percentEncoded: false)) else { continue }
+                guard let record = recordWithPrimary(at: url) else { continue }
                 item = record
             }
             try visit(item)
@@ -912,6 +921,76 @@ public final class HistoryStore: Sendable {
     /// no picture to mark up.
     public func latestScreenshot() -> HistoryItem? {
         items().first { $0.kind == .screenshot }
+    }
+
+    /// Menu validation only needs to know whether a screenshot exists. Visit names in ascending order
+    /// so that the first valid record per ID is the same representative `readItems` keeps for duplicate IDs.
+    public func hasScreenshot() -> Bool {
+        let revision = directoryRevision
+        if let revision, let hint = screenshotHint.withLock({ $0 }), hint.revision == revision,
+           hint.recordings.allSatisfy({ RegularFileStamp($0.url) == $0.stamp }),
+           hint.unavailable.allSatisfy({ recordWithPrimary(at: $0) == nil }) {
+            guard let candidate = hint.candidate else { return false }
+            if let item = recordWithPrimary(at: sidecarURL(forFileName: candidate.name)),
+               item.id == candidate.id, item.kind == .screenshot { return true }
+        }
+
+        guard let names = screenshotCandidates() else { return false }
+        var seen: Set<UUID> = []
+        var recordings: [(URL, RegularFileStamp)]? = []
+        var unavailable: [URL] = []
+        var candidate: (String, UUID)?
+        for name in names {
+            let url = sidecarURL(forFileName: name)
+            let stamp = RegularFileStamp(url)
+            guard let item = recordWithPrimary(at: url) else {
+                // Retry a damaged or orphaned record without decoding every unchanged recording again.
+                unavailable.append(url)
+                continue
+            }
+            guard seen.insert(item.id).inserted else {
+                recordings = nil
+                continue
+            }
+            if item.kind == .screenshot {
+                candidate = (item.fileName, item.id)
+                break
+            }
+            if let stamp { recordings?.append((url, stamp)) } else { recordings = nil }
+        }
+        if let revision, let recordings, directoryRevision == revision {
+            let hint = ScreenshotHint(revision: revision, recordings: recordings, unavailable: unavailable, candidate: candidate)
+            screenshotHint.withLock { $0 = hint }
+        }
+        return candidate != nil
+    }
+
+    private var directoryRevision: RegularFileStamp.Revision? {
+        var info = stat()
+        guard lstat(directory.path(percentEncoded: false), &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return .init(device: info.st_dev, file: info.st_ino, changedSeconds: info.st_ctimespec.tv_sec, changedNanos: info.st_ctimespec.tv_nsec)
+    }
+
+    /// Only decode sidecar names. A folder with 5,000 captures can also have tens of thousands
+    /// of pictures, annotations, and text files that menu validation never needs.
+    private func screenshotCandidates() -> [String]? {
+        guard let folder = opendir(directory.path(percentEncoded: false)) else { return nil }
+        defer { closedir(folder) }
+        let suffix = ".json".utf8
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = readdir(folder) else { return errno == 0 ? names.sorted() : nil }
+            let count = Int(entry.pointee.d_namlen)
+            guard count > suffix.count else { continue }
+            withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
+                let filename = bytes.prefix(count)
+                guard filename.suffix(suffix.count).elementsEqual(suffix),
+                      let name = String(validating: filename.dropLast(suffix.count), as: UTF8.self) else { return }
+                names.append(name)
+            }
+        }
     }
 
     /// The record of the capture whose file is `fileName`, read from its own sidecar: for what is asked often
@@ -1106,6 +1185,11 @@ public final class HistoryStore: Sendable {
     /// The record kept in the sidecar at `url`; nil when there is none, or it can't be read.
     private func record(at url: URL) -> HistoryItem? {
         try? readRecord(at: url)
+    }
+
+    private func recordWithPrimary(at url: URL) -> HistoryItem? {
+        guard let item = record(at: url), FileManager.default.fileExists(atPath: fileURL(for: item).path(percentEncoded: false)) else { return nil }
+        return item
     }
 
     private func readRecord(at url: URL) throws -> HistoryItem {

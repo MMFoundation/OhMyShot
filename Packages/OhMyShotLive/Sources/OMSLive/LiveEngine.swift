@@ -11,6 +11,9 @@ public struct LiveMonitor: Sendable {
     public fileprivate(set) var program: LiveFrame?
     public fileprivate(set) var previewScene: LiveScene?
     public fileprivate(set) var programScene: LiveScene?
+    /// The outgoing scene of the displayed dissolve. Its deadline can pass while this
+    /// picture is still on screen, so readiness must follow the rendered frame.
+    public fileprivate(set) var programPreviousScene: LiveScene?
     public fileprivate(set) var shownSources: Set<UUID> = []
     public fileprivate(set) var format: LiveFormat?
     public fileprivate(set) var renderedFrames = 0
@@ -104,6 +107,22 @@ public struct LiveMonitor: Sendable {
     }
 }
 
+/// Compare only inputs that contribute to this monitor. The keys own no source buffers, so
+/// a stopped input can release its last pixels and a recycled surface never hits an old key.
+private struct MonitorPicture: Equatable {
+    let scene: LiveScene
+    let format: LiveFormat
+    let revisions: [UInt64?]
+
+    init(_ scene: LiveScene, format: LiveFormat, images: [UUID: LiveFrame]) {
+        self.scene = scene
+        self.format = format
+        revisions = scene.layers.map {
+            $0.visible && $0.opacity > 0 ? images[$0.sourceID]?.revision : nil
+        }
+    }
+}
+
 /// A single serial clock renders the public canvas once. Each sink owns its epoch, bounded queues and failure
 /// state. Finalizing a file or negotiating a connection must never hold up the other output.
 public final class LiveEngine: @unchecked Sendable {
@@ -132,8 +151,11 @@ public final class LiveEngine: @unchecked Sendable {
     private let displayLock = NSLock()
     private var display = LiveMonitor()
     private var displayedAt: Double?
+    private var wantsMonitor = true
+    private var pendingMonitorChanges = 0
 
     // Only accessed on queue, including timer callbacks. One retained frame per monitor bounds UI backpressure.
+    private var monitorVisible = true
     private var timer: DispatchSourceTimer?
     private var timerRate = 0
     private var format = LiveFormat()
@@ -157,11 +179,14 @@ public final class LiveEngine: @unchecked Sendable {
     private var movieDropsAtStreamStart = 0
     private var totalMovieSurfaceDrops: Int { completedMovieSurfaceDrops + (movie?.surfaceDrops ?? 0) }
     private var monitor = LiveMonitor()
+    private var previewPicture: MonitorPicture?
+    private var programPicture: MonitorPicture?
     private var lastMonitorTime = -Double.infinity
     private var failures = 0
     private let compositor = LiveCompositor()
     private let previewCompositor = LiveCompositor()
     private var visible: Set<UUID> = []
+    private var hasOutput: Bool { movie != nil || stream != nil || cameraEnabled }
 
     public init(frames: @escaping @Sendable (Set<UUID>) -> [UUID: LiveFrame],
                 sendToCamera: @escaping @Sendable (LiveFrame) -> Void = { _ in }) {
@@ -232,6 +257,47 @@ public final class LiveEngine: @unchecked Sendable {
             if let connected { visible.formIntersection(connected) }
             schedule()
             applied?()
+        }
+    }
+
+    /// Hide the pictures synchronously, including across a quick minimize/restore while a
+    /// previous source lookup is in flight. Keep the clock, source checks and outputs running.
+    public func setMonitorVisible(_ visible: Bool) {
+        displayLock.withLock {
+            guard wantsMonitor != visible else { return }
+            wantsMonitor = visible
+            pendingMonitorChanges += 1
+            display.program = nil
+            display.preview = nil
+            queue.async { [self] in
+                monitorVisible = visible
+                clearMonitorPictures()
+                lastMonitorTime = -.infinity
+                if !visible {
+                    previewCompositor.reset()
+                    if !hasOutput { compositor.reset() }
+                }
+                displayLock.withLock { pendingMonitorChanges -= 1 }
+            }
+        }
+    }
+
+    private func clearMonitorPictures() {
+        programPicture = nil
+        previewPicture = nil
+        monitor.program = nil
+        monitor.preview = nil
+    }
+
+    private func updateDisplay(refreshed: Bool = false) {
+        displayLock.withLock {
+            display = monitor
+            if pendingMonitorChanges > 0 {
+                // An outstanding tick can still report its statistics, never its old picture.
+                display.program = nil
+                display.preview = nil
+            }
+            if refreshed { displayedAt = Self.now }
         }
     }
 
@@ -426,7 +492,8 @@ public final class LiveEngine: @unchecked Sendable {
             timer = nil
             timerRate = 0
             monitor = LiveMonitor()
-            displayLock.withLock { display = LiveMonitor() }
+            clearMonitorPictures()
+            updateDisplay()
             compositor.reset()
             previewCompositor.reset()
         }
@@ -525,10 +592,10 @@ public final class LiveEngine: @unchecked Sendable {
 
     private func schedule() {
         guard !gate.withLock({ $0.closed }) else { return }
-        let active = movie != nil || stream != nil || cameraEnabled
-        let showing = !visible.isEmpty || hasAudio
-        let rate = active ? format.framesPerSecond : (showing ? 12 : 0)
-        displayLock.withLock { display = monitor }
+        // The mixer has an independent clock. An empty desk needs no video lookups for its meters.
+        let showing = !visible.isEmpty || (hasAudio && (program.current != nil || preview?.layers.isEmpty == false))
+        let rate = hasOutput ? format.framesPerSecond : (showing ? 12 : 0)
+        updateDisplay()
         guard rate != timerRate else { return }
         timer?.cancel()
         timer = nil
@@ -538,11 +605,11 @@ public final class LiveEngine: @unchecked Sendable {
             compositor.reset()
             previewCompositor.reset()
             visible = []
-            monitor.preview = nil
-            monitor.program = nil
+            clearMonitorPictures()
+            monitor.shownSources = []
             monitor.programBusy = false
             monitor.previewBusy = false
-            displayLock.withLock { display = monitor }
+            updateDisplay()
             return
         }
         let clock = DispatchSource.makeTimerSource(queue: queue)
@@ -563,16 +630,26 @@ public final class LiveEngine: @unchecked Sendable {
         let refresh = now - lastMonitorTime >= 1.0 / 15
         var rendered: LiveFrame?
         var busy = false
-        if let current = program.current {
-            program.settle(at: now)
+        var picture: MonitorPicture?
+        program.settle(at: now)
+        if let current = program.current, monitorVisible || hasOutput {
+            // Always look up and validate inputs above. Every output and every dissolve gets
+            // a fresh render. Only the inactive Program monitor can reuse the previous result.
+            if !hasOutput, program.previous == nil {
+                picture = MonitorPicture(current, format: format, images: images)
+            }
             do {
-                let frame = try compositor.render(current, sources: images, format: format,
-                                                  previous: program.previous, progress: program.progress(at: now))
-                rendered = frame
-                publishFrame(frame, at: now)
+                if let picture, picture == programPicture, let previous = monitor.program {
+                    rendered = previous
+                } else {
+                    let frame = try compositor.render(current, sources: images, format: format,
+                                                      previous: program.previous, progress: program.progress(at: now))
+                    rendered = frame
+                    publishFrame(frame, at: now)
+                    monitor.renderedFrames += 1
+                }
                 failures = 0
                 monitor.renderingFailed = false
-                monitor.renderedFrames += 1
             } catch LiveCompositorError.busy {
                 // Count pressure now, even if a consumer never returns a surface. Clear the monitor
                 // rather than presenting stale pixels after a source loss or a scene change.
@@ -585,14 +662,19 @@ public final class LiveEngine: @unchecked Sendable {
         }
         guard refresh else { return }
         lastMonitorTime = now
-        monitor.program = rendered
+        programPicture = picture
+        monitor.program = monitorVisible ? rendered : nil
         monitor.programBusy = busy
         monitor.previewBusy = false
         monitor.programScene = program.current
+        monitor.programPreviousScene = program.previous
         monitor.previewScene = preview
         monitor.shownSources = Set(images.keys)
         monitor.format = format
-        if preview == program.current && program.previous == nil {
+        if !monitorVisible {
+            monitor.preview = nil
+        } else if preview == program.current && program.previous == nil {
+            previewPicture = nil
             monitor.preview = rendered
             monitor.previewBusy = busy
         } else if let preview, !preview.layers.isEmpty {
@@ -601,20 +683,22 @@ public final class LiveEngine: @unchecked Sendable {
                 thumbnail.width = 960
                 thumbnail.height = max(90, Int(960.0 * Double(format.height) / Double(format.width)) / 2 * 2)
             }
-            do {
-                monitor.preview = try previewCompositor.render(preview, sources: images, format: thumbnail)
-            } catch {
-                monitor.preview = nil
-                monitor.previewBusy = error as? LiveCompositorError == .busy
+            let picture = MonitorPicture(preview, format: thumbnail, images: images)
+            if previewPicture != picture || monitor.preview == nil {
+                previewPicture = picture
+                do {
+                    monitor.preview = try previewCompositor.render(preview, sources: images, format: thumbnail)
+                } catch {
+                    monitor.preview = nil
+                    monitor.previewBusy = error as? LiveCompositorError == .busy
+                }
             }
         } else {
+            previewPicture = nil
             monitor.preview = nil
         }
         refreshStatistics(at: Self.now)
-        displayLock.withLock {
-            display = monitor
-            displayedAt = Self.now
-        }
+        updateDisplay(refreshed: true)
     }
 
     private static func programInputs(_ scene: LiveScene) -> Set<UUID> {
@@ -717,7 +801,7 @@ public final class LiveEngine: @unchecked Sendable {
             guard monitor.streamAttemptID == lease.id, let end = lease.cutoff,
                   gate.withLock({ !$0.closed && $0.stream === lease }) else { return }
             updateTotals(stats: stats, encoder: encoder, through: end, live: false, stopping: true)
-            displayLock.withLock { display = monitor }
+            updateDisplay()
         }
     }
 }

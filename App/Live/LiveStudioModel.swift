@@ -18,10 +18,22 @@ final class LiveStudioModel {
     var closing = false
     var recording = false
     var streamSession: LiveStreamSession?
-    var streamReport: LiveStreamReport?
+    var streamReport: LiveStreamReport? {
+        didSet {
+            let summary = streamReport.map(LiveStreamSummary.init)
+            if streamSummary != summary { streamSummary = summary }
+        }
+    }
+    private(set) var streamSummary: LiveStreamSummary?
     var sendingCamera = false
     var savedFile: URL?
-    private(set) var monitor = LiveMonitor()
+    @ObservationIgnored private(set) var monitor = LiveMonitor()
+    private(set) var videoStatus = LiveVideoStatus(LiveMonitor())
+    private(set) var streamStatus = LiveStreamStatus(LiveMonitor())
+    private(set) var renderedPreview: LiveFrame?
+    private var renderedProgram: LiveFrame?
+    private(set) var movieSeconds = 0
+    private(set) var movieDrops = 0
     private(set) var master = LiveMeter()
     private(set) var levels: [LiveAudioInput: LiveMeter] = [:]
     var installedCamera = false
@@ -42,6 +54,7 @@ final class LiveStudioModel {
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var polling: Task<Void, Never>?
+    @ObservationIgnored private var unsavedLayerAdjustment = false
     @ObservationIgnored private(set) var libraryReadable = true
     @ObservationIgnored var movieURL: URL?
     @ObservationIgnored var shutdownTask: Task<Bool, Never>?
@@ -88,37 +101,50 @@ final class LiveStudioModel {
     }
 
     var active: Bool { recording || streaming || sendingCamera }
+    var isSendingStreamVideo: Bool {
+        guard let session = streamSession, session.stage == .attached else { return false }
+        return streamStatus.streamAttemptID == session.attempt.id && streamStatus.isSendingVideo
+    }
+    var hasActivePictureOutput: Bool { recording || sendingCamera || isSendingStreamVideo }
     var audioLocked: Bool { recording || streamSession != nil || work[.recording] != nil || closing }
     var locked: Bool { audioLocked || sendingCamera || work[.camera] != nil || work[.key] != nil }
     /// A new scene label must never appear on an old frame. Block the take until this exact preview has
     /// rendered and new inputs have delivered a first picture. Cutting to intentional black remains possible.
-    var previewFrame: LiveFrame? {
-        guard monitor.previewScene == desk.preview, monitor.format == desk.profile.format,
-              pictureIsCurrent(desk.preview) else { return nil }
-        return monitor.preview
+    private var previewIsCurrent: Bool {
+        videoStatus.hasPreview && videoStatus.previewScene == desk.preview
+            && videoStatus.format == desk.profile.format && pictureIsCurrent(desk.preview)
     }
 
-    var programFrame: LiveFrame? {
-        guard let current = desk.program.current, monitor.programScene == current,
-              monitor.format == desk.profile.format, pictureIsCurrent(current) else { return nil }
-        if let previous = desk.program.previous, !pictureIsCurrent(previous) { return nil }
-        return monitor.program
+    private var programIsCurrent: Bool {
+        guard videoStatus.hasProgram, let current = desk.program.current, videoStatus.programScene == current,
+              videoStatus.format == desk.profile.format, pictureIsCurrent(current) else { return false }
+        // A direct Cut can interrupt a dissolve to the very same target. Its
+        // last mixed frame is no longer the picture the operator selected.
+        if let previous = videoStatus.programPreviousScene {
+            guard previous == desk.program.previous, pictureIsCurrent(previous) else { return false }
+        }
+        return true
     }
+
+    var previewFrame: LiveFrame? { previewIsCurrent ? renderedPreview : nil }
+    var programFrame: LiveFrame? { programIsCurrent ? renderedProgram : nil }
 
     /// A failed lease can be reported before the next render. Do not show its old picture for approval.
     private func pictureIsCurrent(_ scene: LiveScene) -> Bool {
         scene.layers.allSatisfy {
-            !$0.visible || $0.opacity <= 0 || !monitor.shownSources.contains($0.sourceID) || titles[$0.sourceID] != nil
+            !$0.visible || $0.opacity <= 0 || !videoStatus.shownSources.contains($0.sourceID) || titles[$0.sourceID] != nil
         }
     }
 
     var canTake: Bool {
         guard !closing, !awaitingFirstVideo, work[.video] == nil else { return false }
-        let layers = desk.preview.layers.filter { $0.visible && $0.opacity > 0 }
-        if layers.isEmpty { return true }
-        return previewFrame != nil && layers.allSatisfy {
-            titles[$0.sourceID] == nil || monitor.shownSources.contains($0.sourceID)
+        let visible = desk.preview.layers.lazy.filter { $0.visible && $0.opacity > 0 }
+        guard !visible.isEmpty else { return true }
+        guard previewIsCurrent else { return false }
+        for layer in visible {
+            if titles[layer.sourceID] != nil && !videoStatus.shownSources.contains(layer.sourceID) { return false }
         }
+        return true
     }
 
     /// A local movie or camera can keep running while the operator adds a destination.
@@ -136,10 +162,10 @@ final class LiveStudioModel {
     }
 
     var canStart: Bool {
-        guard !closing, !transitioning, work[.key] == nil, programFrame != nil,
+        guard !closing, !transitioning, videoStatus.programPreviousScene == nil, work[.key] == nil, programIsCurrent,
               let scene = desk.program.current else { return false }
         return scene.layers.contains {
-            $0.visible && $0.opacity > 0 && titles[$0.sourceID] != nil && monitor.shownSources.contains($0.sourceID)
+            $0.visible && $0.opacity > 0 && titles[$0.sourceID] != nil && videoStatus.shownSources.contains($0.sourceID)
         }
     }
 
@@ -166,18 +192,28 @@ final class LiveStudioModel {
         work[.streaming] = task
     }
 
-    func edit(_ change: (inout LiveDesk) -> Void) {
+    func edit(adjusting: Bool = false, _ change: (inout LiveDesk) -> Void) {
         guard !closing else { return }
         let prior = desk.library
         change(&desk)
-        if prior != desk.library { saveLibrary() }
+        if prior != desk.library {
+            if adjusting { unsavedLayerAdjustment = true }
+            else { saveLibrary() }
+        }
         if !desk.preview.layers.contains(where: { $0.id == selectedLayer }) {
             selectedLayer = desk.preview.layers.last?.id
         }
         updateEngine()
     }
 
+    /// A slider updates the picture immediately. Serialize the library once when the
+    /// gesture ends, including when the sheet or the entire desk closes mid-drag.
+    func finishLayerAdjustments() {
+        if unsavedLayerAdjustment { saveLibrary() }
+    }
+
     private func saveLibrary() {
+        unsavedLayerAdjustment = false
         guard libraryReadable else { return }
         do { defaults.set(try JSONEncoder().encode(desk.library), forKey: Self.defaultsKey) }
         catch {
@@ -204,7 +240,7 @@ final class LiveStudioModel {
     func updateEngine() {
         guard !closing else { return }
         let connected = Set(titles.keys)
-        let candidates = connected.subtracting(desk.referencedSources)
+        let candidates = connected.isEmpty ? [] : connected.subtracting(desk.referencedSources)
         hub.update(format: desk.profile.format)
         // Cut on the render queue before disconnecting the previous source. Recheck references
         // on main in case another edit reused an input while this update was pending.
@@ -227,7 +263,7 @@ final class LiveStudioModel {
         } else if !needsClock {
             polling?.cancel()
             polling = nil
-            monitor = LiveMonitor()
+            applyMonitor(LiveMonitor())
             levels = [:]
             master = LiveMeter()
         }
@@ -239,11 +275,13 @@ final class LiveStudioModel {
         transitioning = desk.program.previous != nil
     }
 
-    func layer(_ id: UUID, change: (inout LiveLayer) -> Void) {
+    func layer(_ id: UUID, adjusting: Bool = false, change: (inout LiveLayer) -> Void) {
         var preview = desk.preview
         guard let index = preview.layers.firstIndex(where: { $0.id == id }) else { return }
+        let original = preview.layers[index]
         change(&preview.layers[index])
-        edit { $0.saveScene(preview) }
+        guard preview.layers[index] != original else { return }
+        edit(adjusting: adjusting) { $0.saveScene(preview) }
     }
 
     func arrange(_ id: UUID, step: Int) {
@@ -255,12 +293,19 @@ final class LiveStudioModel {
     }
 
     func clearSensitivePreview() {
-        monitor = LiveMonitor()
+        applyMonitor(LiveMonitor())
         showChoices = false
         choices = []
         titles = [:]
         polling?.cancel()
         polling = nil
+    }
+
+    func setMonitorVisible(_ visible: Bool) {
+        guard !closing else { return }
+        engine.setMonitorVisible(visible)
+        // A queued frame from before minimization must not appear on restore.
+        applyMonitor(engine.snapshot)
     }
 
     func dismissChoices() { choices = [] }
@@ -325,6 +370,7 @@ final class LiveStudioModel {
         enabledAudio.remove(input)
         engine.mixer.reset(input)
         levels[input] = nil
+        if enabledAudio.isEmpty { master = LiveMeter() }
         updateEngine()
     }
 
@@ -333,11 +379,33 @@ final class LiveStudioModel {
         engine.mixer.set(channel, for: input)
     }
 
+    private func applyMonitor(_ reading: LiveMonitor) {
+        monitor = reading
+        let video = LiveVideoStatus(reading)
+        if video != videoStatus { videoStatus = video }
+        let stream = LiveStreamStatus(reading)
+        if stream != streamStatus { streamStatus = stream }
+        if renderedPreview?.revision != reading.preview?.revision { renderedPreview = reading.preview }
+        if renderedProgram?.revision != reading.program?.revision { renderedProgram = reading.program }
+        let seconds = Int(max(0, reading.movieDuration))
+        if movieSeconds != seconds { movieSeconds = seconds }
+        if movieDrops != reading.movieDrops { movieDrops = reading.movieDrops }
+    }
+
     private func refresh() {
-        monitor = engine.snapshot
-        master = engine.mixer.masterMeter
-        for input in enabledAudio { levels[input] = engine.mixer.meter(input) }
-        if transitioning && desk.program.progress(at: LiveEngine.now) >= 1 {
+        applyMonitor(engine.snapshot)
+        if !enabledAudio.isEmpty {
+            let mixed = engine.mixer.masterMeter
+            if master != mixed { master = mixed }
+            for input in enabledAudio {
+                let level = engine.mixer.meter(input)
+                if levels[input] != level { levels[input] = level }
+            }
+        }
+        // The render queue can still be presenting the last mixed frame when
+        // the wall clock expires. Keep its sources until the picture catches up.
+        if transitioning && desk.program.progress(at: LiveEngine.now) >= 1
+            && (videoStatus.programPreviousScene == nil || !videoStatus.hasProgram) {
             transitioning = false
             edit { $0.settle(at: LiveEngine.now) }
         }

@@ -77,7 +77,14 @@ extension CompositionRoot {
             recordAudioEntry(),
             .init(
                 id: "liveProduction", title: String(localized: "Live Production…"), systemImage: "video.badge.waveform",
-                isActiveStatus: { [weak self] in self?.liveStudio?.model.active == true }
+                currentDetail: { [weak self] in
+                    guard let model = self?.liveStudio?.model, model.streamSession != nil else { return nil }
+                    return model.streamStatusTitle
+                },
+                isActiveStatus: { [weak self] in
+                    guard let model = self?.liveStudio?.model else { return false }
+                    return model.active || model.streamSession != nil
+                }
             ) { [weak self] in self?.presentLiveStudio() },
             streamControl,
             // While a Studio movie is exported after its window closed, it can be stopped from here.
@@ -212,7 +219,7 @@ extension CompositionRoot {
                     title: String(localized: "Annotate Latest Capture"),
                     systemImage: "pencil.tip.crop.circle",
                     shortcut: .annotateLatestCapture,
-                    isEnabled: { [weak self] in self?.history.latestScreenshot() != nil }
+                    isEnabled: { [weak self] in self?.history.hasScreenshot() == true }
                 ) { [weak self] in self?.handle(.annotateLatestCapture, from: .menu) },
                 .init(title: String(localized: "Capture History…"), systemImage: "clock.arrow.circlepath", shortcut: .openHistory) { [weak self] in
                     self?.usedFromMenu("openHistory")

@@ -360,7 +360,13 @@ final class HistoryModel {
     }
 
     func visibleItems(now: Date) -> [HistoryItem] {
-        let shown = activeItems.filter { item in
+        // Read the observed filters once per pass. The common unfiltered grid can
+        // use the existing array even when it contains thousands of captures.
+        let active = activeItems
+        let filter = filter, appFilter = appFilter, dateFilter = dateFilter, matches = matches
+        if filter == .all, appFilter == nil, dateFilter == .any, matches == nil { return active }
+        let calendar = Calendar.current
+        return active.filter { item in
             switch filter {
             case .all: break
             case .screenshots: if item.kind != .screenshot { return false }
@@ -368,11 +374,10 @@ final class HistoryModel {
             case .favorites: if !item.isFavorite { return false }
             }
             if let appFilter, Self.filterName(of: item) != appFilter { return false }
-            if !dateFilter.matches(item.createdAt, now: now) { return false }
+            if !dateFilter.matches(item.createdAt, now: now, calendar: calendar) { return false }
+            if let matches, matches[item.id] == nil { return false }
             return true
         }
-        guard let matches else { return shown }
-        return shown.filter { matches[$0.id] != nil }
     }
 
     /// Whether something is searched for.
@@ -397,12 +402,22 @@ final class HistoryModel {
 
     /// The selected captures shown, in the grid's order.
     var selectedItems: [HistoryItem] {
-        visibleItems.filter { selection.contains($0.id) }
+        guard !selection.isEmpty else { return [] }
+        return selectedItems(in: visibleItems)
+    }
+
+    func selectedItems(in visible: [HistoryItem]) -> [HistoryItem] {
+        let ids = selection
+        guard !ids.isEmpty else { return [] }
+        return visible.filter { ids.contains($0.id) }
     }
 
     /// The selection accepted by a screenshot-only command, always in the displayed order.
     func imageSelection(from item: HistoryItem?, minimum: Int = 1, maximum: Int = .max) -> [HistoryItem] {
-        let items = itemsActedOn(from: item)
+        Self.imageSelection(in: itemsActedOn(from: item), minimum: minimum, maximum: maximum)
+    }
+
+    static func imageSelection(in items: [HistoryItem], minimum: Int = 1, maximum: Int = .max) -> [HistoryItem] {
         guard items.count >= minimum, items.count <= maximum, items.allSatisfy({ $0.kind == .screenshot }) else { return [] }
         return items
     }

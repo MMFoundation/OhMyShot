@@ -25,7 +25,9 @@ final class StatusItemMenuTarget: NSObject, NSMenuItemValidation, NSMenuDelegate
 
     func item(for entry: StatusItemController.Entry) -> NSMenuItem {
         if let special = Self.special(entry) { return special }
-        let item = NSMenuItem(title: entry.title, action: entry.children == nil ? #selector(run(_:)) : nil, keyEquivalent: entry.keyEquivalent)
+        let item = NSMenuItem(title: entry.currentTitle?() ?? entry.title,
+                              action: entry.children == nil ? #selector(run(_:)) : nil, keyEquivalent: entry.keyEquivalent)
+        if let detail = entry.currentDetail { item.subtitle = detail() }
         item.target = self
         item.representedObject = Held(entry)
         if let shortcutName = entry.shortcutName {
@@ -52,6 +54,10 @@ final class StatusItemMenuTarget: NSObject, NSMenuItemValidation, NSMenuDelegate
         guard let held = menuItem.representedObject as? Held else { return true }
         let entry = held.entry
         if let title = entry.currentTitle?() { menuItem.title = title }
+        if let detail = entry.currentDetail {
+            let subtitle = detail()
+            if menuItem.subtitle != subtitle { menuItem.subtitle = subtitle }
+        }
         if let isHidden = entry.isHidden { menuItem.isHidden = isHidden() }
         if let isChecked = entry.isChecked { menuItem.state = isChecked() ? .on : .off }
         return entry.isEnabled?() ?? true

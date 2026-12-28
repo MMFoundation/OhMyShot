@@ -17,6 +17,15 @@ OhMyShot 0.13.0 adds **Live Production…** to the menu bar as a preview. The ex
 5. Stop the recording and use **Show Recording** to locate it. Reopen the window to confirm your
    layouts and profiles were saved. Sources need to be selected again. Nothing goes live on launch.
 
+The eye marks the scene in **Preview**. The **Program** mark stays on the exact scene that was taken.
+Editing that scene changes only Preview until the next **Cut** or **Dissolve**. When starting an output
+after a dissolve, wait for the first fully switched picture. The record, camera and broadcast symbols
+above Program show which outputs are active. The broadcast symbol appears only while video is being sent.
+
+Minimizing the desk pauses monitor drawing. Inputs, recording, streaming and the virtual camera keep
+running. Use **Live Production…** in the menu bar to bring the desk back, including while a stream
+is starting. Use the separate stop commands to end only the output you choose.
+
 ## Inputs, privacy and audio
 
 - The source picker lists displays, eligible windows and cameras. Display inputs exclude OhMyShot. A missing,
@@ -31,7 +40,7 @@ OhMyShot 0.13.0 adds **Live Production…** to the menu bar as a preview. The ex
   Live Production stops all sources and outputs. Sleep, screen lock and user switching also stop output.
 - Audio is shared across scenes. Select inputs before starting output. Gain, stereo balance, mute and effects
   change the live mix immediately. A disconnected input can be reconnected. The meter next to **Audio Mixer**
-  shows the combined level. Reduce gain if the mix clips even though the individual meters look safe.
+  shows the combined peak in dBFS. Reduce gain if the mix clips even though the individual meters look safe.
 - Each input has a noise gate, 4:1 compressor and three EQ bands at 160 Hz, 1.2 kHz and 5 kHz. **Bypass effects**
   leaves the gain, balance and mute controls in effect. The MOV contains the stereo mix. Use the existing
   Studio workflow if you need separate tracks for editing.

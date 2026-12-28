@@ -14,7 +14,8 @@ struct LiveOutputBar: View {
     @State private var confirmRemoval = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            Text("Profile").foregroundStyle(.secondary).accessibilityHidden(true)
             Picker("Profile", selection: Binding(
                 get: { model.desk.profile.id }, set: { id in model.edit { $0.selectProfile(id) } }
             )) {
@@ -22,7 +23,10 @@ struct LiveOutputBar: View {
                     Text(verbatim: profile.name).tag(profile.id)
                 }
             }
-            .frame(maxWidth: 290)
+            .labelsHidden()
+            .frame(maxWidth: 200, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
+            .help(Text(verbatim: model.desk.profile.name))
             .disabled(model.locked)
             Menu("Manage Profiles", systemImage: "slider.horizontal.3") {
                 if model.locked {
@@ -42,36 +46,57 @@ struct LiveOutputBar: View {
             }
             .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
             .help("Manage Profiles").disabled(!model.canEditServer)
-            Spacer(minLength: 0)
-            if model.sendingCamera {
-                Button("Stop Virtual Camera", systemImage: "video.slash") { model.stopCamera() }
-            } else {
-                Button("Virtual Camera…", systemImage: "video") {
-                    model.installedCamera = model.camera.isInstalled
-                    confirmCamera = true
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                let cameraOn = model.sendingCamera
+                Button {
+                    guard model.sendingCamera == cameraOn else { return }
+                    if cameraOn {
+                        model.stopCamera()
+                    } else {
+                        model.installedCamera = model.camera.isInstalled
+                        confirmCamera = true
+                    }
+                } label: {
+                    LiveOutputLabel(title: cameraOn ? "Stop Virtual Camera" : "Virtual Camera…",
+                                    symbol: cameraOn ? "video.slash" : "video", sizingTitle: "Stop Virtual Camera")
                 }
-                .disabled(model.work[.camera] != nil)
-            }
-            if model.recording {
-                Button("Stop Recording", systemImage: "stop.fill") { model.endRecording() }
-                    .disabled(model.work[.recording] != nil)
-            } else {
-                Button("Record…", systemImage: "record.circle") { chooseFile() }
-                    .disabled(!model.canStart || model.audioBusy || model.work[.recording] != nil)
-            }
-            if model.streamSession != nil {
-                Button(model.isPreparingStream ? String(localized: "Cancel Stream Start") : String(localized: "Stop Streaming"),
-                       systemImage: "stop.fill") { model.endStream() }
+                .disabled(!cameraOn && model.work[.camera] != nil)
+
+                let recording = model.recording
+                let hasSession = model.streamSession != nil
+                let canStartOutput = (!recording || !hasSession) && !model.audioBusy && model.canStart
+                Button {
+                    guard model.recording == recording else { return }
+                    if recording { model.endRecording() }
+                    else { chooseFile() }
+                } label: {
+                    LiveOutputLabel(title: recording ? "Stop Recording" : "Record…",
+                                    symbol: recording ? "stop.fill" : "record.circle", sizingTitle: "Stop Recording")
+                }
+                .disabled(model.work[.recording] != nil || (!recording && !canStartOutput))
+
+                if hasSession {
+                    let preparing = model.isPreparingStream
+                    Button { model.endStream() } label: {
+                        LiveOutputLabel(title: preparing ? "Cancel Stream Start" : "Stop Streaming",
+                                        symbol: preparing ? "xmark" : "stop.fill", sizingTitle: "Cancel Stream Start")
+                    }
                     .buttonStyle(.borderedProminent).tint(.red)
                     .disabled(!model.canStopStream)
-            } else {
-                Button("Go Live…", systemImage: "antenna.radiowaves.left.and.right") {
-                    if model.desk.profile.destination == nil { editing = model.desk.profile }
-                    else { confirmLive = true }
+                } else {
+                    Button {
+                        if model.desk.profile.destination == nil { editing = model.desk.profile }
+                        else { confirmLive = true }
+                    } label: {
+                        LiveOutputLabel(title: "Go Live…", symbol: "antenna.radiowaves.left.and.right", sizingTitle: "Cancel Stream Start")
+                    }
+                    .disabled(!canStartOutput || model.work[.streaming] != nil)
                 }
-                .disabled(!model.canStart || model.audioBusy || model.work[.streaming] != nil)
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
+        .frame(minHeight: 26)
         .sheet(item: $editing) { profile in LiveProfileEditor(model: model, profile: profile) }
         .sheet(isPresented: $confirmLive, onDismiss: {
             if editAfterConfirmation && model.canEditServer { editing = model.desk.profile }
@@ -96,6 +121,27 @@ struct LiveOutputBar: View {
     }
 }
 
+/// Reserve the localized stop or cancel label even while idle. Starting one output
+/// must not move another output’s stop target under the pointer.
+private struct LiveOutputLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let sizingTitle: LocalizedStringKey
+
+    var body: some View {
+        ZStack {
+            Text(sizingTitle).frame(minWidth: 66).padding(.leading, 24).hidden()
+            HStack(spacing: 6) {
+                Image(systemName: symbol).frame(width: 18)
+                Text(title)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+    }
+}
+
 private struct LiveProfileEditor: View {
     let model: LiveStudioModel
     @State private var draft: LiveProfile
@@ -111,39 +157,53 @@ private struct LiveProfileEditor: View {
     }
 
     var body: some View {
+        let destination = LiveDestination(address)
+        let invalidAddress = !address.isEmpty && destination == nil
         VStack(alignment: .leading, spacing: 16) {
-            Text("Output Profile").font(.title2.bold())
-            Form {
-                TextField("Profile name", text: $draft.name).disabled(serverOnly || model.locked)
-                if draft.isValid && !model.desk.accepts(draft) {
-                    Text("Choose a different profile name.").foregroundStyle(.red)
+            if serverOnly {
+                Text("Server").font(.title2.bold())
+                HStack {
+                    Text(verbatim: draft.name).lineLimit(1).help(Text(verbatim: draft.name))
+                    Spacer()
+                    Text(verbatim: "\(draft.format.width) × \(draft.format.height) · \(draft.format.framesPerSecond) fps")
+                        .foregroundStyle(.secondary).monospacedDigit().fixedSize()
                 }
-                Group {
-                    Picker("Resolution", selection: Binding(get: { draft.format.height }, set: { height in
-                        draft.format.width = height * 16 / 9
-                        draft.format.height = height
-                    })) {
-                        ForEach([360, 540, 720, 1080, 1440, 2160], id: \.self) { height in
-                            Text(verbatim: "\(height * 16 / 9) × \(height)").tag(height)
+            } else {
+                Text("Output Profile").font(.title2.bold())
+            }
+            Form {
+                if !serverOnly {
+                    Group {
+                        TextField("Profile name", text: $draft.name)
+                        if draft.isValid && !model.desk.accepts(draft) {
+                            Text("Choose a different profile name.").foregroundStyle(.red)
+                        }
+                        Picker("Resolution", selection: Binding(get: { draft.format.height }, set: { height in
+                            draft.format.width = height * 16 / 9
+                            draft.format.height = height
+                        })) {
+                            ForEach([360, 540, 720, 1080, 1440, 2160], id: \.self) { height in
+                                Text(verbatim: "\(height * 16 / 9) × \(height)").tag(height)
+                            }
+                        }
+                        Picker("Frame rate", selection: $draft.format.framesPerSecond) {
+                            ForEach([24, 25, 30, 50, 60], id: \.self) { fps in Text(verbatim: "\(fps) fps").tag(fps) }
+                        }
+                        HStack {
+                            TextField("Video bitrate", value: $draft.format.bitrateKbps, format: .number.grouping(.never))
+                            Text(verbatim: "kb/s")
+                            Stepper("Video bitrate", value: $draft.format.bitrateKbps, in: 200...50_000, step: 100)
+                                .labelsHidden()
+                        }
+                        Picker("H.264 encoder", selection: $draft.format.encoder) {
+                            Text("Automatic").tag(LiveEncoderMode.automatic)
+                            Text("Hardware").tag(LiveEncoderMode.hardware)
+                            Text("Software").tag(LiveEncoderMode.software)
                         }
                     }
-                    Picker("Frame rate", selection: $draft.format.framesPerSecond) {
-                        ForEach([24, 25, 30, 50, 60], id: \.self) { fps in Text(verbatim: "\(fps) fps").tag(fps) }
-                    }
-                    HStack {
-                        TextField("Video bitrate", value: $draft.format.bitrateKbps, format: .number.grouping(.never))
-                        Text(verbatim: "kb/s")
-                        Stepper("Video bitrate", value: $draft.format.bitrateKbps, in: 200...50_000, step: 100)
-                            .labelsHidden()
-                    }
-                    Picker("H.264 encoder", selection: $draft.format.encoder) {
-                        Text("Automatic").tag(LiveEncoderMode.automatic)
-                        Text("Hardware").tag(LiveEncoderMode.hardware)
-                        Text("Software").tag(LiveEncoderMode.software)
-                    }
+                    .disabled(model.locked)
+                    Divider()
                 }
-                .disabled(serverOnly || model.locked)
-                Divider()
                 HStack {
                     Button("YouTube") { address = LiveDestination.youtube.server.absoluteString }
                     Button("Twitch") { address = LiveDestination.twitch.server.absoluteString }
@@ -155,11 +215,12 @@ private struct LiveProfileEditor: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Enter the RTMP or RTMPS server and application only. Leave blank for local recording. Enter the key separately when going live.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if !address.isEmpty && LiveDestination(address) == nil {
+                if invalidAddress {
                     Text("Check the server address and remove any stream key or query.").foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !serverOnly && !model.locked {
-                    LiveProfileAdvice(format: draft.format, destination: LiveDestination(address))
+                    LiveProfileAdvice(format: draft.format, destination: destination)
                 }
             }
             if !serverOnly && !model.locked {
@@ -170,11 +231,11 @@ private struct LiveProfileEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     if !serverOnly { draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    draft.destination = LiveDestination(address)
+                    draft.destination = destination
                     model.saveProfile(draft)
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(!model.acceptsProfile(draft) || (!address.isEmpty && LiveDestination(address) == nil))
+                    .disabled(!model.acceptsProfile(draft) || invalidAddress)
             }
         }.padding(22).frame(width: 510)
     }
@@ -246,7 +307,8 @@ private struct LiveStreamSheet: View {
 
     private func preflight(_ destination: LiveDestination) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: profile.name).font(.headline).lineLimit(1)
+            Text(verbatim: profile.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                .help(Text(verbatim: profile.name))
             Label {
                 let server = Text(verbatim: destination.server.absoluteString).textSelection(.enabled)
                 ViewThatFits(in: .horizontal) {
@@ -263,24 +325,23 @@ private struct LiveStreamSheet: View {
             Text("Program and all enabled audio inputs will be sent to this server.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                ZStack {
-                    Color.black
-                    if let frame = model.programFrame {
-                        LiveVideoSurface(frame: frame)
+                LivePreflightPicture(model: model)
+                VStack(alignment: .leading, spacing: 6) {
+                    let scene = model.desk.program.current?.name ?? "—"
+                    let microphone = model.hub.microphoneName ?? String(localized: "Microphone")
+                    HStack {
+                        Text("Program").foregroundStyle(.secondary).fixedSize()
+                        Spacer(minLength: 6)
+                        Text(verbatim: scene).lineLimit(1).truncationMode(.middle).help(Text(verbatim: scene))
                     }
+                    .accessibilityElement(children: .combine)
+                    audioRow(.computer, label: String(localized: "Computer Audio"))
+                    audioRow(.microphone, label: microphone)
                 }
-                .frame(width: 128, height: 72)
-                .clipShape(.rect(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent("Program") { Text(verbatim: model.desk.program.current?.name ?? "—") }
-                    LabeledContent("Computer Audio") { Text(audioStatus(.computer)) }
-                    LabeledContent(model.hub.microphoneName ?? String(localized: "Microphone")) { Text(audioStatus(.microphone)) }
-                }
-                .lineLimit(1)
             }
-            if model.monitor.renderingFailed {
+            if model.videoStatus.renderingFailed {
                 Text("Couldn’t render the picture.").foregroundStyle(.orange)
-            } else if model.monitor.programBusy {
+            } else if model.videoStatus.programBusy {
                 Text("Rendering is busy. Waiting for a video frame…").foregroundStyle(.secondary)
             } else if !model.canStart {
                 Text("Check Program and reconnect a source before streaming.").foregroundStyle(.orange)
@@ -291,10 +352,38 @@ private struct LiveStreamSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Long device names may truncate. Whether the microphone is live must always be visible.
+    private func audioRow(_ input: LiveAudioInput, label: String) -> some View {
+        HStack {
+            Text(verbatim: label).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(.secondary).help(Text(verbatim: label))
+            Spacer(minLength: 6)
+            Text(verbatim: audioStatus(input)).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func audioStatus(_ input: LiveAudioInput) -> String {
         if model.reconnectable.contains(input) { return String(localized: "Disconnected") }
         if !model.enabledAudio.contains(input) { return String(localized: "Off") }
         return model.channels[input]?.muted == true ? String(localized: "Muted") : String(localized: "On")
+    }
+}
+
+/// Frame updates must not invalidate the secure field or the server and audio review.
+private struct LivePreflightPicture: View {
+    let model: LiveStudioModel
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let frame = model.programFrame {
+                LiveVideoSurface(frame: frame)
+            }
+        }
+        .frame(width: 128, height: 72)
+        .clipShape(.rect(cornerRadius: 6))
+        .accessibilityHidden(true)
     }
 }
 
@@ -332,7 +421,7 @@ struct LiveCameraSheet: View {
                     }
                 }
             }
-        }.padding(22).frame(width: 460)
+        }.padding(22).frame(width: 510)
             .background(CameraSetupWindowMarker())
     }
 }

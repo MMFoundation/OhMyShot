@@ -41,7 +41,7 @@ extension LiveStudioModel {
     }
 
     var missingProgramSources: Set<UUID> {
-        programSources.subtracting(monitor.shownSources.intersection(titles.keys))
+        programSources.subtracting(videoStatus.shownSources.intersection(titles.keys))
     }
 
     private var streamApproval: LiveStreamApproval? {
@@ -93,7 +93,7 @@ extension LiveStudioModel {
                 try Task.checkCancellation()
                 guard let self, streamSession === session, !closing else { return }
                 // Surface pressure can briefly hide a monitor picture without invalidating its inputs.
-                guard !transitioning, !audioBusy, !monitor.renderingFailed,
+                guard !transitioning, !audioBusy, !videoStatus.renderingFailed,
                       approval == streamApproval, ready == approval.sources else {
                     throw LiveEngineError.sourceChanged
                 }

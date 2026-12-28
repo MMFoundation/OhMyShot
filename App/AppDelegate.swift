@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let root {
+            // A pending history lookup must not open an editor after the quit gate has checked for one.
+            root.cancelLatestAnnotation()
             let closeEditors: (() async -> Bool)?
             if root.captures.hasInPlaceWork || root.annotations.isEditing {
                 closeEditors = {

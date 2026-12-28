@@ -5,6 +5,7 @@ import CoreMedia
 import CoreVideo
 import Darwin
 import Foundation
+import Observation
 import OMSCapture
 import OMSCore
 import OMSLive
@@ -58,6 +59,7 @@ enum LiveProductionChecks {
         precondition(model.desk.program.current == original && model.desk.preview != original)
         precondition(model.hub.frames().count == 2)
         try await wait { model.previewFrame != nil && model.programFrame != nil && model.canTake }
+        try await checkLayerAdjustments(model)
         window.setContentSize(NSSize(width: 1040, height: 720))
         view.layoutSubtreeIfNeeded()
         precondition(view.bounds.width > 900 && view.bounds.height > 600)
@@ -109,7 +111,7 @@ enum LiveProductionChecks {
         let file = folder.appending(path: "Movie.mov")
         model.beginRecording(to: file)
         await model.work[.recording]?.value
-        precondition(model.recording)
+        precondition(model.recording && model.hasActivePictureOutput && !model.isSendingStreamVideo)
         profile.destination = .youtube
         model.saveProfile(profile)
         var resized = profile
@@ -117,21 +119,26 @@ enum LiveProductionChecks {
         model.saveProfile(resized)
         precondition(model.desk.profile == profile && model.recording && !model.streaming)
         try await wait { model.monitor.movieDuration > 0.35 }
+        try await checkMinimizedRecording(studio, window: window)
         model.take(duration: 0.25)
         try await wait { !model.transitioning && model.monitor.movieDuration > 0.85 }
         precondition(model.desk.program.current == model.desk.preview)
+        precondition(model.videoStatus.programPreviousScene == nil && model.canStart)
         model.endRecording()
         await model.work[.recording]?.value
         precondition(!model.recording && model.savedFile == file)
         let duration = try await AVURLAsset(url: file).load(.duration)
         precondition(duration.seconds > 0.7)
+        try await checkInterruptedDissolve(model, target: original)
         let document = String(decoding: defaults.data(forKey: LiveStudioModel.defaultsKey)!, as: UTF8.self)
         precondition(!document.contains(key) && !document.contains(first.lastPathComponent) && !document.contains(folder.path))
+        model.layer(model.desk.preview.layers[0].id, adjusting: true) { $0.opacity = 0.7 }
         window.performClose(nil)
         try await wait { closed }
         precondition(model.hub.frames().isEmpty)
         let reopened = LiveStudioModel(defaults: defaults, secrets: secrets)
         precondition(reopened.desk.library == model.desk.library)
+        precondition(reopened.desk.preview.layers[0].opacity == 0.7)
         precondition(reopened.desk.program.current == nil && !reopened.active && reopened.hub.frames().isEmpty)
         precondition(reopened.titles.isEmpty && reopened.enabledAudio.isEmpty && !reopened.canStart)
         precondition(reopened.polling == nil)
@@ -144,6 +151,65 @@ enum LiveProductionChecks {
         try await closeDuringFailedSave(model: afterDeletion, image: first, directory: folder)
         try await checkStreamApproval(first, second, folder: folder)
         print("Live Production loaded two private pictures, took and dissolved scenes, saved the movie, and reopened offline.")
+    }
+
+    private static func checkLayerAdjustments(_ model: LiveStudioModel) async throws {
+        let key = LiveStudioModel.defaultsKey
+        let original = model.desk.preview.layers[0]
+        let program = model.desk.program.current
+        let before = model.defaults.data(forKey: key)
+        for step in 1...60 {
+            model.layer(original.id, adjusting: true) { $0.opacity = Double(step) / 100 }
+        }
+        precondition(model.desk.preview.layers[0].opacity == 0.6 && model.desk.program.current == program)
+        precondition(model.defaults.data(forKey: key) == before)
+        model.finishLayerAdjustments()
+        let saved = try JSONDecoder().decode(LiveLibrary.self, from: model.defaults.data(forKey: key)!)
+        precondition(saved == model.desk.library)
+        // Cancel puts the original geometry back, including across a later sheet dismissal.
+        model.layer(original.id, adjusting: true) { $0.opacity = 0.4 }
+        model.layer(original.id) { $0.opacity = original.opacity }
+        model.finishLayerAdjustments()
+        let restored = try JSONDecoder().decode(LiveLibrary.self, from: model.defaults.data(forKey: key)!)
+        precondition(restored == model.desk.library && model.desk.preview.layers[0] == original)
+        try await wait { model.previewFrame != nil && model.canTake }
+    }
+
+    private static func checkMinimizedRecording(_ studio: LiveStudioWindow, window: NSWindow) async throws {
+        let model = studio.model
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = model.canStart
+            _ = model.canTake
+        } onChange: { changed.withLock { $0 = true } }
+        let previous = model.programFrame?.revision
+        try await wait { model.programFrame != nil && model.programFrame?.revision != previous }
+        precondition(!changed.withLock { $0 }, "New pixels alone must not invalidate the output controls")
+        studio.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification, object: window))
+        precondition(changed.withLock { $0 } && model.previewFrame == nil && model.programFrame == nil)
+        let hiddenAt = model.monitor.movieDuration
+        try await wait { model.monitor.movieDuration > hiddenAt + 0.25 }
+        precondition(model.recording && model.hasActivePictureOutput && !model.canStart && !model.canTake)
+        precondition(model.renderedPreview == nil && model.monitor.program == nil)
+        studio.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: window))
+        try await wait { model.canStart && model.canTake }
+        precondition(model.programFrame?.revision != previous)
+        print("Minimized desk released both pictures, continued recording and restored fresh monitors.")
+    }
+
+    private static func checkInterruptedDissolve(_ model: LiveStudioModel, target: LiveScene) async throws {
+        let previous = model.desk.program.current
+        model.edit { $0.select(target.id) }
+        try await wait { model.canTake }
+        model.take(duration: 2)
+        try await wait { model.videoStatus.programPreviousScene == previous && model.programFrame != nil }
+        precondition(model.transitioning && !model.canStart)
+        let mixed = model.programFrame?.revision
+        model.take(duration: 0)
+        precondition(!model.transitioning && model.programFrame == nil && !model.canStart)
+        try await wait { model.canStart && model.programFrame != nil }
+        precondition(model.programFrame?.revision != mixed && model.videoStatus.programPreviousScene == nil)
+        print("Interrupted dissolve rejected the mixed picture until a clean Program frame arrived.")
     }
 
     private static func checkManualScreenshots(window: NSWindow, model: LiveStudioModel) async throws {
@@ -405,6 +471,7 @@ extension LiveProductionChecks {
                 && (model.notices[.credential] != nil) == (index == 1)
         }
         precondition(model.streaming && model.recording && model.monitor.streamAccepted && model.canTake)
+        precondition(model.isSendingStreamVideo)
         precondition(model.notices[.stream] == nil && model.notices[.desk] != nil)
         precondition(model.streamStatusTitle == String(localized: "Live"))
         let summary = model.streamReport!.summary
@@ -412,6 +479,7 @@ extension LiveProductionChecks {
         precondition(!String(decoding: model.defaults.data(forKey: LiveStudioModel.defaultsKey)!, as: UTF8.self).contains(candidate))
         model.endStream()
         precondition(model.isStoppingStream && !model.canStopStream && model.streamStatusTitle == String(localized: "Stopping…"))
+        precondition(!model.isSendingStreamVideo && model.hasActivePictureOutput)
         await model.work[.streaming]?.value
         precondition(!model.streaming && model.recording && model.streamReport?.firstVideoMS != nil)
         try await wait { !receiver.isRunning }

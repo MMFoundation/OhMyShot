@@ -9,7 +9,6 @@ struct LauncherTile: View {
     let entry: StatusItemController.Entry
     let isHighlighted: Bool
     let isRinged: Bool
-    let highlight: LauncherHighlight
     let shortcutSession: LauncherShortcutSession
     let hover: (Bool) -> Void
     let perform: (StatusItemController.Entry) -> Void
@@ -57,7 +56,6 @@ struct LauncherTile: View {
                             onHide: onHide, onCustomize: onCustomize)
         }
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { perform(entry) } }
     }
 }
 
@@ -131,10 +129,31 @@ struct CompactLauncherRow: View {
             itemContextMenu(shortcut: entry.shortcut, session: shortcutSession, openInSettings: editShortcutInSettings,
                             onHide: onHide, onCustomize: onCustomize)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CaptureLauncherView.space)) } action: { frame = $0 }
+        .launcherMenuAnchor(for: entry, frame: $frame, highlight: highlight, selected: isRinged, showMenu: showMenu)
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { press() } }
         .help(title)
+    }
+}
+
+private extension View {
+    /// Only submenu commands need launcher-relative placement. Ordinary rows can scroll without writing
+    /// a new frame into SwiftUI state for every step of the scroll.
+    @ViewBuilder
+    func launcherMenuAnchor(for entry: StatusItemController.Entry, frame: Binding<CGRect>, highlight: LauncherHighlight,
+                            selected: Bool, showMenu: @escaping (StatusItemController.Entry, CGRect) -> Void) -> some View {
+        if entry.children != nil {
+            let ready = selected && !frame.wrappedValue.isEmpty
+            onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CaptureLauncherView.space)) } action: {
+                frame.wrappedValue = $0
+            }
+            .onChange(of: ready ? highlight.presses : nil, initial: true) { _, sequence in
+                if let sequence, highlight.consumeMenuPress(sequence, for: entry) {
+                    showMenu(entry, frame.wrappedValue)
+                }
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -328,10 +347,27 @@ struct LauncherRow: View {
                         .foregroundStyle(emphasized ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
                         .frame(width: 18)
                 }
-                // A long name in another language takes a second line; a command is never cut short.
-                Text(verbatim: title).font(.system(size: 12)).lineLimit(2)
+                let name = Text(verbatim: title).font(.system(size: 12))
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
+                if let detail = entry.currentDetail?() {
+                    let status = Text(verbatim: detail).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            name.fixedSize()
+                            Spacer(minLength: 10)
+                            status.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            name
+                            status.fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    name.lineLimit(2)
+                    Spacer(minLength: 4)
+                }
                 if entry.children != nil {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
                 } else if entry.isChecked?() == true {
@@ -354,9 +390,8 @@ struct LauncherRow: View {
                 Button(action: onCustomize) { Text("Customize Menu Bar…", bundle: .module) }
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CaptureLauncherView.space)) } action: { frame = $0 }
+        .launcherMenuAnchor(for: entry, frame: $frame, highlight: highlight, selected: isRinged, showMenu: showMenu)
         .onHover { hover($0 && isEnabled) }
-        .onChange(of: highlight.presses) { if isRinged, highlight.didPress(entry) { press() } }
         .help(title)
         .commandKey(entry.keyEquivalent)
     }

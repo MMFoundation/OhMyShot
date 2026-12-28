@@ -78,6 +78,35 @@ struct HistorySelectionTests {
         #expect(model.selectedItems.map(\.id) == items.map(\.id))
     }
 
+    @Test func gridCommandsUseTheCurrentVisibleOrderAndIgnoreHiddenSelections() throws {
+        let (model, items) = try model(count: 3)
+        defer {
+            model.release()
+            try? FileManager.default.removeItem(at: model.store.directory)
+        }
+        // Undo checks that the original capture still exists before restoring the row.
+        try FileManager.default.createDirectory(at: model.store.directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: model.store.fileURL(for: items[0]))
+        let recording = HistoryItem(kind: .recording, pixelWidth: 10, pixelHeight: 10, appName: nil, fileName: "clip.mov")
+        model.items = [items[2], recording, items[0], items[1]]
+        model.selectAll()
+        let mixed = model.selectedItems(in: model.visibleItems)
+        #expect(mixed.map(\.id) == [items[2].id, recording.id, items[0].id, items[1].id])
+        #expect(HistoryModel.imageSelection(in: mixed).isEmpty)
+
+        model.filter = .screenshots
+        model.stageTrash(items[0])
+        model.selection = Set(model.items.map(\.id))
+        let filtered = model.selectedItems(in: model.visibleItems)
+        #expect(filtered.map(\.id) == [items[2].id, items[1].id])
+        #expect(HistoryModel.imageSelection(in: filtered).map(\.id) == model.pdfItems(from: nil).map(\.id))
+        #expect(model.undoPendingTrash())
+        model.selectAll()
+        #expect(model.selectedItems(in: model.visibleItems).map(\.id) == [items[2].id, items[0].id, items[1].id])
+        model.clearSelection()
+        #expect(model.selectedItems(in: model.visibleItems).isEmpty)
+    }
+
     /// One capture goes at once, as in Finder; several, or everything the window shows, only once confirmed.
     @Test func severalCapturesAskBeforeTheyGo() throws {
         var trashed: [UUID] = []
