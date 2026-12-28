@@ -9,6 +9,19 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-28
+
+### Easier settings and a smoother update
+
+- **Find the right setting.** The sidebar now groups 12 panes by task. Capture Setup covers how you select an area, and Screenshot Output covers what happens to the image.
+- **Go straight to a result.** Press Command-F and choose an individual setting or section. The window scrolls to it and highlights it. On long pages, use Jump to Section to reach Video Quality, Instant Replay or a shortcut group.
+- **Download with one click.** We fixed a race that could make Update Now do nothing or ask twice. Starting with this version, a quiet reminder shows the version and download size. Download Update starts the transfer in the same window. You can cancel while it downloads.
+- **Choose when to restart.** Once the update is ready, choose Install and Relaunch or Install on Quit. Active captures, recordings, live broadcasts and edits hold off an immediate restart. Finishing your work never triggers a restart on its own.
+
+**Upgrading from an earlier version?** If Update Now closes the reminder without starting the download, open the OhMyShot menu bar icon and select the available version again.
+
+[Changes in this release][0.13.4 changes]
+
 ## [0.13.3] - 2026-12-28
 
 ### Live Production and faster capture tools
@@ -846,7 +859,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.4...HEAD
+[0.13.4]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.4
+[0.13.4 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.3
 [0.13.3 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.2

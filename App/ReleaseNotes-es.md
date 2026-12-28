@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-28
+
+### Ajustes más fáciles de encontrar y actualizaciones más sencillas
+
+- **Encuentra el ajuste adecuado.** Las 12 páginas de la barra lateral se organizan en cuatro grupos. En «Cómo capturar» eliges cómo seleccionar el área. En «Salida de capturas» eliges el formato y las acciones posteriores.
+- **Ve directamente a un resultado.** Pulsa ⌘F y elige un ajuste o una sección para verlo resaltado. En las páginas largas, «Ir a la sección» permite acceder a la calidad de vídeo, la repetición instantánea o un grupo de atajos.
+- **Descarga con un clic.** Corregimos un fallo que podía dejar el botón de actualización sin respuesta o pedir confirmación dos veces. A partir de esta versión, un aviso discreto muestra la versión y el tamaño. Pulsa «Descargar» para ver el progreso o cancelar la descarga en la misma ventana.
+- **Decide cuándo reiniciar la app.** Una vez lista la actualización, elige «Instalar y reiniciar» o «Instalar al salir». El reinicio se aplaza mientras capturas, grabas, emites en directo o editas. Al terminar, la app espera tu confirmación.
+
+**Si actualizas desde una versión anterior** y el aviso se cierra sin iniciar la descarga, vuelve a seleccionar la versión disponible en el menú de OhMyShot de la barra de menús.
+
 ## [0.13.3] - 2026-12-28
 
 ### Producción en directo y capturas más ágiles

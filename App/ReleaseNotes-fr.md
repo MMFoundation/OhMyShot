@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-28
+
+### Des réglages plus faciles à trouver et des mises à jour plus simples
+
+- **Trouvez le bon réglage.** Les 12 pages de la barre latérale sont réparties en quatre groupes. « Mode de capture » regroupe les options de sélection et « Sortie des captures » les formats et les actions après la capture.
+- **Accédez directement à un résultat.** Appuyez sur ⌘F et choisissez un réglage ou une section pour l’afficher en surbrillance. Sur les pages longues, « Aller à la section » permet de retrouver la qualité vidéo, le replay instantané ou un groupe de raccourcis.
+- **Téléchargez en un clic.** Le bouton de mise à jour pouvait rester sans effet ou entraîner une deuxième demande de confirmation. Désormais, un rappel discret indique la version et la taille du téléchargement. Cliquez sur « Télécharger » pour suivre ou annuler le transfert dans la même fenêtre.
+- **Choisissez quand relancer l’app.** Une fois la mise à jour prête, choisissez « Installer et relancer » ou « Installer à la fermeture ». La relance est suspendue pendant une capture, un enregistrement, une diffusion en direct ou une modification. Elle ne se déclenche pas à la fin de votre travail.
+
+**Depuis une ancienne version**, si le rappel se ferme sans lancer le téléchargement, sélectionnez à nouveau la version proposée dans le menu OhMyShot de la barre des menus.
+
 ## [0.13.3] - 2026-12-28
 
 ### Production en direct et outils de capture plus réactifs
