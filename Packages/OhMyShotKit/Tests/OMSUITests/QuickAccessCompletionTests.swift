@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import OMSCore
 import Testing
@@ -520,7 +521,8 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
 
     /// A capture saved from Capture History (or the editor) while its card is up is not saved again when the card closes by
     /// itself with Save and Close: the card goes with the copy saved there, and none of its own.
-    @Test func saveAndCloseSavesNoSecondCopyOfACaptureSavedElsewhere() async throws {
+    @Test(arguments: [false, true])
+    func saveAndCloseSavesNoSecondCopyOfACaptureSavedElsewhere(tagged: Bool) async throws {
         let folder = try exportDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         var actions = actions(succeeds: true)
@@ -536,6 +538,9 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         defer { controller.dismissAll() }
         let export = try Self.writeExport(in: folder, named: "history-export.png")
         controller.markSaved(capture.id, at: export)
+        if tagged {
+            try #require(setxattr(export.path(percentEncoded: false), "com.apple.lastuseddate#PS", [1, 2], 2, 0, 0) == 0)
+        }
         controller.closeDueCards(at: ProcessInfo.processInfo.systemUptime + 3600)
         for _ in 0..<20 { await Task.yield() }
         #expect(saves == 0)
