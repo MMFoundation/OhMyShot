@@ -68,6 +68,30 @@ extension QuickAccessWindowTests {
             }
         }
 
+        @Test func restoringPendingTrashAlsoRenewsTheOtherCards() async throws {
+            try await QuickAccessHistoryFixture()(configure: {
+                $0.preferences = { QuickAccessPreferences(closeAfter: 10) }
+            }) { cards, make in
+                defer { cards.dismissAll() }
+                var now: TimeInterval = 0
+                cards.clock = { now }
+                let first = try make(), second = try make()
+                cards.add(first)
+                cards.add(second)
+                now = 9
+                cards.perform(.moveToTrash, on: second, keyed: false)
+                try #require(!cards.trashing.isEmpty)
+                cards.restoreRecentlyClosed()
+                #expect(cards.trashing.isEmpty)
+                now = 11
+                cards.closeDueCards(at: now)
+                #expect(cards.itemIDs == [first.id, second.id])
+                now = 19
+                cards.closeDueCards(at: now)
+                #expect(cards.isEmpty)
+            }
+        }
+
         @Test func aHeldCountdownStillHasItsFullIntervalWhenReleased() throws {
             var actions = QuickAccessWindowTests.inertActions(succeeds: false)
             actions.preferences = { QuickAccessPreferences(closeAfter: 10) }

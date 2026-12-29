@@ -909,6 +909,15 @@ public final class QuickAccessController {
         for entry in released { actions.closed(entry.item) }
     }
 
+    /// The restore command extends the stack's time even when it first undoes Trash.
+    /// A card's own Undo still affects only that card.
+    func restorePendingTrash() -> Bool {
+        guard undoTrash() else { return false }
+        restartStackCountdowns()
+        updateCountdowns()
+        return true
+    }
+
     /// Brings back a card waiting to go to the Trash: the one moved last, without `id`. False when none waits.
     @discardableResult
     public func undoTrash(_ id: UUID? = nil) -> Bool {
