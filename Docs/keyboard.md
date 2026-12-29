@@ -79,7 +79,8 @@ With something highlighted, outside All-In-One:
 | Key | What it does |
 | --- | --- |
 | Shift, Option, Command *held* | Change its size as the pointer moves: every side, two opposite sides, or one side. |
-| Space *held* | Moves it with the pointer. A tap without moving switches to choosing a window. |
+| Space | Switches to choosing a window. |
+| Shift-Space *held* | Moves it with the pointer. |
 | Click, Return | Takes it. Return only once its size or place has changed. |
 | Escape | Discards an adjustment and resumes tracking the pointer. With no adjustment, cancels the capture. |
 

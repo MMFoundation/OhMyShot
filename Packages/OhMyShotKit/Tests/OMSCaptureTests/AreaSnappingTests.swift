@@ -175,7 +175,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         defer { session.controller.cancel() }
         let view = session.view
         #expect(view.keyHelp.contains("Shift, Option or Command"))
-        #expect(view.debugShortcuts.map(\.key).starts(with: ["⇧", "⌥", "⌘", "Space"]))
+        #expect(view.debugShortcuts.map(\.key).starts(with: ["⇧", "⌥", "⌘", "Space", "⇧Space"]))
         #expect(view.debugShortcuts.contains { $0.key == "Scroll" })
         #expect(view.debugShortcuts.contains { $0.key == "⇧↩" })
         #expect(view.accessibilityValue() as? String == "button  ·  160 × 60")
@@ -261,8 +261,10 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == edge }
         try #require(session.view.snappedElement == edge)
         press(session, [])
+        press(session, .shift)
         try space(session, down: true)
         hover(session, at: CGPoint(x: 100_730, y: 220))
+        press(session, [])
         try space(session, down: false)
         let expected = edge.frame.intersection(Self.displayA.frame).offsetBy(dx: -10, dy: 0)
         #expect(session.view.adjusted == expected)
@@ -270,14 +272,15 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(region(session.outcome) == expected)
     }
 
-    @Test func aStationarySpaceTapAfterResizingSwitchesToWindowSelection() async throws {
+    @Test func spaceAfterResizingSwitchesToWindowSelection() async throws {
         let session = try await beginAdjusting(.command)
         defer { session.controller.cancel() }
         move(session, by: 10, 0)
         press(session, [])
         try space(session, down: true)
-        try space(session, down: false)
         #expect(session.view.mode == .window && session.view.adjusted == nil && !session.view.showsHand)
+        try space(session, down: false)
+        #expect(session.view.mode == .window)
     }
 
     @Test func cancellingAPressOnAnAdjustmentRestoresTracking() async throws {
@@ -300,7 +303,9 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         move(session, by: 20, 0)
         press(session, [])
         let sized = grown(button.frame, right: 20)
+        press(session, .shift)
         controller.overlayView(view, didPressSpace: false)
+        press(session, [])
         #expect(view.showsHand && view.mode == .area)
         move(session, by: 50, 15)
         #expect(view.adjusted == sized.offsetBy(dx: 30, dy: 15))
@@ -323,7 +328,9 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         defer { session.controller.cancel() }
         move(session, by: 5, 0)
         press(session, [])
+        press(session, .shift)
         session.controller.overlayView(session.view, didPressSpace: false)
+        press(session, [])
         move(session, by: -5000, 0)
         #expect(session.view.adjusted?.minX == Self.displayA.frame.minX)
         #expect(session.view.adjusted?.size == CGSize(width: 90, height: 40))
@@ -342,53 +349,66 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         if down { session.view.keyDown(with: event) } else { session.view.keyUp(with: event) }
     }
 
-    @Test func spaceHeldCarriesAHighlightLeftAsItWas() async throws {
-        let session = try await beginAdjusting([])
+    @Test func shiftAndSpaceHeldCarryAHighlightLeftAsItWas() async throws {
+        let session = try await beginAdjusting(.shift)
         defer { session.controller.cancel() }
         try space(session, down: true)
         #expect(session.view.mode == .area && session.view.showsHand)
         try space(session, down: true, isRepeat: true)
         move(session, by: 60, -25)
         #expect(session.view.adjusted == button.frame.offsetBy(dx: 60, dy: -25))
+        press(session, [])
         try space(session, down: false)
         #expect(session.view.mode == .area && !session.view.showsHand)
-        // It stays where it was put, Space takes hold of it again, and a click takes it.
+        // It stays where it was put, and a click takes it.
         move(session, by: 0, 0)
-        try space(session, down: true)
-        move(session, by: 1, 0)
-        try space(session, down: false)
-        #expect(session.view.mode == .area)
         click(session)
-        #expect(region(session.outcome) == button.frame.offsetBy(dx: 61, dy: -25))
+        #expect(region(session.outcome) == button.frame.offsetBy(dx: 60, dy: -25))
     }
 
-    @Test func aTapOfSpaceStillChoosesAWindow() async throws {
-        let session = try await beginAdjusting([])
+    @Test(arguments: [OverlayController.Purpose.screenshot, .record])
+    func spaceChoosesAWindowAtOnceHoweverThePointerMoves(purpose: OverlayController.Purpose) async throws {
+        let session = try await beginAdjusting([], purpose: purpose)
         defer { session.controller.cancel() }
         try space(session, down: true)
-        move(session, by: 2, 1)
-        #expect(session.view.mode == .area && session.view.adjusted == button.frame)
-        try space(session, down: false)
         #expect(session.view.mode == .window && session.view.adjusted == nil && !session.view.showsHand)
+        move(session, by: 40, 15)
+        try space(session, down: true, isRepeat: true)
+        try space(session, down: false)
+        #expect(session.view.mode == .window && session.view.adjusted == nil)
         try space(session, down: true)
         try space(session, down: false)
         #expect(session.view.mode == .area)
+        // Hovered, the whole window is highlighted, and a click takes it.
+        try space(session, down: true)
+        try space(session, down: false)
+        session.view.movePointer(to: onButton)
+        #expect(session.view.hoveredWindow?.id == window.id && session.view.pickedElement == nil)
+        #expect(session.view.confirmWindowSelection(target: session.view.hoveredWindow, element: nil, modifiers: []))
+        if purpose == .record {
+            guard case .window(let target) = session.controller.recordingSetup?.target else { return #expect(Bool(false)) }
+            #expect(target.id == window.id)
+        } else {
+            guard case .window(let target, _) = session.outcome else { return #expect(Bool(false)) }
+            #expect(target.id == window.id)
+        }
     }
 
-    @Test func spaceWithAKeyOrThePressHeldIsNoTap() async throws {
+    @Test func spaceWithTheKeysOfTheShortcutStillDownChoosesAWindow() async throws {
+        let session = try await beginAdjusting([.shift, .option, .control, .command])
+        defer { session.controller.cancel() }
+        try space(session, down: true)
+        #expect(session.view.mode == .window && session.view.adjusted == nil)
+    }
+
+    @Test func aHighlightCarriedNowhereFollowsThePointerAgain() async throws {
         let session = try await beginAdjusting(.shift)
         defer { session.controller.cancel() }
-        // Shift let go first, the hand still holds the highlight; Space let go, it follows the pointer again.
         try space(session, down: true)
         press(session, [])
         #expect(session.view.showsHand && session.view.adjusted == button.frame)
         try space(session, down: false)
         #expect(session.view.mode == .area && session.view.adjusted == nil)
-        // A click with Space held takes nothing and chooses no window.
-        try space(session, down: true)
-        click(session)
-        try space(session, down: false)
-        #expect(session.outcome == nil && session.view.mode == .area && session.view.adjusted == nil)
     }
 
     @Test func theSizeStaysWithTheKeysLetGoAndEscapeGoesBackAStep() async throws {

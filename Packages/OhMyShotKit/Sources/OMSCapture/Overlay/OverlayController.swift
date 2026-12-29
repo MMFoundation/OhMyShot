@@ -407,8 +407,6 @@ public final class OverlayController {
     private var adjustment: HighlightAdjustment?
     /// The hand that carries it: Space is held, and the mouse button with it.
     private var hand = (space: false, button: false)
-    /// Space took hold of the highlight and has done nothing with it: let go now, it chooses a window.
-    private var spaceIsTap = false
     private var cursorIsHand = false
     private var isCarrying: Bool { hand.space || hand.button }
     /// The press took a highlight whose size the keys held changed, so on its release they say nothing more.
@@ -969,7 +967,6 @@ public final class OverlayController {
         hoverCatalogRequestID = UUID()
         hovered = nil
         hand = (false, false)
-        spaceIsTap = false
         cursorIsHand = false
         adjustment = nil
         heldModifiers = NSEvent.modifierFlags.intersection(Self.modifierKeys)
@@ -3349,7 +3346,6 @@ extension OverlayController {
         if adjustment != nil {
             if before.isEmpty { adjustment?.changed = false }
             adjustment?.grip(at: point)
-            if !held.isEmpty { spaceIsTap = false }
             return releaseUnchanged(at: point)
         }
         guard before.isEmpty, !held.isEmpty, held.isSubset(of: Self.adjustmentKeys), holdHighlight(at: point) else { return }
@@ -3372,7 +3368,7 @@ extension OverlayController {
         updateHover(at: point)
     }
 
-    /// Takes hold of what is held with Space or lets go of it, the pointer a hand meanwhile. Pressed with Space down, the
+    /// Takes hold of what is held with Shift and Space or lets go of it, the pointer a hand meanwhile. Pressed with Space down, the
     /// mouse button goes on carrying it after Space is let go.
     private func setHand(space: Bool, button: Bool) {
         guard adjustment != nil, hand != (space, button) else { return }
@@ -3389,7 +3385,7 @@ extension OverlayController {
     /// Draws what is held, carried with the hand or its sides moved with the pointer while a key is.
     private func adjust(to point: CGPoint) {
         if isCarrying {
-            if adjustment?.carry(to: point) == true { spaceIsTap = false }
+            adjustment?.carry(to: point)
         } else if !heldModifiers.isDisjoint(with: Self.adjustmentKeys) {
             adjustment?.drag(to: point, moving: heldModifiers.contains(.shift) ? .all : heldModifiers.contains(.option) ? .pair : .one)
         }
@@ -3414,7 +3410,6 @@ extension OverlayController {
     }
 
     private func endAdjustment() {
-        spaceIsTap = false
         setHand(space: false, button: false)
         adjustment = nil
         for entry in entries.values {
@@ -3634,7 +3629,6 @@ extension OverlayController {
 extension OverlayController: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didPressAt point: CGPoint) {
         if hand.space, adjustment != nil {
-            spaceIsTap = false
             return setHand(space: true, button: true)
         }
         beginSelection(on: view, at: point, usingKeyboard: false)
@@ -4063,9 +4057,8 @@ extension OverlayController: OverlayViewDelegate {
             return
         }
         guard !isRepeat else { return }
-        if adjustment != nil || holdHighlight(at: pointer ?? NSEvent.mouseLocation) {
-            // A previous resize does not turn a stationary Space tap into another movement.
-            spaceIsTap = heldModifiers.isEmpty && !hand.button
+        // Shift alone: the keys of the shortcut that opened the overlay can still be down.
+        if hand.button || (heldModifiers == .shift && (adjustment != nil || holdHighlight(at: pointer ?? NSEvent.mouseLocation))) {
             setHand(space: true, button: hand.button)
         } else if isAllInOne, view.mode == .area {
             setAllInOneSelection(areaOnly: !allInOneAreaOnly, purpose: allInOneMode, from: view)
@@ -4076,10 +4069,7 @@ extension OverlayController: OverlayViewDelegate {
 
     func overlayViewDidReleaseSpace(_ view: OverlayView) {
         drag?.spaceHeld = false
-        let isTap = spaceIsTap
         setHand(space: false, button: hand.button)
-        spaceIsTap = false
-        if isTap { return overlayView(view, didSwitchTo: .window) }
         releaseUnchanged(at: pointer ?? NSEvent.mouseLocation)
     }
 
