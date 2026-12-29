@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import OMSCore
+import SwiftUI
 import Testing
 @testable import OMSUI
 
@@ -179,13 +180,185 @@ struct QuickAccessCardButtonsTests {
         #expect(SettingsTab.quickAccess.row(matching: "share") == "Buttons")
     }
 
-    /// Customize Buttons… lists every button once, by the name the layout keeps it under, in its own order.
-    @Test func theSheetListsEveryButtonByItsName() {
-        #expect(QuickAccessButtonsSheet.capsules.map(\.id) == CardControlLayout.Capsule.allCases.map(\.rawValue))
-        let sides = QuickAccessButtonsSheet.sides(deletesImmediately: false)
-        #expect(sides.map(\.id) == CardControlLayout.Extra.allCases.map(\.rawValue))
-        #expect(sides.filter(\.hiddenByDefault).map(\.id) == ["airDrop", "share"])
-        #expect(sides.first { $0.id == "trash" }?.title == "Move to Trash")
-        #expect(QuickAccessButtonsSheet.sides(deletesImmediately: true).first { $0.id == "trash" }?.title == "Delete")
+    /// A card with its buttons put spot by spot, under the pointer.
+    private func card(
+        _ spots: [CardSpots.Spot: CardSpots.Tool], kind: HistoryItem.Kind = .screenshot, width: CGFloat = 220, height: CGFloat = 172
+    ) throws -> CaptureCardView {
+        let card = CaptureCardView(item: try item(kind: kind), size: .medium)
+        card.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        card.uploadMenu = { .upload }
+        card.spots = CardSpots(spots)
+        card.setHovering(true)
+        card.layout()
+        card.actions.layoutSubtreeIfNeeded()
+        return card
+    }
+
+    private func button(_ title: String, of card: CaptureCardView) -> CardButton? {
+        (card.subviews + card.actions.arrangedSubviews).compactMap { $0 as? CardButton }.first { $0.title == title }
+    }
+
+    /// A click on the picture does what Settings chose, a second one no more, and gives the card the keys where the capture
+    /// has no such tool or nothing was chosen.
+    @Test func aClickOnThePictureDoesWhatWasChosen() throws {
+        for (picture, kind, commands, focuses) in [
+            (CardSpots.Tool.annotate, HistoryItem.Kind.screenshot, [CardCommand.annotate], 0),
+            (.pin, .recording, [.annotate], 1), (nil, .screenshot, [.annotate], 1),
+        ] as [(CardSpots.Tool?, HistoryItem.Kind, [CardCommand], Int)] {
+            let card = try card([.leading1: .close], kind: kind)
+            card.spots?.picture = picture
+            var sent: [CardCommand] = [], focused = 0
+            card.onCommand = { sent.append($0) }
+            card.onFocus = { focused += 1 }
+            try clickPicture(of: card, clicks: 1)
+            try clickPicture(of: card, clicks: 2)
+            #expect(sent == commands && focused == focuses)
+        }
+    }
+
+    private func clickPicture(of card: CaptureCardView, clicks: Int) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 110, y: 40), modifierFlags: [], timestamp: Double(clicks), windowNumber: 0,
+                context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
+            ))
+            if type == .leftMouseDown { card.mouseDown(with: event) } else { card.mouseUp(with: event) }
+        }
+    }
+
+    @Test func theSheetFitsAllButtonSizesAndNamesEveryTool() throws {
+        let scratch = UITestPreferences()
+        let settings = SettingsStore(defaults: try scratch.make())
+        for size in CardSpots.ButtonSize.allCases {
+            var spots = CardSpots.standard(for: ItemLayout())
+            spots.buttonSize = size
+            settings.quickAccessSpots = spots
+            let host = NSHostingView(rootView: QuickAccessButtonsSheet(settings: settings))
+            let fit = host.fittingSize
+            #expect(fit.height > 350 && fit.height < 690)
+            #expect(fit.width > 380 && fit.width < 650)
+            host.setFrameSize(fit)
+            host.layoutSubtreeIfNeeded()
+        }
+        for term in ["Button Size", "Button Color", "Button Background", "Click on Picture"] {
+            #expect(SettingsTab.quickAccess.row(matching: term) == "Buttons")
+        }
+        for tool in CardSpots.Tool.allCases {
+            #expect(!tool.title().isEmpty)
+            #expect(tool.symbol() != "questionmark")
+        }
+    }
+
+    @Test func aToolIsACapsuleInTheMiddleAndRoundOnAnEdge() throws {
+        let card = try card([.middle1: .pin, .leading3: .copy, .topCenter: .print, .trailing1: .close])
+        let pin = try #require(button("Pin to Screen", of: card))
+        #expect(pin.style == .pill)
+        #expect(pin.shortTitle == "Pin")
+        #expect(pin.superview === card.actions)
+        #expect(!pin.isHidden)
+        #expect(card.actions.frame.midX == card.bounds.midX)
+        let copy = try #require(button("Copy", of: card))
+        #expect(copy.style == .round)
+        #expect(copy.superview === card)
+        #expect(!copy.isHidden)
+        #expect(copy.frame.minX == CardControlLayout.inset)
+        #expect(try #require(button("Close", of: card)).frame.maxX == card.bounds.maxX - CardControlLayout.inset)
+        let print = try #require(button("Print…", of: card))
+        #expect(print.frame.midX == card.bounds.midX && print.action.map(NSStringFromSelector) == "printClicked")
+        // Copy says it copied itself, on whichever spot it stands.
+        card.showCopied()
+        #expect(card.notice == nil && copy.title == "Copied")
+
+        // Moved while the pointer is over the card, each takes its new shape at once.
+        card.spots = CardSpots([.middle1: .copy, .leading1: .pin])
+        card.layout()
+        #expect(copy.style == .pill)
+        #expect(copy.superview === card.actions)
+        #expect(!copy.isHidden)
+        #expect(pin.style == .round)
+        #expect(pin.superview === card)
+        #expect(!pin.isHidden)
+        #expect(pin.shortTitle == nil)
+        #expect(print.isHidden)
+    }
+
+    @Test func closeAndMoreCanBeMovedOrLeftOff() throws {
+        let card = try card([.middle1: .copy])
+        for title in ["Close", "More", "Save"] {
+            #expect(button(title, of: card)?.isHidden != false)
+        }
+        card.setCountdown((remaining: 4, interval: 8))
+        #expect(!card.isCountdownRingVisible)
+        // The menu still has what was left off.
+        let titles = try #require(card.menu(for: try rightClick())).items.map(\.title)
+        #expect(titles.contains("Close") && titles.contains("Save"))
+
+        card.spots = CardSpots([.bottomCenter: .close])
+        card.layout()
+        #expect(card.isCountdownRingVisible)
+        card.spots = CardSpots([.middle2: .close])
+        card.layout()
+        #expect(!card.isCountdownRingVisible)
+    }
+
+    @Test func aRecordingLeavesOffWhatItHasNot() throws {
+        let card = try card([.middle1: .pin, .leading1: .recognizeText, .leading2: .print, .leading3: .copyText, .leading4: .upload], kind: .recording)
+        for title in ["Pin to Screen", "Recognize Text", "Print…", "Copy Text"] {
+            #expect(button(title, of: card)?.isHidden != false)
+        }
+        #expect(button("Upload", of: card)?.isHidden == false)
+        card.upload = .uploading(fraction: 0.5)
+        card.layout()
+        #expect(button("Upload", of: card)?.isHidden == true)
+    }
+
+    @Test func resettingWhileAwayRestoresBothCapsules() throws {
+        let card = try card([.leading1: .copy, .middle2: .save])
+        card.spots?.buttonSize = .extraLarge
+        card.layout()
+        card.setHovering(false)
+        card.spots = nil
+        card.layout()
+        card.setHovering(true)
+        card.layout()
+        for button in [card.copyButton, card.saveButton] {
+            #expect(button.alphaValue == 1)
+            #expect(!button.isHidden)
+            #expect(button.pillHeight == 30)
+            #expect(button.superview === card.actions)
+        }
+    }
+
+    @Test func aResizedUploadBadgeYieldsItsSpotWhenItFades() async throws {
+        let card = try card([.topCenter: .close])
+        card.setCountdown((remaining: 4, interval: 8))
+        card.upload = .finished(linkCopied: true)
+        card.layout()
+        let close = try #require(button("Close", of: card))
+        let badge = try #require(card.subviews.compactMap { $0 as? CardUploadBadge }.first)
+        card.frame.size.width = 400
+        card.layout()
+        #expect(close.isHidden)
+        #expect(!card.isCountdownRingVisible)
+        card.upload = nil
+        card.layoutSubtreeIfNeeded()
+        try await requireEventually { badge.isHidden }
+        card.layoutSubtreeIfNeeded()
+        #expect(!close.isHidden)
+        #expect(card.isCountdownRingVisible)
+    }
+
+    /// Taken back, the spots give way to the card's own arrangement.
+    @Test func withoutSpotsTheCardArrangesItself() throws {
+        let card = try card([.middle1: .pin, .leading1: .copy, .trailing5: .close, .middle2: .quickLook])
+        card.spots = nil
+        card.layout()
+        card.actions.layoutSubtreeIfNeeded()
+        #expect(capsules(of: card) == ["Copy", "Save"])
+        let sides = sides(of: card)
+        #expect(sides.underClose == ["Annotate", "Pin to Screen", "Upload"])
+        #expect(sides.underMore == ["Recognize Text", "Move to Trash"])
+        #expect(button("Quick Look", of: card)?.isHidden == true)
+        #expect(button("Close", of: card)?.frame.origin == CGPoint(x: 8, y: 8))
     }
 }

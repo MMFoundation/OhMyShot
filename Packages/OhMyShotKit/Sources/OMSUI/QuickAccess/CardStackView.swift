@@ -86,6 +86,13 @@ final class CardStackView: NSView, NSPopoverDelegate {
             for card in cards.values { card.buttons = buttons }
         }
     }
+    /// Where each of the cards' buttons was put, if any was.
+    var spots: CardSpots? {
+        didSet {
+            guard spots != oldValue else { return }
+            for card in cards.values { card.spots = spots }
+        }
+    }
     var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
 
     /// Quick Look for the card that has the keyboard.
@@ -542,6 +549,7 @@ final class CardStackView: NSView, NSPopoverDelegate {
         card.swipeLatch = swipeLatch
         card.deletesImmediately = deletesImmediately
         card.buttons = buttons
+        card.spots = spots
         card.onCommand = { [weak self, weak card] command in
             // Only a dispatched close can be declined. A stack whose owner
             // drives its layout directly still needs the pending toss.

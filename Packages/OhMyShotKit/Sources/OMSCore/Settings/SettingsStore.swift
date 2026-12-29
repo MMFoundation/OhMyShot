@@ -954,6 +954,26 @@ public final class SettingsStore {
         }
     }
 
+    private static func cardButtons(in defaults: UserDefaults) -> ItemLayout {
+        ItemLayout(
+            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
+        )
+    }
+
+    /// Where each button of a Quick Access card was put, spot by spot (Settings › Quick Access › Customize Buttons…); nil
+    /// while none was, and the card lays `quickAccessButtons` out itself.
+    public var quickAccessSpots: CardSpots? {
+        didSet {
+            if let quickAccessSpots {
+                defaults.set(quickAccessSpots.rawValues, forKey: Key.quickAccessSpots.rawValue)
+            } else {
+                defaults.removeObject(forKey: Key.quickAccessSpots)
+            }
+        }
+    }
+
     /// The Quick Access settings together, as the cards read them.
     public var quickAccessPreferences: QuickAccessPreferences {
         QuickAccessPreferences(
@@ -961,7 +981,7 @@ public final class SettingsStore {
             autoHidesAtEdge: quickAccessAutoHidesAtEdge,
             closeAfter: quickAccessCloseAfter, closeAction: quickAccessCloseAction,
             closesAfterAction: quickAccessClosesAfterAction, deletesImmediately: deletesCapturesImmediately,
-            undoTime: quickAccessUndoTime, buttons: quickAccessButtons
+            undoTime: quickAccessUndoTime, buttons: quickAccessButtons, spots: quickAccessSpots
         )
     }
 
@@ -1252,11 +1272,8 @@ public final class SettingsStore {
         deletesCapturesImmediately = defaults.bool(forKey: Key.deletesCapturesImmediately)
         let undoTime = defaults.object(forKey: Key.quickAccessUndoTime) as? Int
         quickAccessUndoTime = undoTime.flatMap { Self.quickAccessUndoTimes.contains($0) ? $0 : nil } ?? Default.quickAccessUndoTime
-        quickAccessButtons = ItemLayout(
-            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
-            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
-            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
-        )
+        quickAccessButtons = Self.cardButtons(in: defaults)
+        quickAccessSpots = (defaults.dictionary(forKey: Key.quickAccessSpots.rawValue) as? [String: String]).map(CardSpots.init(rawValues:))
         copyAfterCapture = defaults.bool(forKey: Key.copyAfterCapture)
         uploadAfterCapture = defaults.bool(forKey: Key.uploadAfterCapture)
         copyLinkAfterUpload = defaults.bool(forKey: Key.copyLinkAfterUpload)
@@ -1439,6 +1456,10 @@ public final class SettingsStore {
         recordingsHideMenuBar = fresh.recordingsHideMenuBar
         recordingsHideDock = fresh.recordingsHideDock
         lastCaptureMethod = fresh.lastCaptureMethod
+        resetQuickAccessSettings(from: fresh)
+    }
+
+    private func resetQuickAccessSettings(from fresh: SettingsStore) {
         quickAccessCorner = fresh.quickAccessCorner
         quickAccessSize = fresh.quickAccessSize
         quickAccessOffset = fresh.quickAccessOffset
@@ -1450,6 +1471,7 @@ public final class SettingsStore {
         deletesCapturesImmediately = fresh.deletesCapturesImmediately
         quickAccessUndoTime = fresh.quickAccessUndoTime
         quickAccessButtons = fresh.quickAccessButtons
+        quickAccessSpots = fresh.quickAccessSpots
     }
 
     private func resetSelectionSettings(from fresh: SettingsStore) {
@@ -1644,6 +1666,7 @@ public final class SettingsStore {
         case quickAccessButtonsOrder
         case quickAccessButtonsHidden
         case quickAccessButtonsShown
+        case quickAccessSpots
         case uploadAfterCapture
         case copyLinkAfterUpload
         case saveAfterCapture

@@ -115,6 +115,8 @@ public struct QuickAccessPreferences: Equatable, Sendable {
     /// Which buttons a card shows, and in what order (Settings › Quick Access › Customize Buttons…): Copy and Save in its
     /// middle, the rest down its sides (`CardControlLayout`).
     public var buttons: ItemLayout
+    /// Where each button was put, spot by spot; nil while the card lays `buttons` out itself.
+    public var spots: CardSpots?
 
     public init(
         corner: QuickAccessCorner = .bottomLeft,
@@ -127,7 +129,8 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         closesAfterAction: Bool = true,
         deletesImmediately: Bool = false,
         undoTime: Int = 5,
-        buttons: ItemLayout = ItemLayout()
+        buttons: ItemLayout = ItemLayout(),
+        spots: CardSpots? = nil
     ) {
         self.corner = corner
         self.offset = offset
@@ -140,6 +143,7 @@ public struct QuickAccessPreferences: Equatable, Sendable {
         self.deletesImmediately = deletesImmediately
         self.undoTime = undoTime
         self.buttons = buttons
+        self.spots = spots
     }
 
     /// How long a card stays, or nil for ever.

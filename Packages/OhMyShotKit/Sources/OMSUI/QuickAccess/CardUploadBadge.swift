@@ -143,6 +143,7 @@ final class CardUploadBadge: NSView {
             MainActor.assumeIsolated {
                 guard let self, self.display == nil else { return }
                 self.isHidden = true
+                self.superview?.needsLayout = true
             }
         }
     }

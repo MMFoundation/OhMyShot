@@ -9,7 +9,7 @@ final class CardButton: NSControl {
     enum Style {
         /// A white capsule with a symbol and a label, over a picture.
         case pill
-        /// A small dark circle with a symbol, over a picture's corner.
+        /// A small circle with a symbol, over a picture's corner: dark and see-through unless `isLight` and `isSolid` say.
         case round
         /// A tinted capsule with a symbol and a label, on a card.
         case chip
@@ -25,6 +25,14 @@ final class CardButton: NSControl {
             setAccessibilityLabel(title)
             HoverTag.shared.withdraw(from: self)
             invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
+    /// What a capsule reads in place of `title`, when that is too long for one. `title` still names the button.
+    var shortTitle: String? {
+        didSet {
+            guard shortTitle != oldValue else { return }
             needsDisplay = true
         }
     }
@@ -64,6 +72,39 @@ final class CardButton: NSControl {
         }
     }
 
+    /// How large a pill or a round button and what is in it are, against the standard ones; a pill's own size is set apart.
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
+    /// A round button with a black symbol on white, rather than white on black.
+    var isLight = false {
+        didSet { if isLight != oldValue { lookChanged() } }
+    }
+
+    /// A round button that hides the picture under it.
+    var isSolid = false {
+        didSet { if isSolid != oldValue { lookChanged() } }
+    }
+
+    private func lookChanged() {
+        updateLift()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    /// A round button's shade, from black to white, and how much of the picture it hides.
+    static func roundFill(light: Bool, solid: Bool, hovering: Bool, pressed: Bool = false) -> (white: CGFloat, alpha: CGFloat) {
+        if solid {
+            return (light ? (pressed ? 0.78 : hovering ? 0.88 : 1) : (pressed ? 0.34 : hovering ? 0.22 : 0.08), 1)
+        }
+        return (light ? 1 : 0, (light ? 0.15 : 0) + (pressed ? 0.72 : hovering ? 0.62 : 0.5))
+    }
+
     /// A pill's height: slightly shorter on a compact short card so the picture around it stays reachable.
     var pillHeight: CGFloat = 30 {
         didSet {
@@ -73,7 +114,16 @@ final class CardButton: NSControl {
         }
     }
 
-    private let style: Style
+    var style: Style {
+        didSet {
+            guard style != oldValue else { return }
+            HoverTag.shared.withdraw(from: self)
+            updateLift()
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private var pressed = false {
         didSet { needsDisplay = true }
     }
@@ -90,13 +140,22 @@ final class CardButton: NSControl {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(title)
-        if style == .pill {
-            // A soft lift, so the capsule holds its edge on bright pictures.
+        updateLift()
+    }
+
+    private var isLifted: Bool { style == .pill || (style == .round && (isLight || isSolid)) }
+
+    /// A soft lift, so a capsule, or a white or solid circle, holds its edge on pictures of its own shade.
+    private func updateLift() {
+        if isLifted {
             wantsLayer = true
             layer?.shadowColor = .black
-            layer?.shadowOpacity = 0.18
+            layer?.shadowOpacity = style == .pill ? 0.18 : 0.35
             layer?.shadowRadius = 4
             layer?.shadowOffset = CGSize(width: 0, height: -1)
+        } else {
+            layer?.shadowOpacity = 0
+            layer?.shadowPath = nil
         }
     }
 
@@ -107,7 +166,7 @@ final class CardButton: NSControl {
 
     override func layout() {
         super.layout()
-        if style == .pill {
+        if isLifted {
             layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil)
         }
     }
@@ -117,7 +176,7 @@ final class CardButton: NSControl {
         case .pill:
             NSSize(width: pillWidth, height: pillHeight)
         case .round, .chipIcon:
-            NSSize(width: 24, height: 24)
+            NSSize(width: (24 * scale).rounded(), height: (24 * scale).rounded())
         case .barIcon:
             NSSize(width: 30, height: 30)
         case .chip:
@@ -161,8 +220,9 @@ final class CardButton: NSControl {
             NSColor(white: pressed ? Theme.ActionWhite.pressed : hovering ? Theme.ActionWhite.hover : Theme.ActionWhite.fill, alpha: 1).setFill()
             ink = NSColor(white: Theme.ActionWhite.ink, alpha: 1)
         case .round:
-            NSColor(white: 0, alpha: pressed ? 0.72 : hovering ? 0.62 : 0.5).setFill()
-            ink = .white
+            let fill = Self.roundFill(light: isLight, solid: isSolid, hovering: hovering, pressed: pressed)
+            NSColor(white: fill.white, alpha: fill.alpha).setFill()
+            ink = isLight ? .black : .white
         case .chip, .chipIcon:
             let strength: CGFloat = pressed ? 2.6 : hovering ? 1.7 : 1
             NSColor(white: dark ? 1 : 0, alpha: (dark ? 0.1 : 0.06) * strength).setFill()
@@ -180,7 +240,7 @@ final class CardButton: NSControl {
         if increaseContrast {
             let edge: NSColor = switch style {
             case .pill: NSColor(white: 0, alpha: Theme.ActionWhite.contrastEdge)
-            case .round: NSColor(white: 1, alpha: 0.7)
+            case .round: NSColor(white: isLight ? 0 : 1, alpha: 0.7)
             case .chip, .chipIcon: dark ? NSColor(white: 1, alpha: 0.5) : NSColor(white: 0, alpha: 0.35)
             case .barIcon: .clear
             }
@@ -190,19 +250,27 @@ final class CardButton: NSControl {
             outline.stroke()
         }
 
+        drawContent(ink: ink)
+    }
+
+    private func drawContent(ink: NSColor) {
         let image = symbol(ink: symbolTint ?? ink)
         let symbolSize = image?.size ?? .zero
         switch style {
         case .round, .chipIcon, .barIcon:
             image?.draw(in: CGRect(x: bounds.midX - symbolSize.width / 2, y: bounds.midY - symbolSize.height / 2, width: symbolSize.width, height: symbolSize.height))
         case .pill, .chip:
-            let text = label(ink: ink)
-            let textSize = text.size()
-            let spacing: CGFloat = style == .pill ? 6 : 5
+            let spacing: CGFloat = style == .pill ? 6 * scale : 5
+            // A capsule too narrow for its label sets it smaller, then cuts it short.
+            let room = style == .pill ? max(0, bounds.width - 12 * scale - symbolSize.width - spacing) : .greatestFiniteMagnitude
+            var text = label(ink: ink)
+            if text.size().width > room { text = label(ink: ink, size: max(11, (13 * scale * room / text.size().width).rounded(.down))) }
+            let textSize = CGSize(width: min(text.size().width, room), height: text.size().height)
             var x = bounds.midX - (symbolSize.width + spacing + textSize.width) / 2
             image?.draw(in: CGRect(x: x, y: bounds.midY - symbolSize.height / 2, width: symbolSize.width, height: symbolSize.height))
             x += symbolSize.width + spacing
-            text.draw(at: CGPoint(x: x, y: bounds.midY - textSize.height / 2))
+            // A hair over the measured width, so a label that fits is never cut.
+            text.draw(in: CGRect(x: x, y: bounds.midY - textSize.height / 2, width: ceil(textSize.width) + 1, height: ceil(textSize.height)))
         }
     }
 
@@ -220,13 +288,18 @@ final class CardButton: NSControl {
         default: .bold
         }
         return NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [ink])))
+            .withSymbolConfiguration(.init(pointSize: size * scale, weight: weight).applying(.init(paletteColors: [ink])))
     }
 
-    private func label(ink: NSColor) -> NSAttributedString {
-        NSAttributedString(string: title, attributes: [
-            .font: style == .pill ? Theme.Typeface.label(size: 13, weight: .semibold) : Theme.Typeface.label(size: 12, weight: .medium),
+    private func label(ink: NSColor, size: CGFloat? = nil) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        return NSAttributedString(string: style == .pill ? shortTitle ?? title : title, attributes: [
+            .font: style == .pill
+                ? Theme.Typeface.label(size: size ?? 13 * scale, weight: .semibold)
+                : Theme.Typeface.label(size: 12, weight: .medium),
             .foregroundColor: ink,
+            .paragraphStyle: paragraph,
         ])
     }
 

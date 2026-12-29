@@ -91,6 +91,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             guard deletesImmediately != oldValue else { return }
             updateDeletionLabel()
             trashButton.symbolName = deletion.symbol
+            needsLayout = true
             if isTrashing { noticeBadge.show(deletion.done(including: pendingCopyName), symbol: deletion.symbol) }
             updateAccessibility()
         }
@@ -118,9 +119,25 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// its middle, the rest down its sides.
     var buttons = ItemLayout() {
         didSet {
-            guard buttons != oldValue else { return }
+            guard buttons != oldValue, spots == nil else { return }
             arrangeCapsules()
             updateExtras()
+        }
+    }
+
+    /// Where each button was put (Settings › Quick Access › Customize Buttons…); nil while the card lays `buttons` out
+    /// itself. A tool in a middle spot is a capsule, and on an edge a round button.
+    var spots: CardSpots? {
+        didSet {
+            guard spots != oldValue else { return }
+            if spots == nil { restoreAutomaticButtons() }
+            updateExtras()
+            let shown = isHovering ? hoverControls : []
+            for control in allHoverControls {
+                control.isHidden = !shown.contains { $0 === control }
+                control.alphaValue = control.isHidden ? 0 : 1
+            }
+            needsLayout = true
         }
     }
 
@@ -145,6 +162,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             guard upload != oldValue else { return }
             if case .failed? = upload { uploadBadge.canRetry = canRetry() }
             uploadBadge.show(upload)
+            needsLayout = true
             updateAccessibility()
             if isHovering { updateExtras() }
             finishedReset?.cancel()
@@ -153,6 +171,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, let self, case .finished? = upload else { return }
                 uploadBadge.show(nil)
+                needsLayout = true
             }
         }
     }
@@ -248,6 +267,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private let trashButton = CardButton(style: .round, title: String(localized: "Move to Trash", bundle: .module), symbolName: "trash")
     private let airDropButton = CardButton(style: .round, title: String(localized: "AirDrop", bundle: .module), symbolName: "dot.radiowaves.up.forward")
     private let shareButton = CardButton(style: .round, title: String(localized: "Share…", bundle: .module), symbolName: "square.and.arrow.up")
+    // Only where Settings put them (`spots`).
+    private let saveAsButton = CardButton(style: .round, title: CardSpots.Tool.saveAs.title(), symbolName: CardSpots.Tool.saveAs.symbol())
+    private let copyTextButton = CardButton(style: .round, title: CardSpots.Tool.copyText.title(), symbolName: CardSpots.Tool.copyText.symbol())
+    private let quickLookButton = CardButton(style: .round, title: CardSpots.Tool.quickLook.title(), symbolName: CardSpots.Tool.quickLook.symbol())
+    private let openButton = CardButton(style: .round, title: CardSpots.Tool.open.title(), symbolName: CardSpots.Tool.open.symbol())
+    private let printButton = CardButton(style: .round, title: CardSpots.Tool.print.title(), symbolName: CardSpots.Tool.print.symbol())
+    /// The tools this capture has, by the spot each was put in.
+    private var spotTools: [CardSpots.Spot: CardSpots.Tool] = [:]
     /// "Copied" over a card copied while the pointer is elsewhere, "Moved to Trash" over one waiting to go, or why a
     /// copy of it could not be saved.
     private let noticeBadge = CardNoticeBadge()
@@ -283,7 +310,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private static let swipeMotion = "swipe"
     private static let shadowMotion = "swipe.shadow"
     private(set) var countdownDisplay: CountdownDisplay?
-    var isCountdownRingVisible: Bool { !countdownRing.isHidden }
+    var isCountdownRingVisible: Bool { !countdownRing.isHidden && countdownRing.opacity > 0 }
     var isCountdownRingPaused: Bool {
         if case .paused = countdownDisplay { return true }
         return false
@@ -371,7 +398,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         // the button below. The side buttons' columns are laid out with them.
         closeButton.hoverTagEdge = .maxX
         moreButton.hoverTagEdge = .minX
-        for view in allHoverControls {
+        // Copy and Save start in `actions`.
+        for view in [actions] + cardButtons.filter({ $0.superview !== actions }) {
             view.isHidden = true
             view.alphaValue = 0
             addSubview(view)
@@ -417,7 +445,19 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// Every control that shows while the pointer is over the card.
     private var allHoverControls: [NSView] {
-        [actions, closeButton, moreButton] + CardControlLayout.Extra.allCases.map(sideButton(for:))
+        // Those in `actions` show and hide with it.
+        [actions] + cardButtons.filter { $0.superview === self }
+    }
+
+    private lazy var buttonsByTool: [CardSpots.Tool: CardButton] = [
+        .close: closeButton, .more: moreButton, .copy: copyButton, .save: saveButton,
+        .annotate: annotateButton, .pin: pinButton, .upload: uploadButton, .recognizeText: recognizeButton,
+        .trash: trashButton, .airDrop: airDropButton, .share: shareButton, .saveAs: saveAsButton,
+        .copyText: copyTextButton, .quickLook: quickLookButton, .open: openButton, .print: printButton,
+    ]
+
+    private var cardButtons: [CardButton] {
+        CardSpots.Tool.allCases.compactMap { buttonsByTool[$0] }
     }
 
     private func sideButton(for extra: CardControlLayout.Extra) -> CardButton {
@@ -438,6 +478,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             (annotateButton, #selector(annotateClicked)), (pinButton, #selector(pinClicked)), (uploadButton, #selector(uploadClicked)),
             (recognizeButton, #selector(recognizeTextClicked)), (trashButton, #selector(trashClicked)),
             (airDropButton, #selector(airDropClicked)), (shareButton, #selector(shareClicked)),
+            (saveAsButton, #selector(saveAsClicked)), (copyTextButton, #selector(copyTextClicked)),
+            (quickLookButton, #selector(quickLookClicked)), (openButton, #selector(openClicked)), (printButton, #selector(printClicked)),
         ] {
             button.target = self
             button.action = action
@@ -446,7 +488,136 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// The controls that show now: the capsules and corner buttons, and the side buttons that have room.
     private var hoverControls: [NSView] {
-        [actions, closeButton, moreButton] + extraPlacements().map(\.button)
+        guard spots != nil else { return [actions, closeButton, moreButton] + extraPlacements().map(\.button) }
+        return [actions] + spotPlacements().filter { !CardSpots.Spot.middle.contains($0.spot) }.map(\.button)
+    }
+
+    private var holdsUploadPlace: Bool {
+        switch upload {
+        case .uploading?, .failed?: true
+        default: false
+        }
+    }
+
+    private var buttonScale: CGFloat { spots?.buttonSize.scale ?? 1 }
+
+    /// The buttons that show now where Settings put them: those with room, but Upload while the badge at the top has it,
+    /// and one the badge would cover.
+    private typealias SpotPlacement = (spot: CardSpots.Spot, tool: CardSpots.Tool, button: CardButton, frame: CGRect)
+
+    private func spotPlacements() -> [SpotPlacement] {
+        let frames = CardSpotLayout.frames(in: bounds.size, occupied: Set(spotTools.keys), pillWidth: Self.pillWidth(for: size), scale: buttonScale)
+        return CardSpots.Spot.allCases.compactMap { spot in
+            guard let tool = spotTools[spot], let button = buttonsByTool[tool], let frame = frames[spot],
+                  !(tool == .upload && holdsUploadPlace),
+                  uploadBadge.isHidden || !frame.intersects(uploadBadge.frame) else { return nil }
+            return (spot, tool, button, frame)
+        }
+    }
+
+    /// Puts each button where Settings did: the middle ones as capsules in `actions`, the rest round on the card.
+    private func arrangeSpots() {
+        let placed = spotPlacements()
+        let pills = placed.filter { CardSpots.Spot.middle.contains($0.spot) }
+        arrangePills(pills)
+        for button in cardButtons where button.superview !== actions {
+            arrangeRoundButton(button, placement: placed.first { $0.button === button })
+        }
+    }
+
+    private func arrangePills(_ pills: [SpotPlacement]) {
+        setCapsules(pills.map(\.button))
+        for pill in pills {
+            pill.button.style = .pill
+            pill.button.scale = buttonScale
+            pill.button.shortTitle = pill.tool.pillTitle(deletesImmediately: deletesImmediately)
+            pill.button.pillWidth = pill.frame.width
+            pill.button.pillHeight = pill.frame.height
+            pill.button.isHidden = false
+            pill.button.alphaValue = 1
+        }
+        if let first = pills.first?.frame, let last = pills.last?.frame {
+            if pills.count > 1 { actions.spacing = pills[1].frame.minY - first.maxY }
+            actions.frame = first.union(last)
+        } else {
+            actions.frame = .zero
+        }
+    }
+
+    private func setCapsules(_ capsules: [NSView]) {
+        guard actions.arrangedSubviews != capsules else { return }
+        for view in actions.arrangedSubviews {
+            actions.removeArrangedSubview(view)
+            if !capsules.contains(view) { returnToCard(view) }
+        }
+        for view in capsules { actions.addArrangedSubview(view) }
+    }
+
+    private func arrangeRoundButton(_ button: CardButton, placement: SpotPlacement?) {
+        if button.superview !== self { returnToCard(button) }
+        button.style = .round
+        button.scale = buttonScale
+        button.isLight = spots?.hasLightButtons ?? false
+        button.isSolid = spots?.hasSolidButtons ?? false
+        button.shortTitle = nil
+        guard let placement else {
+            button.isHidden = true
+            return
+        }
+        button.hoverTagEdge = switch placement.spot {
+        case .topCenter: .minY
+        case .bottomCenter: .maxY
+        default: CardSpots.Spot.leading.contains(placement.spot) ? .maxX : .minX
+        }
+        button.frame = placement.frame
+        showIfHovering(button)
+    }
+
+    private func showIfHovering(_ button: CardButton) {
+        guard isHovering, button.isHidden else { return }
+        button.alphaValue = 1
+        button.isHidden = false
+    }
+
+    /// A button taken out of `actions`, hidden until it is placed, under the card's badges.
+    private func returnToCard(_ view: NSView) {
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.isHidden = true
+        view.alphaValue = 0
+        addSubview(view, positioned: .below, relativeTo: savedBadge)
+    }
+
+    /// Every button back to where it stands while nothing was put anywhere.
+    private func restoreAutomaticButtons() {
+        for button in cardButtons {
+            let isCapsule = button === copyButton || button === saveButton
+            if !isCapsule, button.superview === actions {
+                actions.removeArrangedSubview(button)
+                returnToCard(button)
+            }
+            button.style = isCapsule ? .pill : .round
+            button.scale = 1
+            button.isLight = false
+            button.isSolid = false
+            button.shortTitle = nil
+        }
+        for button in [copyButton, saveButton] {
+            // An edge button can be fully faded out. Capsules take opacity from their stack.
+            button.alphaValue = 1
+            button.pillWidth = Self.pillWidth(for: size)
+        }
+        closeButton.hoverTagEdge = .maxX
+        moreButton.hoverTagEdge = .minX
+        arrangeCapsules()
+        updateDurationVisibility()
+    }
+
+    /// A button put where a recording's length stands covers it while the pointer is over the card.
+    private func updateDurationVisibility() {
+        let covered = spots != nil && isHovering
+            && spotPlacements().contains { $0.frame.intersects(durationBadge.frame) }
+        durationBadge.alphaValue = isTrashing || covered ? 0 : 1
     }
 
     /// Which side buttons this capture has, in the order they take places: of the editor, Pin, Upload when there is a
@@ -456,6 +627,14 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private func updateExtras() {
         annotateButton.title = item.openTitle
         annotateButton.symbolName = item.openSymbolName
+        if let spots {
+            let uploads = uploadMenu().hasDefault
+            spotTools = spots.tools.filter { $0.value.applies(onRecording: item.kind == .recording, uploads: uploads) }
+            arrangeSpots()
+            needsLayout = true
+            return
+        }
+        for button in [saveAsButton, copyTextButton, quickLookButton, openButton, printButton] { button.isHidden = true }
         let available = CardControlLayout.available(onRecording: item.kind == .recording, uploads: uploadMenu().hasDefault)
         arrangement = CardControlLayout.arrangement(of: available, in: buttons)
         // Upload keeps its place while an upload goes on or waits on Retry, so the column doesn't close up under the pointer.
@@ -498,28 +677,42 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         selectionRing.frame = bounds
         layer?.shadowPath = .continuousRoundedRect(bounds, radius: Theme.Radius.card)
         CATransaction.commit()
+        // Between the corner buttons, level with them.
+        uploadBadge.widest = max(bounds.width - 20 - 2 * (CardControlLayout.buttonSize * buttonScale).rounded(), 0)
+        let upload = uploadBadge.fittingSize
+        uploadBadge.frame = CGRect(x: ((bounds.width - upload.width) / 2).rounded(), y: 8, width: upload.width, height: upload.height)
+        if spots == nil {
+            layoutAutomaticButtons()
+        } else {
+            arrangeSpots()
+        }
+        layoutCountdownRing()
+        savedBadge.frame = CGRect(x: bounds.width - 26, y: bounds.height - 26, width: 18, height: 18)
+        let badge = durationBadge.fittingSize
+        durationBadge.frame = CGRect(x: 8, y: bounds.height - 8 - badge.height, width: badge.width, height: badge.height)
+        updateDurationVisibility()
+        // Centered, and over a card waiting to go, above its Undo capsule.
+        noticeBadge.widest = max(bounds.width - 16, 0)
+        let notice = noticeBadge.fittingSize
+        let undo = undoButton.intrinsicContentSize
+        let group = isTrashing ? notice.height + 8 + undo.height : notice.height
+        let top = ((bounds.height - group) / 2).rounded()
+        noticeBadge.frame = CGRect(x: ((bounds.width - notice.width) / 2).rounded(), y: top, width: notice.width, height: notice.height)
+        undoButton.frame = CGRect(x: ((bounds.width - undo.width) / 2).rounded(), y: top + notice.height + 8, width: undo.width, height: undo.height)
+    }
+
+    private func layoutAutomaticButtons() {
         let compactActions = bounds.height > 0 && bounds.height < 124
         let desiredPillHeight: CGFloat = compactActions ? 26 : 30
         let desiredSpacing: CGFloat = compactActions ? 4 : 8
-        if copyButton.pillHeight != desiredPillHeight {
-            copyButton.pillHeight = desiredPillHeight
-            saveButton.pillHeight = desiredPillHeight
-        }
+        copyButton.pillHeight = desiredPillHeight
+        saveButton.pillHeight = desiredPillHeight
         if actions.spacing != desiredSpacing {
             actions.spacing = desiredSpacing
         }
         let actionsSize = actions.fittingSize
         actions.frame = CGRect(x: (bounds.width - actionsSize.width) / 2, y: (bounds.height - actionsSize.height) / 2, width: actionsSize.width, height: actionsSize.height)
         closeButton.frame = CGRect(x: 8, y: 8, width: 24, height: 24)
-        // The ring starts at twelve o'clock and runs clockwise, as the upload's and the Self-Timer's do (the view is
-        // flipped, so a growing angle turns clockwise); as the time runs out it shrinks back to twelve.
-        let ringBounds = CGRect(x: 7, y: 7, width: 26, height: 26)
-        let ringPath = CGMutablePath()
-        ringPath.addArc(center: CGPoint(x: 13, y: 13), radius: 12, startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: false)
-        for line in [countdownOutline, countdownRing] {
-            line.frame = ringBounds
-            line.path = ringPath
-        }
         moreButton.frame = CGRect(x: bounds.width - 32, y: 8, width: 24, height: 24)
         let placed = extraPlacements()
         let recording = item.kind == .recording
@@ -541,26 +734,29 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 width: CardControlLayout.buttonSize, height: CardControlLayout.buttonSize
             )
             // One that has come while the pointer is over the card (an upload ended) shows at once.
-            if isHovering, button.isHidden {
-                button.alphaValue = 1
-                button.isHidden = false
-            }
+            showIfHovering(button)
         }
-        savedBadge.frame = CGRect(x: bounds.width - 26, y: bounds.height - 26, width: 18, height: 18)
-        let badge = durationBadge.fittingSize
-        durationBadge.frame = CGRect(x: 8, y: bounds.height - 8 - badge.height, width: badge.width, height: badge.height)
-        // Between the corner buttons, level with them.
-        uploadBadge.widest = max(bounds.width - 68, 0)
-        let upload = uploadBadge.fittingSize
-        uploadBadge.frame = CGRect(x: ((bounds.width - upload.width) / 2).rounded(), y: 8, width: upload.width, height: upload.height)
-        // Centered, and over a card waiting to go, above its Undo capsule.
-        noticeBadge.widest = max(bounds.width - 16, 0)
-        let notice = noticeBadge.fittingSize
-        let undo = undoButton.intrinsicContentSize
-        let group = isTrashing ? notice.height + 8 + undo.height : notice.height
-        let top = ((bounds.height - group) / 2).rounded()
-        noticeBadge.frame = CGRect(x: ((bounds.width - notice.width) / 2).rounded(), y: top, width: notice.width, height: notice.height)
-        undoButton.frame = CGRect(x: ((bounds.width - undo.width) / 2).rounded(), y: top + notice.height + 8, width: undo.width, height: undo.height)
+    }
+
+    /// The ring goes around Close wherever it is a round button, and nowhere else.
+    private func layoutCountdownRing() {
+        var close: CGRect? = CGRect(x: 8, y: 8, width: 24, height: 24)
+        if spots != nil {
+            close = spotPlacements().first { $0.tool == .close && !CardSpots.Spot.middle.contains($0.spot) }?.frame
+        }
+        // The ring starts at twelve o'clock and runs clockwise, as the upload's and the Self-Timer's do (the view is
+        // flipped, so a growing angle turns clockwise); as the time runs out it shrinks back to twelve.
+        let ringPath = CGMutablePath()
+        let middle = (close?.width ?? 24) / 2 + 1
+        ringPath.addArc(center: CGPoint(x: middle, y: middle), radius: middle - 1, startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for line in [countdownOutline, countdownRing] {
+            line.opacity = close == nil ? 0 : 1
+            line.frame = close?.insetBy(dx: -1, dy: -1) ?? .zero
+            line.path = ringPath
+        }
+        CATransaction.commit()
     }
 
     /// A recording shows its length in the bottom-left corner, after a play mark, "Studio" for a Studio recording, "GIF" for
@@ -955,6 +1151,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         CATransaction.setDisableActions(duration == 0)
         hoverShade.opacity = hovering || isTrashing ? 1 : 0
         CATransaction.commit()
+        updateDurationVisibility()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -983,7 +1180,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         // A Control-click is the menu's, wherever it lands.
         guard !event.modifierFlags.contains(.control) else { return }
         if event.clickCount == 2 {
-            onCommand?(.annotate)
+            // The first click has already done what Settings chose.
+            if pictureTool == nil { onCommand?(.annotate) }
             return
         }
         guard event.clickCount == 1 else { return }
@@ -1068,7 +1266,20 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
-    /// A click on the picture, not a drag, gives the card the keyboard.
+    /// What a click on the picture does, where Settings chose something this capture has.
+    private var pictureTool: CardSpots.Tool? {
+        spots?.picture.flatMap { $0.applies(onRecording: item.kind == .recording, uploads: uploadMenu().hasDefault) ? $0 : nil }
+    }
+
+    private func clickPicture() {
+        guard let tool = pictureTool else {
+            onFocus?()
+            return
+        }
+        guard let button = buttonsByTool[tool] else { return }
+        button.sendAction(button.action, to: button.target)
+    }
+
     override func mouseUp(with event: NSEvent) {
         if let gesture {
             self.gesture = nil
@@ -1081,7 +1292,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         guard var grab else { return }
         self.grab = nil
         guard grab.isDragging else {
-            if event.clickCount == 1 { onFocus?() }
+            if event.clickCount == 1, acceptsHover, bounds.contains(convert(event.locationInWindow, from: nil)) {
+                clickPicture()
+            }
             return
         }
         defer { onHold?(.drag, false) }
@@ -1695,6 +1908,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         refreshOutputState()
         onCommand?(reveal ? .reveal : .save)
     }
+    @objc private func saveAsClicked() { onCommand?(.saveAs) }
     @objc private func openClicked() { onCommand?(.open) }
     @objc private func annotateClicked() { onCommand?(.annotate) }
     @objc private func recognizeTextClicked() { onCommand?(.recognizeText) }
