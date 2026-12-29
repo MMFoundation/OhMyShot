@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// A capture shown as a Quick Access card: its file in the history, a thumbnail, whether the user has
@@ -41,15 +42,26 @@ public struct QuickAccessItem: Identifiable, Sendable {
     package struct SavedFile: Sendable {
         package let url: URL
         private let stamp: RegularFileStamp?
+        private let digest: SHA256.Digest?
 
         package init(_ url: URL) {
             self.url = url
             stamp = RegularFileStamp(url)
+            digest = Self.digest(of: url, stamp)
         }
 
         package var validatedURL: URL? {
-            guard let stamp, RegularFileStamp(url) == stamp else { return nil }
+            guard let stamp, let now = RegularFileStamp(url) else { return nil }
+            if now == stamp { return url }
+            // Only the inode's date changed: Finder tagging the file, unless what is in it changed too.
+            guard now.isSameFile(as: stamp), Self.digest(of: url, now) == digest else { return nil }
             return url
+        }
+
+        /// What is in the file; nil for a long recording, which its size and date stand for.
+        private static func digest(of url: URL, _ stamp: RegularFileStamp?) -> SHA256.Digest? {
+            guard let stamp, stamp.size <= 64 << 20, let data = try? Data(contentsOf: url) else { return nil }
+            return SHA256.hash(data: data)
         }
     }
 

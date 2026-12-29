@@ -19,6 +19,13 @@ public struct RegularFileStamp: Codable, Equatable, Sendable {
         self.modified = modified
     }
 
+    /// The same file with the same contents, by its size and date: Finder and Spotlight change a file's inode date seconds
+    /// after it is written, and not what is in it.
+    func isSameFile(as other: RegularFileStamp) -> Bool {
+        size == other.size && modified == other.modified
+            && revision?.device == other.revision?.device && revision?.file == other.revision?.file
+    }
+
     public init?(_ url: URL) {
         var info = stat()
         guard url.isFileURL, lstat(url.path(percentEncoded: false), &info) == 0,
