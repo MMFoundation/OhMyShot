@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import OMSCore
-import OMSDesign
 import SwiftUI
 
 public final class ReleaseNotesWindowController: NSWindowController, NSWindowDelegate {
@@ -9,17 +8,23 @@ public final class ReleaseNotesWindowController: NSWindowController, NSWindowDel
 
     private var windowLease: ActiveResources.Lease?
 
-    public init(version: String, markdown: String, banner: NSImage? = nil) {
+    public convenience init(version: String, markdown: String, banner: NSImage? = nil) {
+        self.init(release: .init(version: version, markdown: markdown), banner: banner)
+    }
+
+    public init(release: ReleaseNotes.Edition, previous: [ReleaseNotes.Edition] = [], banner: NSImage? = nil) {
         let window = ReleaseNotesWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
                                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = String(localized: "What’s New in OhMyShot", bundle: .module)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.minSize = NSSize(width: 540, height: 540)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         // The notes are in a plain content view, sized with it, never the content view themselves: as the window's
         // content view, a hosting view sets the window's smallest and largest sizes (`sizingOptions`), the notes' own
         // minimum, far smaller, in place of the 540 × 540 above, or none at all with no options.
-        let notes = NSHostingView(rootView: ReleaseNotesView(version: version, markdown: markdown, banner: banner) { [weak self] in self?.close() })
+        let notes = NSHostingView(rootView: ReleaseNotesView(release: release, previous: previous, banner: banner) { [weak self] in self?.close() })
         notes.sizingOptions = []
         notes.autoresizingMask = [.width, .height]
         let content = NSView()
@@ -70,127 +75,58 @@ private final class ReleaseNotesWindow: NSWindow {
 }
 
 private struct ReleaseNotesView: View {
-    let version: String
-    let markdown: String
+    let releases: [ReleaseNotes.Edition]
     let banner: NSImage?
     let done: () -> Void
+    @Environment(\.locale) private var locale
+    @State private var selection: ReleaseNotes.Edition
+
+    init(release: ReleaseNotes.Edition, previous: [ReleaseNotes.Edition], banner: NSImage?, done: @escaping () -> Void) {
+        releases = [release] + previous
+        self.banner = banner
+        self.done = done
+        _selection = State(initialValue: release)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                ReleaseNotesDocument(version: version, markdown: markdown, artwork: banner)
+                ReleaseNotesDocument(edition: selection, artwork: banner)
             }
+            .id(selection.version)
             Divider()
-            HStack {
+            HStack(spacing: 16) {
+                if releases.count > 1 { history }
                 Spacer()
-                Button(action: done) { Text("Let’s Go", bundle: .module).padding(.horizontal, 8) }
-                    .prominentGlassButtonStyle().controlSize(.large).keyboardShortcut(.defaultAction)
-            }.padding(.horizontal, 28).padding(.vertical, 18)
-        }.background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
-struct ReleaseNotesDocument: View {
-    let version: String
-    let markdown: String
-    let artwork: NSImage?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            ReleaseVersionRow(version: version, artwork: artwork)
-            MarkdownNotes(markdown: markdown)
-        }
-        .padding(.horizontal, 28).padding(.vertical, 22)
-    }
-}
-
-/// One compact brand and version row. The first heading belongs to the release itself.
-struct ReleaseVersionRow: View {
-    let version: String
-    let artwork: NSImage?
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image("Wordmark", bundle: .module).resizable().scaledToFit().frame(height: 22)
-                .environment(\.colorScheme, artwork == nil ? .light : .dark)
-                .accessibilityLabel(Text(verbatim: "OhMyShot"))
-            Spacer(minLength: 0)
-            Text("Version \(version)", bundle: .module)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(artwork == nil ? Color(cgColor: Theme.Brand.color(Theme.Brand.ink)) : .white)
-                .multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 20).padding(.vertical, 18)
-        .frame(maxWidth: .infinity, minHeight: 70)
-        .background {
-            if let artwork {
-                Image(nsImage: artwork).resizable().scaledToFill()
-                    .overlay(.black.opacity(0.55)).accessibilityHidden(true)
-            } else {
-                LinearGradient(colors: [Color(cgColor: Theme.Brand.color(Theme.Brand.groundStart)),
-                                        Color(cgColor: Theme.Brand.color(Theme.Brand.groundEnd))],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Button(action: done) { Text("Let’s Go", bundle: .module).padding(.horizontal, 12) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large).keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, 30).padding(.vertical, 15)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
-}
 
-/// Block layout plus Foundation's Markdown inline parser; no web content, scripts or remote assets.
-private struct MarkdownNotes: View {
-    let markdown: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                if block.hasPrefix("```") {
-                    Text(block.components(separatedBy: "\n").dropFirst().dropLast().joined(separator: "\n"))
-                        .font(.system(size: 12, design: .monospaced)).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                } else if block == "---" {
-                    Divider()
-                } else if block.hasPrefix(Self.bullet) {
-                    // The bullet stands in a column of its own, so a wrapped line starts under the text, not under it.
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(verbatim: "•").accessibilityHidden(true)
-                        Text(ReleaseNotes.inline(String(block.dropFirst(Self.bullet.count)), referencesIn: markdown))
-                            .lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .font(.system(size: 14))
-                } else {
-                    let heading = block.prefix(while: { $0 == "#" }).count
-                    let content = heading > 0 ? String(block.dropFirst(heading)).trimmingCharacters(in: .whitespaces) : block
-                    Text(ReleaseNotes.inline(content, referencesIn: markdown))
-                        .font(heading > 0 ? .system(size: heading <= 2 ? 20 : 16, weight: .semibold) : .system(size: 14))
-                        .lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, heading > 0 && index > 0 ? 10 : 0)
-                        .accessibilityAddTraits(heading > 0 ? .isHeader : [])
+    private var history: some View {
+        Menu {
+            ForEach(releases) { release in
+                Button {
+                    selection = release
+                } label: {
+                    let version = String(localized: "Version \(release.version)", bundle: .module)
+                    let date = release.dateLabel(in: locale).map { "   ·   " + $0 } ?? ""
+                    Text(verbatim: version + date)
+                    if selection.id == release.id { Image(systemName: "checkmark") }
                 }
+                .accessibilityAddTraits(selection.id == release.id ? .isSelected : [])
             }
-        }.textSelection(.enabled)
-    }
-
-    /// How `blocks` marks a list item.
-    private static let bullet = "• "
-
-    private var blocks: [String] {
-        var result: [String] = [], paragraph: [String] = []
-        var code = false
-        func flush() { if !paragraph.isEmpty { result.append(paragraph.joined(separator: "\n")); paragraph = [] } }
-        for line in markdown.components(separatedBy: .newlines) {
-            if line.hasPrefix("```") {
-                if code { paragraph.append(line); flush() } else { flush(); paragraph.append(line) }
-                code.toggle()
-            } else if code { paragraph.append(line) }
-            else if line.hasPrefix("[") && line.contains("]: ") { continue }
-            else if line.isEmpty { flush() }
-            else if line.hasPrefix("#") || line.hasPrefix("- ") || line == "---" {
-                flush(); result.append(line.hasPrefix("- ") ? Self.bullet + line.dropFirst(2) : line)
-            } else { paragraph.append(line) }
+        } label: {
+            Label {
+                Text("Version History", bundle: .module)
+            } icon: {
+                Image(systemName: "clock.arrow.circlepath")
+            }
         }
-        if code { paragraph.append("```") }
-        flush()
-        return result
+        .menuStyle(.borderlessButton).fixedSize()
     }
 }

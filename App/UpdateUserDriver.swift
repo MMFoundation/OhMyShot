@@ -70,15 +70,13 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
     }
 
     #if DEBUG
-    func showPreview(version: String) {
+    func showPreview(version: String, notes: String?) {
         guard !panel.isVisible else { return }
         panel.show(title: String(localized: "OhMyShot \(version) Is Available"),
                    detail: String(localized: "You can keep working. Choose when to restart after the download."),
-                   buttons: [
-                       .init(action: .skip, title: String(localized: "Skip This Version")),
-                       .init(action: .later, title: String(localized: "Remind Me Tomorrow")),
-                       .init(action: .download, title: String(localized: "Download Update")),
-                   ], close: .later, focus: false) { [weak self] _ in self?.panel.dismiss() }
+                   notes: notes, buttons: UpdateWindow.offerButtons(downloaded: false), close: .later, focus: false) { [weak self] _ in
+            self?.panel.dismiss()
+        }
     }
     #endif
 
@@ -130,13 +128,8 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         var detail = String(localized: "Current version: \(installed)")
         if item.contentLength > 0 { detail += "  ·  " + Self.size(item.contentLength) }
-        let button = downloaded ? String(localized: "Prepare Update") : String(localized: "Download Update")
-        let title = String(localized: "OhMyShot \(version) Is Available")
-        panel.show(title: title, detail: detail, notes: item.itemDescription, buttons: [
-            .init(action: .skip, title: String(localized: "Skip This Version")),
-            .init(action: .later, title: String(localized: "Remind Me Tomorrow")),
-            .init(action: .download, title: button),
-        ], close: .later, focus: focus) { [weak self] action in
+        panel.show(title: String(localized: "OhMyShot \(version) Is Available"), detail: detail, notes: item.itemDescription,
+                   buttons: UpdateWindow.offerButtons(downloaded: downloaded), close: .later, focus: focus) { [weak self] action in
             switch action {
             case .download:
                 self?.onUserDownload(item)
@@ -218,10 +211,8 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         let detail = ready
             ? String(localized: "Restart OhMyShot now, or install the update when you quit.")
             : String(localized: "Finish the current task before restarting OhMyShot, or install when you quit.")
-        panel.show(title: title, detail: detail, buttons: [
-            .init(action: .onQuit, title: String(localized: "Install on Quit")),
-            .init(action: .relaunch, title: String(localized: "Install and Relaunch"), isEnabled: ready),
-        ], close: .onQuit, focus: focus) { [weak self] action in
+        panel.show(title: title, detail: detail, buttons: UpdateWindow.restartButtons(ready: ready),
+                   close: .onQuit, focus: focus) { [weak self] action in
             guard let self else { return }
             self.stopWaitingForIdle()
             if action == .relaunch {

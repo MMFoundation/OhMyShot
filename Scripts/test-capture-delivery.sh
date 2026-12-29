@@ -75,7 +75,9 @@ if [ "$check" = Scripts/tests/InterfaceChecks.swift ]; then
     # Isolate defaults in every process, including the release shortcut assignments.
     # Let both the app and package bundles resolve the same preferred language.
     resources="$products/OhMyShot Dev.app/Contents/Resources"
-    for item in "$resources"/*.lproj "$resources/AppIcon.icns"; do
+    OMS_INTERFACE_VERSION=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$resources/../Info.plist")
+    export OMS_INTERFACE_VERSION
+    for item in "$resources"/*.lproj "$resources/AppIcon.icns" "$resources/CHANGELOG.md" "$resources"/ReleaseNotes-*.md; do
         if [ -e "$item" ]; then ln -s "$item" "$work/"; fi
     done
     for language in en zh-Hans zh-Hant ja es fr; do
@@ -91,7 +93,9 @@ if [ "$check" = Scripts/tests/InterfaceChecks.swift ]; then
                 trap 'cleanup_interface_preferences "$domain" "$plist"' EXIT
                 ln "$work/check" "$work/$domain"
                 HOME="$home" CFFIXED_USER_HOME="$home" OMS_INTERFACE_APPEARANCE="$appearance" \
-                    "$work/$domain" -AppleLanguages "($language)"
+                    "$work/$domain" -AppleLanguages "($language)" | tee "$home/check.log"
+                # A command-line app can leave its main run loop with status 0 before the final assertion.
+                grep -q '^Interface checks passed:' "$home/check.log"
             )
         done
     done

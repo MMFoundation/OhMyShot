@@ -205,7 +205,7 @@ struct EntryInterfaceTests {
             let row = ReleaseVersionRow(version: "0.13.4", artwork: index == 1 ? artwork : nil)
             let header = NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: size.width - 56, height: .infinity))
             #expect(header.height <= 90)
-            let content = ReleaseNotesDocument(version: "0.13.4", markdown: markdown, artwork: index == 1 ? artwork : nil)
+            let content = ReleaseNotesDocument(edition: .init(version: "0.13.4", markdown: markdown), artwork: index == 1 ? artwork : nil)
                 .environment(\.colorScheme, index == 1 ? .dark : .light)
             let measured = NSHostingController(rootView: content).sizeThatFits(in: CGSize(width: size.width, height: .infinity))
             #expect(measured.width <= size.width)

@@ -9,6 +9,8 @@ import Sparkle
 /// a local feed and an ephemeral signing key. No production update or account is touched.
 @main @MainActor
 enum UpdateFlowChecks {
+    private static let completed = "Update fixture finished"
+
     static func main() async throws {
         if CommandLine.arguments.dropFirst().first == "--fixture" {
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
@@ -17,6 +19,7 @@ enum UpdateFlowChecks {
             NSApplication.shared.setActivationPolicy(.prohibited)
             try await exerciseOffer()
             exerciseTransfer()
+            print(completed)
             return
         }
         exerciseHistory()
@@ -97,7 +100,8 @@ enum UpdateFlowChecks {
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: app.appending(path: "Contents/Info.plist"))
         try run("/usr/bin/codesign", ["--force", "-s", "-", "--timestamp=none", app.path])
-        try run(executable.path, ["--fixture", "-AppleLanguages", "(en)"])
+        let output = try run(executable.path, ["--fixture", "-AppleLanguages", "(en)"])
+        precondition(output.contains(completed), "Update fixture ended before completing the restart checks")
     }
 
     /// Sparkle only accepts HTTP(S). Serve a single generated feed over loopback.
@@ -166,6 +170,12 @@ enum UpdateFlowChecks {
         return control
     }
 
+    /// Exercising a hidden AppKit button with mouse tracking can stop the command-line
+    /// run loop before the next await. Deliver the enabled control's real target/action.
+    private static func press(_ control: NSButton) {
+        precondition(control.isEnabled && control.sendAction(control.action, to: control.target))
+    }
+
     private static func exerciseOffer() async throws {
         let feed = URL(string: Bundle.main.infoDictionary!["SUFeedURL"] as! String)!
         precondition(feed.host == "127.0.0.1")
@@ -185,20 +195,28 @@ enum UpdateFlowChecks {
         controller.presentReminderIfNeeded()
         precondition(visible.count == 1 && NSApp.modalWindow == nil && !visible[0].isKeyWindow)
         let original = visible[0]
-        button("Release Notes").performClick(nil)
-        precondition(visible.first === original)
+        let collapsed = original.frame.size
+        let notes = button("Release Notes")
+        press(notes)
+        precondition(visible.first === original && original.frame.width == collapsed.width)
+        let extraHeight = original.frame.height - collapsed.height
+        precondition(extraHeight > 0 && extraHeight < 120, "The one-line release should fit without an empty scroll area")
+        press(notes)
+        precondition(original.frame.size == collapsed)
+        press(notes)
         // The old path restarted discovery here. It either dropped the click
         // while the first session was busy or showed a second install prompt.
         let requested = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "requested")
         precondition(!FileManager.default.fileExists(atPath: requested.path))
-        button("Download Update").performClick(nil)
+        press(button("Download Update"))
         for _ in 0..<150 {
             if FileManager.default.fileExists(atPath: requested.path) { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(FileManager.default.fileExists(atPath: requested.path))
         precondition(visible.first === original && controller.status.activity != nil)
-        button("Cancel").performClick(nil)
+        precondition(original.frame.width == collapsed.width && original.frame.height < collapsed.height + extraHeight)
+        press(button("Cancel"))
         for _ in 0..<150 {
             if controller.status.activity == nil && controller.status.canCheck { break }
             try await Task.sleep(for: .milliseconds(20))
@@ -210,7 +228,7 @@ enum UpdateFlowChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(visible.count == 1 && NSApp.modalWindow == nil)
-        button("Remind Me Tomorrow").performClick(nil)
+        press(button("Remind Me Tomorrow"))
         try await Task.sleep(for: .milliseconds(150))
         precondition(visible.isEmpty && controller.status.waiting == "1.1")
         controller.presentReminderIfNeeded()
@@ -224,8 +242,8 @@ enum UpdateFlowChecks {
         driver.showDownloadDidReceiveExpectedContentLength(1_000)
         driver.showDownloadDidReceiveData(ofLength: 500)
         let cancel = button("Cancel")
-        cancel.performClick(nil)
-        cancel.performClick(nil)
+        press(cancel)
+        press(cancel)
         precondition(cancelled == 1 && visible.isEmpty)
         driver.dismissUpdateInstallation()
         driver.showDownloadInitiated { preconditionFailure("Unexpected cancellation") }
@@ -242,15 +260,15 @@ enum UpdateFlowChecks {
         driver.presentIfPossible()
         precondition(choices.isEmpty && button("Install and Relaunch").isEnabled)
         busy = true
-        button("Install and Relaunch").performClick(nil)
+        press(button("Install and Relaunch"))
         precondition(!button("Install and Relaunch").isEnabled && choices.isEmpty)
         busy = false
         driver.presentIfPossible()
-        button("Install and Relaunch").performClick(nil)
+        press(button("Install and Relaunch"))
         precondition(choices == [.install])
         driver.dismissUpdateInstallation()
         driver.showReady { choices.append($0) }
-        button("Install on Quit").performClick(nil)
+        press(button("Install on Quit"))
         precondition(choices == [.install, .dismiss] && visible.isEmpty)
         driver.dismissUpdateInstallation()
     }

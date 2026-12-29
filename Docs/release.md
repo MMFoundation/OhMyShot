@@ -42,7 +42,9 @@ tag, and CI builds every push to main the way it does (Releasing from CI, below)
 - Sparkle retains responsibility for feed and archive validation, extraction, installation, and its standard
   dialogs for special updates, errors and the up-to-date result.
 - Debug builds have no production feed. `ohmyshot-dev://debug/updates-preview` shows a **simulated** 0.2.0 menu reminder
-  and the Unreleased notes for visual QA, without checking or downloading an update.
+  and the Unreleased notes for visual QA. An empty Unreleased section shows the installed release instead.
+  Use `ohmyshot-dev://debug/updates-reminder-preview` to expand the simulated reminder’s bundled notes.
+  Neither preview checks for updates or starts a download.
 
 ### Local update interaction checks
 
@@ -142,9 +144,15 @@ version too. The app reads its selected language's matching version, falling bac
 it never substitutes a different version's notes. English remains the source of truth.
 Notes work offline and don't execute HTML or JavaScript. Headings, paragraphs, bullet lists, inline Markdown (bold,
 italic, links, inline code), and fenced code blocks are supported. Other Markdown constructs stay readable as text.
-The default banner is a blue/teal native illustration. To customize it, add a `ReleaseBanner` image set to
-`App/Assets.xcassets` (recommended 1200 × 400 or larger); it is bundled and code-signed too. Keep its lower-left area
-clear for the localized headline. Without an image, the default banner is always available.
+Version History lets readers revisit earlier bundled releases without a network request. Keep previous versions
+in newest-first order and use a date like `## [1.2.0] - 2026-12-29` for the localized date in the header and menu.
+A single opening heading becomes the title. In a list, a complete bold opening sentence such as
+`- **Faster capture.** Start from the menu bar.` becomes a short heading above its explanation. Keep multi-section
+headings with their respective changes. The pre-install preview uses the same layout with links disabled.
+
+The header includes a small native illustration of an area capture. To change the picture inside the capture,
+add a `ReleaseBanner` image set to `App/Assets.xcassets`. macOS signs it with the app. Use a landscape image
+around 5:3 with the subject near the center. The title and version sit beside the picture.
 
 ## The signing key
 

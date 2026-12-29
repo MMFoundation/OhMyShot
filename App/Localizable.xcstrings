@@ -11832,7 +11832,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OhMyShot %@ のインストール準備ができました"
+            "value" : "OhMyShot %@ をインストールできます"
           }
         },
         "zh-Hans" : {
@@ -16306,7 +16306,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今すぐ OhMyShot を再起動するか、次回の終了時にインストールできます。"
+            "value" : "今すぐ再起動するか、OhMyShot の終了時にインストールできます。"
           }
         },
         "zh-Hans" : {

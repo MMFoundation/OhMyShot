@@ -181,19 +181,31 @@ final class UpdateController: NSObject {
 
     private func makeReleaseNotesWindow(preview: Bool) -> ReleaseNotesWindowController {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let changelog = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-        let localized = Bundle.main.preferredLocalizations.first
-            .flatMap { Bundle.main.url(forResource: "ReleaseNotes-" + $0, withExtension: "md") }
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        let notes = ReleaseNotes.localizedSection(localized, fallback: changelog, version: preview ? "Unreleased" : version)
-            ?? String(localized: "This update includes improvements and fixes.")
-        let controller = ReleaseNotesWindowController(version: preview ? "0.2.0" : version, markdown: notes, banner: NSImage(named: "ReleaseBanner"))
+        let history = Self.bundledReleases(through: version, preview: preview)
+        let current = history.first ?? ReleaseNotes.Edition(
+            version: version, markdown: String(localized: "This update includes improvements and fixes.")
+        )
+        let controller = ReleaseNotesWindowController(
+            release: current, previous: Array(history.dropFirst()), banner: NSImage(named: "ReleaseBanner")
+        )
         controller.onClose = MemoryRelief.unlinkOnClose(controller) { [weak self] closing in
             if self?.releaseWindow === closing { self?.releaseWindow = nil }
         }
         releaseWindow = controller
         return controller
+    }
+
+    static func bundledReleases(through version: String, preview: Bool = false) -> [ReleaseNotes.Edition] {
+        let changelog = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let localized = Bundle.main.preferredLocalizations.first
+            .flatMap { Bundle.main.url(forResource: "ReleaseNotes-" + $0, withExtension: "md") }
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let history = ReleaseNotes.history(localized: localized, fallback: changelog, through: version)
+        if preview, let notes = ReleaseNotes.localizedSection(localized, fallback: changelog, version: "Unreleased") {
+            return [.init(version: "Unreleased", markdown: notes)] + history
+        }
+        return history
     }
 
     /// What's New, once for each newer build. The build is marked seen before the window opens, so a launch that ends
@@ -212,7 +224,9 @@ final class UpdateController: NSObject {
     func presentReminderIfNeeded(preview: Bool = false) {
         #if DEBUG
         if preview {
-            if let version = status.waiting { driver.showPreview(version: version) }
+            if let version = status.waiting {
+                driver.showPreview(version: version, notes: Self.bundledReleases(through: version).first?.markdown)
+            }
             return
         }
         #endif

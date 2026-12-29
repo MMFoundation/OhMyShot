@@ -391,7 +391,7 @@ A background is content too, fixed values so the screen and the export agree. Th
 - **Matte:** canvas reaching past the capture (combined images beside it), and the room Inset and Auto Balance add, is filled with the capture's edge color, or white where the edge has no one color, on screen and in exports. A window captured with its shadow gets no matte; its surroundings stay clear.
 
 ### Named Rules
-**The No Brand Hue Rule.** The accent is whatever the user chose in System Settings. Never hard-code a blue in chrome, never tint a surface toward a house color. Settings' sidebar tiles are not a house color: they are system colors, one per pane, as System Settings has them. Mark inks and background fills are the user's content and the one place fixed hues live. The one exception is the brand mark: the app icon's ground and pixel inks, and the wordmark's O, are the one place the brand carries fixed hues. Chrome still never takes them, and the menu bar glyph takes no hue. The What’s New banner is the mark shown at size on its own ground, not chrome taking its hues.
+**The No Brand Hue Rule.** The accent is whatever the user chose in System Settings. Never hard-code a blue in chrome, never tint a surface toward a house color. Settings' sidebar tiles are not a house color: they are system colors, one per pane, as System Settings has them. Mark inks and background fills are the user's content and the one place fixed hues live. The one exception is the brand mark: the app icon's ground and pixel inks, and the wordmark's O, are the one place the brand carries fixed hues. Chrome still never takes them, and the menu bar glyph takes no hue. In What’s New, the wordmark and the miniature screenshot are artwork. The controls keep the system accent.
 
 **The Black-and-White Opacity Rule.** Every literal color the app's chrome introduces is pure black or white at a stated opacity (or the single 0.17 gray of the Dark reading capsule, and the opaque grays of the on-screen checkerboard). New surfaces reuse these steps before inventing a tint.
 
@@ -965,24 +965,35 @@ Once ever, OhMyShot asks the person to star it on GitHub or join MMFoundation's 
 
 Show an ordinary, modeless macOS window when an update is available and the app is idle. Do not activate the
 app or take the key window for a scheduled check. Show the new and current versions, the download size when
-known, and an optional disclosure for release notes. Keep Skip This Version separate from Remind Me Tomorrow
-and the primary Download Update button. Closing the offer has the same effect as Remind Me Tomorrow.
+known, and an optional disclosure for release notes. Use the app icon beside a bold title, with details and
+the disclosure below the title. Opening the disclosure shows a short, scrollable version of the same
+typography as What’s New. It grows with the text up to 264 pt. Links in the signed feed are inert and
+images never load. Leave the actions visible outside the scroll area. Put Skip This Version on the left,
+with Remind Me Tomorrow and the primary Download Update button on the right. Closing the offer has the
+same effect as Remind Me Tomorrow.
 
-Keep the same window through download, preparation and the restart decision. Show transfer progress and Cancel
-until extraction starts. When ready, offer Install on Quit and Install and Relaunch. During capture, recording,
-live production or editing, explain why immediate relaunch is unavailable. When work ends, reenable the button
+Keep the same window and width through download, preparation and the restart decision. Show transfer
+progress under the size and percentage, with Cancel available until extraction starts. When ready, offer
+Install on Quit and Install and Relaunch. During capture, recording, live production or editing, explain why
+immediate relaunch is unavailable. When work ends, reenable the button
 and wait for a click. The menu bar and Settings reopen the same update session.
 
 ### What’s New (Update Welcome)
 What’s New opens once per installed build and can be reopened from the status menu. Use a resizable
 native window with a 640 × 720 pt content area and a minimum window size of 540 × 540 pt. Keep Let’s Go
-as the default action in the fixed footer. The document starts with one branded version row, at least
-70 pt high, with a 22 pt wordmark and a version label. Place the first release detail 20 pt below it.
-The default background uses the Ocean gradient and dark ink. A bundled ReleaseBanner can replace the
-gradient, with a dark overlay and light text to maintain contrast. The document has 28 pt horizontal and
-22 pt vertical padding. Markdown remains selectable, with active links and hanging list indents. Use the
-selected language’s notes when available, falling back to the English section. Notes and artwork work
-offline. Downloads and restarts require consent.
+as the default action in the fixed footer. When the bundle contains older releases, Version History
+opens a dated list on the left. Changing versions starts the selected release at the top.
+
+Use the release’s single opening heading as a 26 pt title. For notes with several sections, use What’s
+New and keep headings with their content. Set the wordmark, version and localized release date below
+the title, with a miniature area capture on the right. The capture shows a coastal landscape in light or
+dark appearance, or a bundled ReleaseBanner. Keep all text on the window background.
+
+Use a single reading column up to 680 pt wide, with 34 pt side insets. Where a list item starts with a
+bold sentence, set that sentence as a 15 pt heading and the explanation below in 14 pt. Plain list items
+keep hanging indents. Text stays selectable and bundled links remain active. Resolve translations for
+each release separately, with the same version in English as fallback. Notes and artwork work offline.
+Downloads and restarts require consent.
 
 ### Brand Mark (App Icon, Menu Bar Glyph, Wordmark)
 The mark is the app's own capture loupe: a white ring over magnified pixels with the center cell framed, the loupe the user sees while choosing an area, read as pixel-precise capture. One geometry in `Tools/logo/make_icon.py` draws every form (the Icon Composer bundle, the menu bar template, and the previews in `Tools/logo/preview/`); `Tools/logo/make_wordmark.py` takes its lens and pixel colors from it.
@@ -997,7 +1008,7 @@ The mark is the app's own capture loupe: a white ring over magnified pixels with
 - **Menu bar glyph** (`App/Assets.xcassets/MenuBarIcon.imageset`, an 18 pt vector template image, loaded by `NSImage.statusItemIcon(accessibilityDescription:)`): a ring (outer radius 7.5, inner 6, a 1.5 pt band) around a 3×3 grid of 2 pt squares (0.5 pt corners) at a 2.75 pt pitch, all centered on the 18 pt box. Opacities step across the diagonal: 0.35 for the three top-left cells, 0.65 on the anti-diagonal, 1.0 for the three bottom-right. Black plus alpha only, no hue; the menu bar colors the template.
   - Keep the opacity ramp: it is the icon's white, mid, and blue pixels in one ink, and it is what separates the glyph from SF Symbols' `circle.grid` family.
   - The `camera.viewfinder` symbol in `statusItemIcon` is a code fallback for when the asset catalog is absent (tests, previews), not a second mark.
-- **Wordmark** (`Tools/logo/preview/wordmark-light.svg` and `wordmark-dark.svg`, and the same two files as the app's `Wordmark` image in OMSUI's asset catalog, light for any appearance and dark for Dark, where the What’s New banner shows it; one generator writes both places): "OhMyShot" in Nunito ExtraBold (800, SIL Open Font License; the font is not in the repo, and the generator takes its path), tracked −0.015 em with the font's own kerning, outlined to plain paths so it renders where fonts don't load. The loupe ring is the O: as tall as Nunito's O, its band the O's mean stroke, holding a #DCEBFC lens with a 3×3 pixel step (white, #9CC3F8, #3D7FEA across the diagonal, as in the menu bar glyph). Ink #1D1D1F in Light and #F5F5F7 in Dark; the O's lens and pixels keep their light colors in both.
+- **Wordmark** (`Tools/logo/preview/wordmark-light.svg` and `wordmark-dark.svg`, and the same two files as the app's `Wordmark` image in OMSUI's asset catalog, light for any appearance and dark for Dark, where the What’s New header shows it; one generator writes both places): "OhMyShot" in Nunito ExtraBold (800, SIL Open Font License; the font is not in the repo, and the generator takes its path), tracked −0.015 em with the font's own kerning, outlined to plain paths so it renders where fonts don't load. The loupe ring is the O: as tall as Nunito's O, its band the O's mean stroke, holding a #DCEBFC lens with a 3×3 pixel step (white, #9CC3F8, #3D7FEA across the diagonal, as in the menu bar glyph). Ink #1D1D1F in Light and #F5F5F7 in Dark; the O's lens and pixels keep their light colors in both.
   - Never set the wordmark in SF Pro Rounded: its license covers Apple-platform UI mockups, not logos. SF Pro Rounded stays the face of readings.
 
 ### Installer Disk Image

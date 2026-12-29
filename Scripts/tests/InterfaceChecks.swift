@@ -218,25 +218,88 @@ enum InterfaceChecks {
     }
 
     private static func checkReleaseNotes() async throws {
-        let markdown = "### Capture and share\n\n- Open Capture History from the menu bar.\n\n### Recording\n\nReview a recording before sharing."
-        let controller = ReleaseNotesWindowController(version: "1.0", markdown: markdown)
+        guard let version = ProcessInfo.processInfo.environment["OMS_INTERFACE_VERSION"] else { throw CocoaError(.fileReadUnknown) }
+        let history = UpdateController.bundledReleases(through: version)
+        guard let release = history.first, let previous = history.dropFirst().first else { throw CocoaError(.fileReadUnknown) }
+        precondition(release.version == version && !history.contains { $0.version == "Unreleased" })
+        let controller = ReleaseNotesWindowController(release: release, previous: Array(history.dropFirst()))
         guard let window = controller.window else { throw CocoaError(.fileReadUnknown) }
-        defer { controller.close() }
         window.appearance = appearance
         controller.showBehindWallpaper()
         try await checkReleaseLayout(window, "notes")
         window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: true)
         try await checkReleaseLayout(window, "notes-small")
+        controller.close()
+        try await checkUpdate(release, installed: previous.version)
     }
 
     private static func checkReleaseLayout(_ window: NSWindow, _ name: String) async throws {
         let report = try await inspect(window, name)
         guard let viewport = report.tree.first(where: { $0.role == "AXScrollArea" })?.frame,
-              let detail = report.tree.first(where: { $0.role == "AXStaticText" && $0.path.contains("AXScrollArea") })?.frame,
-              let action = report.named.first(where: { $0.role == "AXButton" && $0.actions.contains("AXPress") })
+              let detail = report.tree.filter({ $0.role == "AXStaticText" && $0.path.contains("AXScrollArea") }).dropFirst().first?.frame,
+              let history = report.named.first(where: { $0.role == "AXMenuButton" || $0.role == "AXPopUpButton" }),
+              let action = report.named.first(where: { $0.role == "AXButton" && !$0.path.contains("AXScrollArea") })
         else { throw CocoaError(.fileReadUnknown) }
         precondition(detail[1] >= viewport[1] && detail[1] + detail[3] <= viewport[1] + viewport[3])
-        precondition(!action.path.contains("AXScrollArea") && viewport[1] + viewport[3] <= action.frame[1])
+        precondition(history.frame[0] + history.frame[2] < action.frame[0])
+        precondition(viewport[1] + viewport[3] <= min(history.frame[1], action.frame[1]))
+    }
+
+    /// Check the actual localized controls and a real changelog, with no updater, network or focus change.
+    private static func checkUpdate(_ release: ReleaseNotes.Edition, installed: String) async throws {
+        if let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) {
+            NSApp.applicationIconImage = icon
+        }
+        let panel = UpdateWindow()
+        defer { panel.dismiss() }
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "OhMyShot.softwareUpdate" }),
+              let content = window.contentView else { throw CocoaError(.fileReadUnknown) }
+        window.appearance = appearance
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        let version = release.version
+        panel.show(title: String(localized: "OhMyShot \(version) Is Available"),
+                   detail: String(localized: "Current version: \(installed)") + "  ·  24.6 MB", notes: release.markdown,
+                   buttons: UpdateWindow.offerButtons(downloaded: false), close: .later, focus: false) { _ in preconditionFailure() }
+        let offer = try await inspect(window, "update")
+        let size = window.frame.size
+        let actions = offer.named.filter { $0.role == "AXButton" }
+        precondition(actions.count == 4 && !window.isKeyWindow)
+        precondition(actions.allSatisfy { $0.frame[0] >= 0 && $0.frame[0] + $0.frame[2] <= Int(size.width) })
+        func disclosure(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == String(localized: "Release Notes") { return button }
+            for child in view.subviews {
+                if let button = disclosure(in: child) { return button }
+            }
+            return nil
+        }
+        guard let toggle = disclosure(in: content) else { throw CocoaError(.fileReadUnknown) }
+        if let screen = window.screen {
+            window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.visibleFrame.minY + 5))
+        }
+        // Invoke the real action without starting mouse tracking in a hidden command-line app.
+        precondition(toggle.sendAction(toggle.action, to: toggle.target))
+        let expanded = try await inspect(window, "update-expanded")
+        precondition(window.frame.width == size.width && window.frame.height > size.height)
+        if let visible = window.screen?.visibleFrame, visible.height >= window.frame.height {
+            precondition(window.frame.minY >= visible.minY - 1, "Expanding notes pushed the buttons offscreen")
+        }
+        precondition(expanded.tree.contains { $0.role == "AXScrollArea" } && !expanded.tree.contains { $0.role == "AXLink" })
+        precondition(toggle.sendAction(toggle.action, to: toggle.target))
+        precondition(window.frame.size == size)
+        panel.show(title: String(localized: "Downloading OhMyShot \(version)…"),
+                   detail: String(localized: "You can keep working. Choose when to restart after the download."), progress: true,
+                   buttons: [.init(action: .cancel, title: String(localized: "Cancel"))], close: .cancel, focus: false) { _ in preconditionFailure() }
+        try await settle(window)
+        panel.setProgress(0.61, detail: "15 MB / 24.6 MB  ·  61%")
+        let progress = try await inspect(window, "update-downloading")
+        precondition(progress.tree.contains { $0.role == "AXProgressIndicator" })
+        precondition(window.frame.width == size.width && !window.isKeyWindow)
+        panel.show(title: String(localized: "OhMyShot \(version) Is Ready to Install"),
+                   detail: String(localized: "Restart OhMyShot now, or install the update when you quit."),
+                   buttons: UpdateWindow.restartButtons(ready: true), close: .onQuit, focus: false) { _ in preconditionFailure() }
+        let ready = try await inspect(window, "update-ready")
+        precondition(ready.named.count == 2 && !window.isKeyWindow)
+        precondition(window.frame.width == size.width, "Update width changed from \(size.width) to \(window.frame.width) in \(language)")
     }
 
     private static func checkProjectContext() async throws {
