@@ -127,6 +127,9 @@ public final class OverlayController {
 
     /// What one session is begun with besides its purpose: given to `begin`, gone again when the session ends.
     public struct SessionOptions: Sendable {
+        /// Distinguishes this request from another overlay started while the desktop is being covered.
+        fileprivate let pressOwner = UUID()
+
         /// All-In-One: a screenshot session whose area is framed to adjust, with a bar of every way to take it, rather
         /// than captured as the mouse goes up; its bar and letter keys also offer text, scrolling, and recording. A
         /// screenshot's alone: with any other purpose `begin` lets it go.
@@ -330,6 +333,7 @@ public final class OverlayController {
     private var hasInput = false
     /// Listens for a press made before then, on a frozen screen.
     private var startupPress: StartupPress?
+    private var pendingPress: (owner: UUID, purpose: Purpose)?
 
     /// Whether this session shows the screen as it was when it began; in-place annotation, picking a
     /// color, and measuring always do: they read the frozen frame's pixels.
@@ -636,6 +640,7 @@ public final class OverlayController {
         completion: @escaping (Outcome, CGWindowID?) -> Void
     ) {
         guard !isActive else { options.startup?.mark(.cancelled); return }
+        claimStartupPress(options: options, mode: mode, purpose: purpose)
         let beginning = LatencyProbe("overlay.begin")
         let visible = LatencyProbe("overlay.visible")
         let frozen = LatencyProbe("overlay.frozen")
@@ -698,23 +703,23 @@ public final class OverlayController {
             transientWindows: transientWindows, pointerDisplay: pointerDisplay, firstDisplay: firstDisplay,
             session: session, requestedOwnWindowID: requestedOwnWindowID, probes: (visible, frozen)
         )
+        scheduleStartupWatchdog(for: session)
+        beginning.end()
+    }
+
+    private func scheduleStartupWatchdog(for session: Int) {
         #if DEBUG
-        let shouldScheduleWatchdog = !disablesStartupWatchdogForTesting
-        #else
-        let shouldScheduleWatchdog = true
+        guard !disablesStartupWatchdogForTesting else { return }
         #endif
-        if shouldScheduleWatchdog {
-            startupWatchdog = Task { [weak self] in
-                do {
-                    try await Task.sleep(for: .milliseconds(500))
-                    try Task.checkCancellation()
-                    self?.watchdog(session: session)
-                } catch {
-                    // The session ended before its deadline.
-                }
+        startupWatchdog = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                try Task.checkCancellation()
+                self?.watchdog(session: session)
+            } catch {
+                // The session ended before its deadline.
             }
         }
-        beginning.end()
     }
 
     private func resetOverlayViews(
@@ -1027,7 +1032,37 @@ public final class OverlayController {
 
     private func watchForStartupPressIfNeeded(mode: OverlayView.Mode) {
         // A press over a preselected area would adjust it instead of beginning a selection.
-        guard holdsStill, mode == .area, !purpose.picksPixels, chosenAhead == nil else { return }
+        guard holdsStill, mode == .area, !purpose.picksPixels, chosenAhead == nil else { return stopStartupPress() }
+        listenForStartupPress()
+    }
+
+    /// Listen during desktop preparation. The returned cleanup only owns the pending monitor:
+    /// once a session starts it is safe to call it even in the middle of the adopted drag.
+    public func prepareStartupPress(
+        for options: SessionOptions, mode: Mode = .area, purpose: Purpose = .screenshot, choosing area: CGRect? = nil
+    ) -> (@MainActor () -> Void)? {
+        guard !isActive, mode == .area, area == nil, !options.overrides.isFixedSize,
+              !purpose.picksPixels, purpose.holdsStill(freezesScreen: freezesScreen) else { return nil }
+        stopStartupPress()
+        listenForStartupPress()
+        guard let press = startupPress else { return nil }
+        pendingPress = (options.pressOwner, purpose)
+        return { [weak self, weak press] in
+            guard let self, pendingPress != nil, startupPress === press else { return }
+            stopStartupPress()
+        }
+    }
+
+    private func claimStartupPress(options: SessionOptions, mode: Mode, purpose: Purpose) {
+        guard let pendingPress else { return }
+        self.pendingPress = nil
+        guard mode == .area, pendingPress.owner == options.pressOwner, pendingPress.purpose == purpose else {
+            return stopStartupPress()
+        }
+    }
+
+    private func listenForStartupPress() {
+        guard startupPress == nil else { return }
         #if DEBUG
         let source = injectedStartupPressSource ?? (presentsPanels ? StartupPress.monitors : nil)
         #else
@@ -1086,6 +1121,7 @@ public final class OverlayController {
     }
 
     private func stopStartupPress() {
+        pendingPress = nil
         startupPress?.stop()
         startupPress = nil
     }
