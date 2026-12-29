@@ -361,6 +361,10 @@ extension CompositionRoot {
     private func handleActiveOverlaySwitch(for trigger: OverlayShortcutTrigger, opensOverlay: Bool) -> Bool {
         if overlay.isActive || captures.preparingRequestID != nil {
             let previous = activeOverlayShortcut
+            // A quick repeat of the shortcut asks for the overlay again, not for it to go.
+            if previous == trigger, let pressed = activeOverlayShortcutPressed, pressed.duration(to: .now) < .milliseconds(500) {
+                return true
+            }
             guard captures.handOffAnnotation() else { return true }
             if let id = captures.preparingRequestID { captures.cancelRequest(id) }
             if overlay.isActive { overlay.cancel() }
@@ -370,6 +374,7 @@ extension CompositionRoot {
             }
         }
         activeOverlayShortcut = opensOverlay ? trigger : nil
+        activeOverlayShortcutPressed = .now
         return false
     }
 

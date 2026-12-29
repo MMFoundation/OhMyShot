@@ -18,9 +18,23 @@ public final class DesktopCover {
     /// wallpaper's file: asking ScreenCaptureKit would bring up macOS's permission prompt.
     public var canReadScreen: () -> Bool = { false }
 
+    /// Keeps the covers, with the wallpaper's picture in them, ready while they are down, so a capture that hides the
+    /// icons starts without waiting for the picture. It is taken again when the Space, the appearance, or the
+    /// arrangement changes, and after a hide once it is `readyPictureLife` old, as a wallpaper may change on its own.
+    public var staysReady = false {
+        didSet {
+            guard staysReady != oldValue, !isShown else { return }
+            if staysReady { observe(); refresh() } else { putAway() }
+        }
+    }
+    private static let readyPictureLife: Duration = .seconds(600)
+    /// When every display's wallpaper was last captured; nil when any was drawn from its file, so the next hide tries again.
+    private var pictureTaken: ContinuousClock.Instant?
+
     /// The covers' windows, for the captures to take in.
     public var windowIDs: Set<CGWindowID> {
-        Set(panels.values.compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil })
+        guard isShown else { return [] }
+        return Set(panels.values.compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil })
     }
 
     /// Each cover's window, level, frame, and state, for scripted checks.
@@ -95,27 +109,41 @@ public final class DesktopCover {
         isShown = shouldShow
         Log.capture.notice("Desktop icons \(shouldShow ? "hidden" : "shown", privacy: .public)")
         if shouldShow {
-            observe()
             lease = ActiveResources.shared.acquire(.window)
-            refresh()
+            if staysReady, pictureTaken != nil, pendingRefresh == nil, topology.layout.displays.allSatisfy({ panels[$0.id] != nil }) {
+                for panel in panels.values { panel.orderFrontRegardless() }
+            } else if pendingRefresh != nil || !wallpaper.isRunning {
+                observe()
+                refresh()
+            }
         } else {
-            pendingRefresh?.cancel()
-            pendingRefresh = nil
-            wallpaper.cancel()
-            for (center, observer) in observers { center.removeObserver(observer) }
-            observers = []
-            for panel in panels.values { panel.orderOut(nil) }
-            panels = [:]
             lease = nil
-            onChange?()
-            MemoryRelief.returnFreedPages()
+            if staysReady {
+                for panel in panels.values { panel.orderOut(nil) }
+                if let pictureTaken, pictureTaken.duration(to: .now) > Self.readyPictureLife { refresh() }
+            } else {
+                putAway()
+            }
         }
+    }
+
+    private func putAway() {
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
+        wallpaper.cancel()
+        for (center, observer) in observers { center.removeObserver(observer) }
+        observers = []
+        for panel in panels.values { panel.orderOut(nil) }
+        panels = [:]
+        pictureTaken = nil
+        onChange?()
+        MemoryRelief.returnFreedPages()
     }
 
     /// Takes the wallpaper's picture again on the displays there are now: the arrangement, the Space, or the
     /// appearance changed (a dynamic wallpaper follows Dark Mode).
     public func refresh() {
-        guard isShown else { return }
+        guard isShown || staysReady else { return }
         pendingRefresh?.cancel()
         pendingRefresh = nil
         let layout = topology.layout
@@ -134,7 +162,8 @@ public final class DesktopCover {
                     Log.capture.notice("Wallpaper not captured (\(String(describing: error), privacy: .public)): drawn from its file")
                 }
             }
-            guard isShown, !Task.isCancelled else { return }
+            guard isShown || staysReady, !Task.isCancelled else { return }
+            pictureTaken = layout.displays.allSatisfy { captured[$0.id] != nil } ? .now : nil
             let new = layout.displays.filter { panels[$0.id] == nil }
             for display in layout.displays {
                 show(captured[display.id].map(Picture.captured) ?? Self.drawnPicture(of: display), on: display)
@@ -193,10 +222,11 @@ public final class DesktopCover {
         }
         layer.contentsScale = display.pixelsPerPoint
         CATransaction.commit()
-        panel.orderFrontRegardless()
+        if isShown { panel.orderFrontRegardless() }
     }
 
     private func observe() {
+        guard observers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.activeSpaceDidChangeNotification,
@@ -250,6 +280,7 @@ private final class CoverPanel: NSPanel {
 final class WallpaperRefresh {
     private var task: Task<Void, Never>?
     private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    var isRunning: Bool { task != nil }
 
     func start(_ update: @escaping @MainActor () async -> Void) {
         task?.cancel()

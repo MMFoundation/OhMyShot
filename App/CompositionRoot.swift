@@ -30,6 +30,7 @@ final class CompositionRoot {
     lazy var capturer = ScreenCapturer(content: shareableContent)
     lazy var overlay = OverlayController(topology: displays, capturer: capturer)
     var activeOverlayShortcut: OverlayShortcutTrigger?
+    var activeOverlayShortcutPressed: ContinuousClock.Instant?
     /// Saves, copies, and hands over captures in the format Settings choose.
     lazy var files = ScreenshotFiles(settings: settings, history: history, captureProfile: { [weak self] in self?.outputProfile(for: $0) })
     /// Says by the pointer why a copy could not be saved, where no card can say it.
@@ -461,6 +462,7 @@ final class CompositionRoot {
             overlay.prepare()
             shareableContent.refresh()
         }
+        desktopIcons.staysReady = settings.hidesDesktopIconsWhileCapturing
         // Replay also restores its paused state when access is unavailable.
         replay?.startIfPersisted()
     }
@@ -586,6 +588,11 @@ final class CompositionRoot {
         observations.append(Task { [weak self] in
             for await style in observeValues({ settings.captureLoupeStyle }) {
                 self?.overlay.captureLoupeStyle = style
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await hides in observeValues({ settings.hidesDesktopIconsWhileCapturing }) {
+                self?.desktopIcons.staysReady = hides
             }
         })
         observations.append(Task { [weak self] in
@@ -1035,7 +1042,7 @@ final class CompositionRoot {
             pins.displaysChanged()
             pinnedMeasurements.displaysChanged(to: layout.displays)
             replay?.displaysChanged(to: layout)
-            if desktopIcons.isShown { desktopIcons.refresh() }
+            desktopIcons.refresh()
         }
     }
 

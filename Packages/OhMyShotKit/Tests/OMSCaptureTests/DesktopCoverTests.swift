@@ -76,6 +76,31 @@ struct DesktopCoverTests {
         return cover
     }
 
+    @Test func aReadyCoverKeepsItsWindowsBetweenHidesAndOffersThemOnlyWhileUp() async {
+        let cover = makeCover()
+        defer {
+            while cover.isTemporarilyHidden { cover.endTemporaryHide() }
+            cover.staysReady = false
+        }
+        var changes = 0
+        cover.onChange = { changes += 1 }
+        cover.staysReady = true
+        await cover.waitForRefresh()
+        #expect(!cover.isShown && cover.windowIDs.isEmpty)
+        let prepared = changes
+
+        cover.beginTemporaryHide()
+        await cover.waitForRefresh()
+        let windows = cover.windowIDs
+        #expect(cover.isShown)
+        cover.endTemporaryHide()
+        #expect(cover.windowIDs.isEmpty)
+        cover.beginTemporaryHide()
+        await cover.waitForRefresh()
+        #expect(cover.windowIDs == windows)
+        #expect(changes == prepared, "Showing kept covers leaves the capturable content as it is")
+    }
+
     @Test func temporaryHideIsReferenceCountedAndTearsDownCleanly() {
         let cover = makeCover()
         defer {
