@@ -501,15 +501,7 @@ final class ScreenshotFiles {
     /// with no recorded scale, trust the rendition's DPI only when the original had one.
     private func outputScale(_ scale: Double?, for entry: HistoryItem?, output: ScreenshotOutput) async -> Double? {
         guard scale == nil, output.retinaAtOneX, let entry, entry.sourcePath != nil else { return scale }
-        return await Self.legacyScaleOverride(for: entry, in: history)
-    }
-
-    @concurrent private static func legacyScaleOverride(for entry: HistoryItem, in history: HistoryStore) async -> Double? {
-        guard history.hasOriginal(entry) else { return nil }
-        let original = history.originalURL(for: entry)
-        guard let source = CGImageSourceCreateWithURL(original as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              ImageLoader.pixelsPerPoint(of: source) != nil else { return 1 }
-        return nil
+        return await history.canUseRenditionDPI(for: entry) ? nil : 1
     }
 
     private struct ScreenshotWrite {

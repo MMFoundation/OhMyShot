@@ -31,7 +31,8 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
             return Self(image: original.image, document: document, requiresFlattenedCopy: false, sourcePixelsPerPoint: original.scale)
         }
         guard let flattened = image(at: history.fileURL(for: item), upright: true) else { return nil }
-        return Self(image: flattened.image, document: nil, requiresFlattenedCopy: marked, sourcePixelsPerPoint: flattened.scale)
+        let scale = await history.canUseRenditionDPI(for: current) ? flattened.scale : nil
+        return Self(image: flattened.image, document: nil, requiresFlattenedCopy: marked, sourcePixelsPerPoint: scale)
     }
 
     private static func canOpen(_ document: AnnotationDocument) -> Bool {
@@ -63,10 +64,12 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
 
     @concurrent public func itemForEditing(_ item: HistoryItem, in history: HistoryStore) async throws -> HistoryItem {
         guard requiresFlattenedCopy else { return item }
-        let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: item.pixelsPerPoint)
+        // The new PNG and its History record must agree even before the editor renders again.
+        let scale = item.pixelsPerPoint ?? sourcePixelsPerPoint
+        let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: scale)
         return try history.add(
             data: png, name: (item.fileName as NSString).deletingPathExtension, fileExtension: "png", kind: .screenshot,
-            pixelWidth: image.width, pixelHeight: image.height, appName: item.appName, pixelsPerPoint: item.pixelsPerPoint,
+            pixelWidth: image.width, pixelHeight: image.height, appName: item.appName, pixelsPerPoint: scale,
             windowTitle: item.windowTitle
         )
     }

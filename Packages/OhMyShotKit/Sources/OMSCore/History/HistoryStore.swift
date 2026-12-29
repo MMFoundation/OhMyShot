@@ -259,6 +259,15 @@ public final class HistoryStore: Sendable {
         return FileManager.default.fileExists(atPath: original.path(percentEncoded: false)) && isCompanion(original)
     }
 
+    /// Older renders of imported images could encode the display's guessed DPI.
+    /// A retained original with no DPI cannot establish a scale for the edited pixels.
+    @concurrent public func canUseRenditionDPI(for item: HistoryItem) async -> Bool {
+        guard item.sourcePath != nil, item.pixelsPerPoint == nil, hasOriginal(item) else { return true }
+        let url = originalURL(for: item)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return false }
+        return ImageLoader.pixelsPerPoint(of: source) != nil
+    }
+
     /// Shows a marked-up picture in place of the capture, keeping the original (the first time) and the
     /// marks beside it. `pixelsPerPoint` is kept as the capture's scale when given: the editor's resize scales
     /// it with the picture, and every reader of the record (saving at 1×, dragging out, pins, printing) goes

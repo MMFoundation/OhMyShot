@@ -67,6 +67,32 @@ struct AnnotationCaptureSourceTests {
         #expect(Pixels(loaded.image)[20, 20].r == 0)
     }
 
+    @Test(arguments: [nil, 2.0] as [Double?], [false, true])
+    func flattenedRecoveryKeepsTheSourceResolution(scale: Double?, legacyRender: Bool) async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let history = HistoryStore(directory: folder.appending(path: "History"))
+        let file = folder.appending(path: "Original.png")
+        let image = makeBase()
+        try ImageExporter.encoded(image, as: .png, pixelsPerPoint: scale).write(to: file)
+        let item = try await history.add(copyOf: file)
+        if legacyRender {
+            let older = try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2)
+            try history.replaceImage(of: item, with: older, pixelWidth: image.width, pixelHeight: image.height,
+                                     annotations: Data("broken".utf8))
+        } else {
+            try Data("broken".utf8).write(to: history.annotationsURL(for: item))
+        }
+        let source = try #require(await AnnotationCaptureSource.load(item, from: history))
+        try #require(source.requiresFlattenedCopy)
+        let copy = try await source.itemForEditing(item, in: history)
+        let reopened = try #require(await AnnotationCaptureSource.load(copy, from: history))
+        #expect(copy.id != item.id)
+        #expect(copy.pixelsPerPoint == scale)
+        #expect(reopened.sourcePixelsPerPoint == scale)
+    }
+
     @Test func recoveringAndRestoringACopyNeverTouchesTheDamagedCapture() async throws {
         let fixture = try Fixture(), history = fixture.history, item = fixture.item
         defer { try? FileManager.default.removeItem(at: history.directory) }
