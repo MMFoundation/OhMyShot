@@ -49,10 +49,14 @@ for framework in "$embedded"/OMS*.framework; do
     name=$(basename "$framework" .framework)
     libraries+=(-framework "$name")
 done
+sources=("$check")
+if [[ "$check" == Scripts/tests/ScreenshotFilesChecks.swift ]]; then
+    sources+=(Scripts/tests/EditorSaveChecks.swift)
+fi
 xcrun swiftc -parse-as-library -target "$architecture-apple-macos15.0" -I "$products" -F "$products" \
     -F "$products/PackageFrameworks" "${libraries[@]}" -Xlinker -rpath -Xlinker "$embedded" \
     -Xlinker -rpath -Xlinker "$products" -Xlinker -filelist -Xlinker "$work/objects" \
-    "$check" -o "$work/check"
+    "${sources[@]}" -o "$work/check"
 for bundle in "$products"/OhMyShotKit_*.bundle "$products"/OhMyShotRuntime_*.bundle "$products"/KeyboardShortcuts_*.bundle; do
     ln -s "$bundle" "$work/"
 done
