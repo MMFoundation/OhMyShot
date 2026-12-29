@@ -71,6 +71,10 @@ extension ScreenshotFilesChecks {
         let clipboard = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
         precondition(disk.pixelsWide == image.width / 2 && disk.pixelsHigh == image.height / 2)
         precondition(clipboard.pixelsWide == disk.pixelsWide && clipboard.pixelsHigh == disk.pixelsHigh)
+        let ordinaryCopy = await app.files.copyToClipboard(fileAt: url, expectedID: entry.id)
+        precondition(ordinaryCopy)
+        let ordinary = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
+        precondition(ordinary.pixelsWide == disk.pixelsWide && ordinary.pixelsHigh == disk.pixelsHigh)
         print("Imported 2x image saved and copied at \(disk.pixelsWide)×\(disk.pixelsHigh).")
     }
 
@@ -95,7 +99,13 @@ extension ScreenshotFilesChecks {
         precondition(saved[0].pathExtension == ImageExporter.Format.jpeg.fileExtension)
         precondition(disk.pixelsWide == 40 && disk.pixelsHigh == 25)
         precondition(clipboard.pixelsWide == 40 && clipboard.pixelsHigh == 25)
-        precondition(app.files.pasteboard.string(forType: .fileURL) != nil)
+        guard let attachment = app.files.pasteboard.string(forType: .fileURL).flatMap(URL.init(string:)) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let bytes = try Data(contentsOf: attachment)
+        let attached = NSBitmapImageRep(data: bytes)
+        precondition(bytes.starts(with: [0xff, 0xd8]))
+        precondition(attached?.pixelsWide == 40 && attached?.pixelsHigh == 25)
         print("Recovered shortcut used its JPEG, 1x and file-and-picture settings on the first save.")
     }
 

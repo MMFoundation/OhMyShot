@@ -835,7 +835,7 @@ final class ScreenshotFiles {
         let png = url.pathExtension.lowercased() == "png" ? loaded.data : nil
         return await copy(
             Picture(loaded.image), png: png, name: url.deletingPathExtension().lastPathComponent,
-            scale: entry?.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
+            scale: entry?.pixelsPerPoint ?? loaded.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
         )
     }
 
