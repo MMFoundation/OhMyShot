@@ -843,10 +843,19 @@ final class ScreenshotFiles {
     struct EditorCopyIntent {
         let profile: OutputProfile
         let changeCount: Int
+        fileprivate let awaitingFirstRecord: Bool
     }
 
     func editorCopyIntent(for entry: HistoryItem?) -> EditorCopyIntent {
-        EditorCopyIntent(profile: entry.flatMap(captureProfile) ?? defaultProfile, changeCount: pasteboard.changeCount)
+        EditorCopyIntent(profile: entry.flatMap(captureProfile) ?? defaultProfile, changeCount: pasteboard.changeCount,
+                         awaitingFirstRecord: entry == nil)
+    }
+
+    /// Recovery can create the first History record during rendering. Only its own
+    /// restored profile may supersede the defaults captured at the key press.
+    func resolvedEditorCopy(_ intent: EditorCopyIntent?, for entry: HistoryItem) -> EditorCopyIntent? {
+        guard let intent, intent.awaitingFirstRecord, let recovered = captureProfile(entry) else { return intent }
+        return EditorCopyIntent(profile: recovered, changeCount: intent.changeCount, awaitingFirstRecord: false)
     }
 
     /// A protected render may carry redactions absent from History. Validate the exact
@@ -861,7 +870,8 @@ final class ScreenshotFiles {
         }
         return await copy(
             Picture(loaded.image), png: url.pathExtension.lowercased() == "png" ? loaded.data : nil,
-            name: (entry.fileName as NSString).deletingPathExtension, scale: entry.pixelsPerPoint, source: entry,
+            name: (entry.fileName as NSString).deletingPathExtension,
+            scale: entry.pixelsPerPoint ?? loaded.pixelsPerPoint, source: entry,
             profile: intent.profile, ifUnchangedSince: intent.changeCount
         )
     }
@@ -928,12 +938,12 @@ final class ScreenshotFiles {
     }
 
     /// Reads a picture file with its bytes, off the main actor.
-    @concurrent private static func load(_ url: URL) async -> (image: CGImage, data: Data)? {
+    @concurrent private static func load(_ url: URL) async -> (image: CGImage, data: Data, pixelsPerPoint: Double?)? {
         guard
             let data = try? Data(contentsOf: url),
             let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = ImageLoader.orientedImage(from: source)
         else { return nil }
-        return (image, data)
+        return (image, data, ImageLoader.pixelsPerPoint(of: source))
     }
 }

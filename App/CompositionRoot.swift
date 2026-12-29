@@ -951,6 +951,7 @@ final class CompositionRoot {
     }
 
     private func saveEditorCopy(_ entry: HistoryItem, file: URL, intent: ScreenshotFiles.EditorCopyIntent?) async -> URL? {
+        let intent = files.resolvedEditorCopy(intent, for: entry)
         let input = HistorySaveBatch.Input(entry, in: history)
         let stamp = RegularFileStamp(file)
         let done = beginCaptureWrite(entry.id)

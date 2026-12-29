@@ -47,7 +47,56 @@ extension ScreenshotFilesChecks {
         precondition(board.string(forType: .string) == "Newer Copy")
         let names = try FileManager.default.contentsOfDirectory(atPath: app.settings.exportDirectory.path)
         precondition(names == [saved.lastPathComponent])
+        tools.closesAfterCopyOrSave = false
+        let image = NSBitmapImageRep(data: png)!.cgImage!
+        try await checkImportedScale(app, image: image, root: root)
+        try await checkRecoveredProfile(app, image: image, root: root)
         print("Command-C and Command-S updated one export and the private clipboard through the editor window.")
+    }
+
+    private static func checkImportedScale(_ app: CompositionRoot, image: CGImage, root: URL) async throws {
+        let file = root.appending(path: "Imported@2x.png")
+        try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2).write(to: file)
+        let entry = try await app.history.add(copyOf: file)
+        precondition(entry.pixelsPerPoint == nil)
+        app.settings.savesRetinaAtOneX = true
+        defer { app.settings.savesRetinaAtOneX = false }
+        let url = app.history.fileURL(for: entry)
+        let intent = app.files.editorCopyIntent(for: entry)
+        let saved = await app.files.saveScreenshot(fileAt: url, entry: entry, asks: false, output: intent.profile.output,
+                                                   editorRender: true, replacesSavedCopy: true).url!
+        let copied = await app.files.copyEditorRender(fileAt: url, entry: entry, stamp: RegularFileStamp(url), intent: intent)
+        precondition(copied)
+        let disk = NSBitmapImageRep(data: try Data(contentsOf: saved))!
+        let clipboard = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
+        precondition(disk.pixelsWide == image.width / 2 && disk.pixelsHigh == image.height / 2)
+        precondition(clipboard.pixelsWide == disk.pixelsWide && clipboard.pixelsHigh == disk.pixelsHigh)
+        print("Imported 2x image saved and copied at \(disk.pixelsWide)×\(disk.pixelsHigh).")
+    }
+
+    private static func checkRecoveredProfile(_ app: CompositionRoot, image: CGImage, root: URL) async throws {
+        let directory = root.appending(path: "Recovered", directoryHint: .isDirectory)
+        app.settings.exportDirectory = directory
+        let existing = Set(app.annotations.openEditors.map(ObjectIdentifier.init))
+        let profile = ScreenshotFiles.OutputProfile(output: .init(format: .jpeg, retinaAtOneX: true), clipboardFormat: .fileAndPicture)
+        app.annotations.annotate(notKept: image, document: nil, scale: 2, title: "Recovered", record: nil) { _, data, rendered in
+            let entry = try app.history.add(data: data, name: "Recovered", fileExtension: "png", kind: .screenshot,
+                                            pixelWidth: rendered.width, pixelHeight: rendered.height, appName: nil, pixelsPerPoint: 2)
+            app.keepOutputProfile(profile, for: entry)
+            return entry
+        }
+        let editor = app.annotations.openEditors.first { !existing.contains(ObjectIdentifier($0)) }!
+        defer { editor.window?.close() }
+        try await exerciseKey("s", width: 80, editor: editor)
+        let saved = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        precondition(saved.count == 1)
+        let disk = NSBitmapImageRep(data: try Data(contentsOf: saved[0]))!
+        let clipboard = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
+        precondition(saved[0].pathExtension == ImageExporter.Format.jpeg.fileExtension)
+        precondition(disk.pixelsWide == 40 && disk.pixelsHigh == 25)
+        precondition(clipboard.pixelsWide == 40 && clipboard.pixelsHigh == 25)
+        precondition(app.files.pasteboard.string(forType: .fileURL) != nil)
+        print("Recovered shortcut used its JPEG, 1x and file-and-picture settings on the first save.")
     }
 
     private static func exerciseKey(
