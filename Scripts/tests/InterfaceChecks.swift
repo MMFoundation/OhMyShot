@@ -3,8 +3,9 @@ import Foundation
 import OMSCapture
 import OMSAnnotate
 import OMSCore
-import OMSUI
 import ScreenCaptureKit
+import SwiftUI
+@testable import OMSUI
 @testable import OhMyShot
 
 /// Scripts/test-capture-delivery.sh --interface. Uses only its own windows, behind the desktop.
@@ -41,6 +42,7 @@ enum InterfaceChecks {
         HotkeyCenter(profile: .release).installDefaultShortcutsIfNeeded()
         try await checkLauncher(root)
         try await checkSettings(root)
+        try await checkCardButtons()
         try await checkPractice(root.permissions)
         try await checkReleaseNotes()
         try await checkQuietNotice(root)
@@ -153,6 +155,37 @@ enum InterfaceChecks {
                                  "Clipped button in \(language): \(control.label ?? "?"), \(control.frame)")
                 }
             }
+        }
+    }
+
+    private static func checkCardButtons() async throws {
+        let settings = SettingsStore()
+        defer { settings.quickAccessSpots = nil }
+        for size in [CardSpots.ButtonSize.medium, .extraLarge] {
+            var layout = CardSpots.standard(for: ItemLayout())
+            layout.buttonSize = size
+            if size == .extraLarge {
+                layout.hasLightButtons = true
+                layout.hasSolidButtons = true
+                layout.assign(.recognizeText, to: .middle3)
+                layout.picture = .annotate
+            }
+            settings.quickAccessSpots = layout
+            let host = NSHostingView(rootView: QuickAccessButtonsSheet(settings: settings))
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = host
+            window.setContentSize(host.fittingSize)
+            window.center()
+            window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+            window.orderFrontRegardless()
+            defer { window.close() }
+            let report = try await inspect(window, "card-buttons-\(size.rawValue)")
+            // Each icon and its title must form a single reachable menu, even for a large capsule.
+            let menus = report.named.filter { $0.role == "AXMenuButton" }.compactMap(\.label)
+            precondition(menus.count >= CardSpots.Spot.allCases.count && Set(menus).count == menus.count)
         }
     }
 

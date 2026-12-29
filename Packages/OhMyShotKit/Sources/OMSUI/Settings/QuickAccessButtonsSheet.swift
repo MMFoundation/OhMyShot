@@ -109,6 +109,8 @@ private struct CardSpotPreview: View {
             )
             .frame(width: size.width, height: size.height)
             .contentShape(Capsule())
+            // Treat the icon and text as a single menu target for VoiceOver.
+            .accessibilityElement(children: .ignore)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
