@@ -162,6 +162,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             guard upload != oldValue else { return }
             if case .failed? = upload { uploadBadge.canRetry = canRetry() }
             uploadBadge.show(upload)
+            needsLayout = true
             updateAccessibility()
             if isHovering { updateExtras() }
             finishedReset?.cancel()
@@ -398,7 +399,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         closeButton.hoverTagEdge = .maxX
         moreButton.hoverTagEdge = .minX
         // Copy and Save start in `actions`.
-        for view in [actions] + CardSpots.Tool.allCases.map(button(for:)).filter({ $0.superview !== actions }) {
+        for view in [actions] + cardButtons.filter({ $0.superview !== actions }) {
             view.isHidden = true
             view.alphaValue = 0
             addSubview(view)
@@ -445,28 +446,18 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     /// Every control that shows while the pointer is over the card.
     private var allHoverControls: [NSView] {
         // Those in `actions` show and hide with it.
-        [actions] + CardSpots.Tool.allCases.map(button(for:)).filter { $0.superview === self }
+        [actions] + cardButtons.filter { $0.superview === self }
     }
 
-    private func button(for tool: CardSpots.Tool) -> CardButton {
-        switch tool {
-        case .close: closeButton
-        case .more: moreButton
-        case .copy: copyButton
-        case .save: saveButton
-        case .annotate: annotateButton
-        case .pin: pinButton
-        case .upload: uploadButton
-        case .recognizeText: recognizeButton
-        case .trash: trashButton
-        case .airDrop: airDropButton
-        case .share: shareButton
-        case .saveAs: saveAsButton
-        case .copyText: copyTextButton
-        case .quickLook: quickLookButton
-        case .open: openButton
-        case .print: printButton
-        }
+    private lazy var buttonsByTool: [CardSpots.Tool: CardButton] = [
+        .close: closeButton, .more: moreButton, .copy: copyButton, .save: saveButton,
+        .annotate: annotateButton, .pin: pinButton, .upload: uploadButton, .recognizeText: recognizeButton,
+        .trash: trashButton, .airDrop: airDropButton, .share: shareButton, .saveAs: saveAsButton,
+        .copyText: copyTextButton, .quickLook: quickLookButton, .open: openButton, .print: printButton,
+    ]
+
+    private var cardButtons: [CardButton] {
+        CardSpots.Tool.allCases.compactMap { buttonsByTool[$0] }
     }
 
     private func sideButton(for extra: CardControlLayout.Extra) -> CardButton {
@@ -512,12 +503,15 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// The buttons that show now where Settings put them: those with room, but Upload while the badge at the top has it,
     /// and one the badge would cover.
-    private func spotPlacements() -> [(spot: CardSpots.Spot, tool: CardSpots.Tool, button: CardButton, frame: CGRect)] {
+    private typealias SpotPlacement = (spot: CardSpots.Spot, tool: CardSpots.Tool, button: CardButton, frame: CGRect)
+
+    private func spotPlacements() -> [SpotPlacement] {
         let frames = CardSpotLayout.frames(in: bounds.size, occupied: Set(spotTools.keys), pillWidth: Self.pillWidth(for: size), scale: buttonScale)
         return CardSpots.Spot.allCases.compactMap { spot in
-            guard let tool = spotTools[spot], let frame = frames[spot], !(tool == .upload && holdsUploadPlace),
+            guard let tool = spotTools[spot], let button = buttonsByTool[tool], let frame = frames[spot],
+                  !(tool == .upload && holdsUploadPlace),
                   uploadBadge.isHidden || !frame.intersects(uploadBadge.frame) else { return nil }
-            return (spot, tool, button(for: tool), frame)
+            return (spot, tool, button, frame)
         }
     }
 
@@ -525,6 +519,13 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     private func arrangeSpots() {
         let placed = spotPlacements()
         let pills = placed.filter { CardSpots.Spot.middle.contains($0.spot) }
+        arrangePills(pills)
+        for button in cardButtons where button.superview !== actions {
+            arrangeRoundButton(button, placement: placed.first { $0.button === button })
+        }
+    }
+
+    private func arrangePills(_ pills: [SpotPlacement]) {
         let capsules: [NSView] = pills.map(\.button)
         if actions.arrangedSubviews != capsules {
             for view in actions.arrangedSubviews {
@@ -548,30 +549,32 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         } else {
             actions.frame = .zero
         }
-        for tool in CardSpots.Tool.allCases {
-            let button = button(for: tool)
-            guard !capsules.contains(button) else { continue }
-            if button.superview !== self { returnToCard(button) }
-            button.style = .round
-            button.scale = buttonScale
-            button.isLight = spots?.hasLightButtons ?? false
-            button.isSolid = spots?.hasSolidButtons ?? false
-            button.shortTitle = nil
-            guard let place = placed.first(where: { $0.button === button }) else {
-                button.isHidden = true
-                continue
-            }
-            button.hoverTagEdge = switch place.spot {
-            case .topCenter: .minY
-            case .bottomCenter: .maxY
-            default: CardSpots.Spot.leading.contains(place.spot) ? .maxX : .minX
-            }
-            button.frame = place.frame
-            if isHovering, button.isHidden {
-                button.alphaValue = 1
-                button.isHidden = false
-            }
+    }
+
+    private func arrangeRoundButton(_ button: CardButton, placement: SpotPlacement?) {
+        if button.superview !== self { returnToCard(button) }
+        button.style = .round
+        button.scale = buttonScale
+        button.isLight = spots?.hasLightButtons ?? false
+        button.isSolid = spots?.hasSolidButtons ?? false
+        button.shortTitle = nil
+        guard let placement else {
+            button.isHidden = true
+            return
         }
+        button.hoverTagEdge = switch placement.spot {
+        case .topCenter: .minY
+        case .bottomCenter: .maxY
+        default: CardSpots.Spot.leading.contains(placement.spot) ? .maxX : .minX
+        }
+        button.frame = placement.frame
+        showIfHovering(button)
+    }
+
+    private func showIfHovering(_ button: CardButton) {
+        guard isHovering, button.isHidden else { return }
+        button.alphaValue = 1
+        button.isHidden = false
     }
 
     /// A button taken out of `actions`, hidden until it is placed, under the card's badges.
@@ -585,8 +588,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
 
     /// Every button back to where it stands while nothing was put anywhere.
     private func restoreAutomaticButtons() {
-        for tool in CardSpots.Tool.allCases {
-            let button = button(for: tool)
+        for button in cardButtons {
             let isCapsule = button === copyButton || button === saveButton
             if !isCapsule, button.superview === actions {
                 actions.removeArrangedSubview(button)
@@ -598,7 +600,11 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             button.isSolid = false
             button.shortTitle = nil
         }
-        for button in [copyButton, saveButton] { button.pillWidth = Self.pillWidth(for: size) }
+        for button in [copyButton, saveButton] {
+            // An edge button can be fully faded out. Capsules take opacity from their stack.
+            button.alphaValue = 1
+            button.pillWidth = Self.pillWidth(for: size)
+        }
         closeButton.hoverTagEdge = .maxX
         moreButton.hoverTagEdge = .minX
         arrangeCapsules()
@@ -669,6 +675,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         selectionRing.frame = bounds
         layer?.shadowPath = .continuousRoundedRect(bounds, radius: Theme.Radius.card)
         CATransaction.commit()
+        // Between the corner buttons, level with them.
+        uploadBadge.widest = max(bounds.width - 20 - 2 * (CardControlLayout.buttonSize * buttonScale).rounded(), 0)
+        let upload = uploadBadge.fittingSize
+        uploadBadge.frame = CGRect(x: ((bounds.width - upload.width) / 2).rounded(), y: 8, width: upload.width, height: upload.height)
         if spots == nil {
             layoutAutomaticButtons()
         } else {
@@ -678,10 +688,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         savedBadge.frame = CGRect(x: bounds.width - 26, y: bounds.height - 26, width: 18, height: 18)
         let badge = durationBadge.fittingSize
         durationBadge.frame = CGRect(x: 8, y: bounds.height - 8 - badge.height, width: badge.width, height: badge.height)
-        // Between the corner buttons, level with them.
-        uploadBadge.widest = max(bounds.width - 20 - 2 * (CardControlLayout.buttonSize * buttonScale).rounded(), 0)
-        let upload = uploadBadge.fittingSize
-        uploadBadge.frame = CGRect(x: ((bounds.width - upload.width) / 2).rounded(), y: 8, width: upload.width, height: upload.height)
         updateDurationVisibility()
         // Centered, and over a card waiting to go, above its Undo capsule.
         noticeBadge.widest = max(bounds.width - 16, 0)
@@ -697,10 +703,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         let compactActions = bounds.height > 0 && bounds.height < 124
         let desiredPillHeight: CGFloat = compactActions ? 26 : 30
         let desiredSpacing: CGFloat = compactActions ? 4 : 8
-        if copyButton.pillHeight != desiredPillHeight {
-            copyButton.pillHeight = desiredPillHeight
-            saveButton.pillHeight = desiredPillHeight
-        }
+        copyButton.pillHeight = desiredPillHeight
+        saveButton.pillHeight = desiredPillHeight
         if actions.spacing != desiredSpacing {
             actions.spacing = desiredSpacing
         }
@@ -728,10 +732,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
                 width: CardControlLayout.buttonSize, height: CardControlLayout.buttonSize
             )
             // One that has come while the pointer is over the card (an upload ended) shows at once.
-            if isHovering, button.isHidden {
-                button.alphaValue = 1
-                button.isHidden = false
-            }
+            showIfHovering(button)
         }
     }
 
@@ -1263,7 +1264,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
-    /// A click on the picture, not a drag, gives the card the keyboard.
     /// What a click on the picture does, where Settings chose something this capture has.
     private var pictureTool: CardSpots.Tool? {
         spots?.picture.flatMap { $0.applies(onRecording: item.kind == .recording, uploads: uploadMenu().hasDefault) ? $0 : nil }
@@ -1274,8 +1274,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
             onFocus?()
             return
         }
-        guard !(tool == .upload && holdsUploadPlace) else { return }
-        let button = button(for: tool)
+        guard let button = buttonsByTool[tool] else { return }
         button.sendAction(button.action, to: button.target)
     }
 
@@ -1291,7 +1290,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         guard var grab else { return }
         self.grab = nil
         guard grab.isDragging else {
-            if event.clickCount == 1 { clickPicture() }
+            if event.clickCount == 1, acceptsHover, bounds.contains(convert(event.locationInWindow, from: nil)) {
+                clickPicture()
+            }
             return
         }
         defer { onHold?(.drag, false) }

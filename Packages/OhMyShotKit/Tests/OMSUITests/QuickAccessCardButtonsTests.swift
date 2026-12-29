@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import OMSCore
+import SwiftUI
 import Testing
 @testable import OMSUI
 
@@ -209,26 +210,57 @@ struct QuickAccessCardButtonsTests {
             var sent: [CardCommand] = [], focused = 0
             card.onCommand = { sent.append($0) }
             card.onFocus = { focused += 1 }
-            for clicks in 1...2 {
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    let event = try #require(NSEvent.mouseEvent(
-                        with: type, location: CGPoint(x: 110, y: 40), modifierFlags: [], timestamp: Double(clicks), windowNumber: 0,
-                        context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
-                    ))
-                    if type == .leftMouseDown { card.mouseDown(with: event) } else { card.mouseUp(with: event) }
-                }
-            }
+            try clickPicture(of: card, clicks: 1)
+            try clickPicture(of: card, clicks: 2)
             #expect(sent == commands && focused == focuses)
+        }
+    }
+
+    private func clickPicture(of card: CaptureCardView, clicks: Int) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 110, y: 40), modifierFlags: [], timestamp: Double(clicks), windowNumber: 0,
+                context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
+            ))
+            if type == .leftMouseDown { card.mouseDown(with: event) } else { card.mouseUp(with: event) }
+        }
+    }
+
+    @Test func theSheetFitsAllButtonSizesAndNamesEveryTool() throws {
+        let scratch = UITestPreferences()
+        let settings = SettingsStore(defaults: try scratch.make())
+        for size in CardSpots.ButtonSize.allCases {
+            var spots = CardSpots.standard(for: ItemLayout())
+            spots.buttonSize = size
+            settings.quickAccessSpots = spots
+            let host = NSHostingView(rootView: QuickAccessButtonsSheet(settings: settings))
+            let fit = host.fittingSize
+            #expect(fit.height > 350 && fit.height < 690)
+            #expect(fit.width > 380 && fit.width < 650)
+            host.setFrameSize(fit)
+            host.layoutSubtreeIfNeeded()
+        }
+        for term in ["Button Size", "Button Color", "Button Background", "Click on Picture"] {
+            #expect(SettingsTab.quickAccess.row(matching: term) == "Buttons")
+        }
+        for tool in CardSpots.Tool.allCases {
+            #expect(!tool.title().isEmpty)
+            #expect(tool.symbol() != "questionmark")
         }
     }
 
     @Test func aToolIsACapsuleInTheMiddleAndRoundOnAnEdge() throws {
         let card = try card([.middle1: .pin, .leading3: .copy, .topCenter: .print, .trailing1: .close])
         let pin = try #require(button("Pin to Screen", of: card))
-        #expect(pin.style == .pill && pin.shortTitle == "Pin" && pin.superview === card.actions && !pin.isHidden)
+        #expect(pin.style == .pill)
+        #expect(pin.shortTitle == "Pin")
+        #expect(pin.superview === card.actions)
+        #expect(!pin.isHidden)
         #expect(card.actions.frame.midX == card.bounds.midX)
         let copy = try #require(button("Copy", of: card))
-        #expect(copy.style == .round && copy.superview === card && !copy.isHidden)
+        #expect(copy.style == .round)
+        #expect(copy.superview === card)
+        #expect(!copy.isHidden)
         #expect(copy.frame.minX == CardControlLayout.inset)
         #expect(try #require(button("Close", of: card)).frame.maxX == card.bounds.maxX - CardControlLayout.inset)
         let print = try #require(button("Print…", of: card))
@@ -240,8 +272,13 @@ struct QuickAccessCardButtonsTests {
         // Moved while the pointer is over the card, each takes its new shape at once.
         card.spots = CardSpots([.middle1: .copy, .leading1: .pin])
         card.layout()
-        #expect(copy.style == .pill && copy.superview === card.actions && !copy.isHidden)
-        #expect(pin.style == .round && pin.superview === card && !pin.isHidden && pin.shortTitle == nil)
+        #expect(copy.style == .pill)
+        #expect(copy.superview === card.actions)
+        #expect(!copy.isHidden)
+        #expect(pin.style == .round)
+        #expect(pin.superview === card)
+        #expect(!pin.isHidden)
+        #expect(pin.shortTitle == nil)
         #expect(print.isHidden)
     }
 
@@ -273,6 +310,42 @@ struct QuickAccessCardButtonsTests {
         card.upload = .uploading(fraction: 0.5)
         card.layout()
         #expect(button("Upload", of: card)?.isHidden == true)
+    }
+
+    @Test func resettingWhileAwayRestoresBothCapsules() throws {
+        let card = try card([.leading1: .copy, .middle2: .save])
+        card.spots?.buttonSize = .extraLarge
+        card.layout()
+        card.setHovering(false)
+        card.spots = nil
+        card.layout()
+        card.setHovering(true)
+        card.layout()
+        for button in [card.copyButton, card.saveButton] {
+            #expect(button.alphaValue == 1)
+            #expect(!button.isHidden)
+            #expect(button.pillHeight == 30)
+            #expect(button.superview === card.actions)
+        }
+    }
+
+    @Test func aResizedUploadBadgeYieldsItsSpotWhenItFades() async throws {
+        let card = try card([.topCenter: .close])
+        card.setCountdown((remaining: 4, interval: 8))
+        card.upload = .finished(linkCopied: true)
+        card.layout()
+        let close = try #require(button("Close", of: card))
+        let badge = try #require(card.subviews.compactMap { $0 as? CardUploadBadge }.first)
+        card.frame.size.width = 400
+        card.layout()
+        #expect(close.isHidden)
+        #expect(!card.isCountdownRingVisible)
+        card.upload = nil
+        card.layoutSubtreeIfNeeded()
+        try await requireEventually { badge.isHidden }
+        card.layoutSubtreeIfNeeded()
+        #expect(!close.isHidden)
+        #expect(card.isCountdownRingVisible)
     }
 
     /// Taken back, the spots give way to the card's own arrangement.

@@ -180,6 +180,10 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Buttons", bundle: .module), terms: [
                     String(localized: "Customize Buttons…", bundle: .module),
                     String(localized: "Card Buttons", bundle: .module),
+                    String(localized: "Click on Picture", bundle: .module),
+                    String(localized: "Button Size", bundle: .module),
+                    String(localized: "Button Color", bundle: .module),
+                    String(localized: "Button Background", bundle: .module),
                     String(localized: "AirDrop", bundle: .module),
                     String(localized: "Share…", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_QUICK_ACCESS_BUTTONS", defaultValue: "card buttons, reorder, rearrange, hide buttons, share, sharing, airdrop", bundle: .module)),

@@ -954,6 +954,14 @@ public final class SettingsStore {
         }
     }
 
+    private static func cardButtons(in defaults: UserDefaults) -> ItemLayout {
+        ItemLayout(
+            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
+            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
+            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
+        )
+    }
+
     /// Where each button of a Quick Access card was put, spot by spot (Settings › Quick Access › Customize Buttons…); nil
     /// while none was, and the card lays `quickAccessButtons` out itself.
     public var quickAccessSpots: CardSpots? {
@@ -1264,11 +1272,7 @@ public final class SettingsStore {
         deletesCapturesImmediately = defaults.bool(forKey: Key.deletesCapturesImmediately)
         let undoTime = defaults.object(forKey: Key.quickAccessUndoTime) as? Int
         quickAccessUndoTime = undoTime.flatMap { Self.quickAccessUndoTimes.contains($0) ? $0 : nil } ?? Default.quickAccessUndoTime
-        quickAccessButtons = ItemLayout(
-            order: defaults.stringArray(forKey: Key.quickAccessButtonsOrder) ?? [],
-            hidden: Set(defaults.stringArray(forKey: Key.quickAccessButtonsHidden) ?? []),
-            shown: Set(defaults.stringArray(forKey: Key.quickAccessButtonsShown) ?? [])
-        )
+        quickAccessButtons = Self.cardButtons(in: defaults)
         quickAccessSpots = (defaults.dictionary(forKey: Key.quickAccessSpots.rawValue) as? [String: String]).map(CardSpots.init(rawValues:))
         copyAfterCapture = defaults.bool(forKey: Key.copyAfterCapture)
         uploadAfterCapture = defaults.bool(forKey: Key.uploadAfterCapture)
@@ -1452,6 +1456,10 @@ public final class SettingsStore {
         recordingsHideMenuBar = fresh.recordingsHideMenuBar
         recordingsHideDock = fresh.recordingsHideDock
         lastCaptureMethod = fresh.lastCaptureMethod
+        resetQuickAccessSettings(from: fresh)
+    }
+
+    private func resetQuickAccessSettings(from fresh: SettingsStore) {
         quickAccessCorner = fresh.quickAccessCorner
         quickAccessSize = fresh.quickAccessSize
         quickAccessOffset = fresh.quickAccessOffset

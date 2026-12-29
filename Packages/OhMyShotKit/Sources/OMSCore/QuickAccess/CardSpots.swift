@@ -35,9 +35,14 @@ public struct CardSpots: Equatable, Sendable {
     public private(set) var tools: [Spot: Tool] = [:]
     /// What a click on the picture, away from every button, does; nil to give the card the keyboard. A tool here can
     /// stand in a spot too.
-    public var picture: Tool?
-    /// What a click on the picture can do. More is a right-click there already.
-    public static let pictureTools = Tool.allCases.filter { $0 != .more }
+    public var picture: Tool? {
+        didSet {
+            if let picture, !Self.pictureTools.contains(picture) { self.picture = nil }
+        }
+    }
+    /// The picture is also the drag target. Closing, deleting and immediate uploads
+    /// stay on explicit controls. A right-click already opens More.
+    public static let pictureTools = Tool.allCases.filter { ![.more, .close, .trash, .upload].contains($0) }
 
     /// How large every button is.
     public var buttonSize = ButtonSize.medium
@@ -135,53 +140,78 @@ public struct CardSpots: Equatable, Sendable {
 
 /// Where the buttons of a card whose spots were chosen stand.
 public enum CardSpotLayout {
-    /// The frame of each of the `occupied` spots on a card of `size`, measured from its top-left corner; none for a spot
-    /// the card has no room for. A side's five rows are spread from the top corner to the bottom one; a card too short
-    /// for those taken gives up the fourth row, then the second, then the third, so the corners stay. Capsules are
-    /// `pillWidth` wide, before `scale`, where the side columns leave that much; where not even one fits between the top and
-    /// bottom buttons, those give way.
-    public static func frames(in size: CGSize, occupied: Set<CardSpots.Spot>, pillWidth: CGFloat, scale: CGFloat = 1) -> [CardSpots.Spot: CGRect] {
-        let button = (CardControlLayout.buttonSize * scale).rounded(), inset = CardControlLayout.inset
-        let pitch = button + CardControlLayout.gap
-        let centered = ((size.width - button) / 2).rounded()
+    private typealias Spot = CardSpots.Spot
+    private static let inset = CardControlLayout.inset
+
+    /// Frames are measured from the top left. Reserve the same three middle positions
+    /// as the preview when space permits, packing only on shorter cards.
+    public static func frames(
+        in size: CGSize, occupied: Set<CardSpots.Spot>, pillWidth: CGFloat, scale: CGFloat = 1
+    ) -> [CardSpots.Spot: CGRect] {
+        let button = (CardControlLayout.buttonSize * scale).rounded()
+        guard button > 0, size.width >= 2 * (inset + button), size.height >= 2 * inset + button else { return [:] }
+        var frames: [Spot: CGRect] = [:]
         let bottom = size.height - inset - button
-        var frames: [CardSpots.Spot: CGRect] = [:]
-        func place(_ spot: CardSpots.Spot, x: CGFloat, y: CGFloat) {
-            frames[spot] = CGRect(x: x, y: y, width: button, height: button)
+        for (column, x) in [(Spot.leading, inset), (Spot.trailing, size.width - inset - button)] {
+            let rows = column.indices.filter { occupied.contains(column[$0]) }
+            for (row, y) in rowPositions(rows, bottom: bottom, button: button) {
+                frames[column[row]] = CGRect(x: x, y: y, width: button, height: button)
+            }
         }
-
-        for (column, x) in [(CardSpots.Spot.leading, inset), (CardSpots.Spot.trailing, size.width - inset - button)] {
-            var rows = column.indices.filter { occupied.contains(column[$0]) }
-            let fits = max(1, Int((bottom - inset) / pitch) + 1)
-            for row in [3, 1, 2] where rows.count > fits { rows.removeAll { $0 == row } }
-            rows = Array(rows.prefix(fits))
-            guard !rows.isEmpty else { continue }
-            var tops = rows.map { (inset + CGFloat($0) * (bottom - inset) / CGFloat(column.count - 1)).rounded() }
-            for index in tops.indices.dropFirst() { tops[index] = max(tops[index], tops[index - 1] + pitch) }
-            tops[tops.count - 1] = min(tops[tops.count - 1], bottom)
-            for index in tops.indices.dropLast().reversed() { tops[index] = min(tops[index], tops[index + 1] - pitch) }
-            for (row, y) in zip(rows, tops) { place(column[row], x: x, y: y) }
-        }
-
-        let pills = CardSpots.Spot.middle.filter(occupied.contains)
-        let tall = (30 * scale).rounded(), short = (26 * scale).rounded()
-        let edges = [CardSpots.Spot.topCenter, .bottomCenter].filter(occupied.contains)
+        let pills = Spot.middle.filter(occupied.contains)
+        let edges = [Spot.topCenter, .bottomCenter].filter(occupied.contains)
         let beside = size.height - (inset + button + 4) * 2
+        let short = (26 * scale).rounded()
         let keepsEdges = !edges.isEmpty && (pills.isEmpty || beside >= short)
-        if keepsEdges { for spot in edges { place(spot, x: centered, y: spot == .topCenter ? inset : bottom) } }
-        guard !pills.isEmpty else { return frames }
-        let room = keepsEdges ? beside : size.height - inset * 2
-        let count = max(1, min(pills.count, Int((room + 4) / (short + 4))))
-        func height(_ pill: CGFloat, _ gap: CGFloat) -> CGFloat { CGFloat(count) * (pill + gap) - gap }
-        let regular = size.height >= 124 && height(tall, 8) <= room
-        let (pillHeight, gap): (CGFloat, CGFloat) = regular ? (tall, 8) : (short, 4)
+        if keepsEdges {
+            let x = ((size.width - button) / 2).rounded()
+            for spot in edges {
+                let y = spot == .topCenter ? inset : bottom
+                frames[spot] = CGRect(x: x, y: y, width: button, height: button)
+            }
+        }
+        let room = keepsEdges || beside >= short * 3 + 8 ? beside : size.height - inset * 2
         let width = min((pillWidth * scale).rounded(), size.width - (inset + button + 4) * 2)
-        let top = ((size.height - height(pillHeight, gap)) / 2).rounded()
-        for (index, spot) in pills.prefix(count).enumerated() {
-            frames[spot] = CGRect(
-                x: ((size.width - width) / 2).rounded(), y: top + CGFloat(index) * (pillHeight + gap), width: width, height: pillHeight
-            )
+        if width > 0 {
+            for (spot, frame) in middleFrames(pills, in: size, room: room, width: width, scale: scale) {
+                frames[spot] = frame
+            }
         }
         return frames
+    }
+
+    /// Preserve both corners first. Spread sparse rows, then nudge neighbors apart without
+    /// pushing the final button across the bottom edge.
+    private static func rowPositions(_ rows: [Int], bottom: CGFloat, button: CGFloat) -> [(Int, CGFloat)] {
+        let pitch = button + CardControlLayout.gap
+        let fits = Int((bottom - inset) / pitch) + 1
+        var rows = rows
+        for row in [3, 1, 2] where rows.count > fits { rows.removeAll { $0 == row } }
+        rows = Array(rows.prefix(fits))
+        guard !rows.isEmpty else { return [] }
+        var tops = rows.map { (inset + CGFloat($0) * (bottom - inset) / 4).rounded() }
+        for index in tops.indices.dropFirst() { tops[index] = max(tops[index], tops[index - 1] + pitch) }
+        tops[tops.count - 1] = min(tops[tops.count - 1], bottom)
+        for index in tops.indices.dropLast().reversed() { tops[index] = min(tops[index], tops[index + 1] - pitch) }
+        return Array(zip(rows, tops))
+    }
+
+    private static func middleFrames(
+        _ pills: [Spot], in size: CGSize, room: CGFloat, width: CGFloat, scale: CGFloat
+    ) -> [(Spot, CGRect)] {
+        guard !pills.isEmpty else { return [] }
+        let tall = (30 * scale).rounded(), short = (26 * scale).rounded()
+        let fits = min(Spot.middle.count, Int((room + 4) / (short + 4)))
+        let rows = fits == Spot.middle.count ? Spot.middle : Array(pills.prefix(fits))
+        guard !rows.isEmpty else { return [] }
+        func height(_ pill: CGFloat, _ gap: CGFloat) -> CGFloat { CGFloat(rows.count) * (pill + gap) - gap }
+        let regular = size.height >= 124 && height(tall, 8) <= room
+        let (pillHeight, gap): (CGFloat, CGFloat) = regular ? (tall, 8) : (short, 4)
+        let top = ((size.height - height(pillHeight, gap)) / 2).rounded()
+        return rows.enumerated().compactMap { index, spot in
+            guard pills.contains(spot) else { return nil }
+            let y = top + CGFloat(index) * (pillHeight + gap)
+            return (spot, CGRect(x: ((size.width - width) / 2).rounded(), y: y, width: width, height: pillHeight))
+        }
     }
 }

@@ -7,30 +7,19 @@ import SwiftUI
 struct QuickAccessButtonsSheet: View {
     @Bindable var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
-    @State private var hovered: CardSpots.Spot?
-    @State private var hoversPicture = false
-
-    /// The card drawn, in a card's own points: as short as holds every spot at the size chosen.
-    private var card: CGSize {
-        let button = (CardControlLayout.buttonSize * spots.buttonSize.scale).rounded()
-        let pill = (26 * spots.buttonSize.scale).rounded()
-        return CGSize(width: 240, height: max(172, button * 5 + 40, (button + 12) * 2 + pill * 3 + 8))
+    private var spots: Binding<CardSpots> {
+        Binding(
+            get: { settings.quickAccessSpots ?? .standard(for: settings.quickAccessButtons) },
+            set: { settings.quickAccessSpots = $0 }
+        )
     }
-    private static let scale: CGFloat = 1.7
-
-    private var spots: CardSpots { settings.quickAccessSpots ?? .standard(for: settings.quickAccessButtons) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Card Buttons", bundle: .module)
                 .font(.headline)
-            preview
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                pictureRow
-                sizeRow
-                colorRow
-                fillRow
-            }
+            CardSpotPreview(spots: spots, deletesImmediately: settings.deletesCapturesImmediately)
+            CardSpotOptions(spots: spots, deletesImmediately: settings.deletesCapturesImmediately)
             HStack {
                 Button {
                     settings.quickAccessSpots = nil
@@ -49,10 +38,26 @@ struct QuickAccessButtonsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: card.width * Self.scale + 40)
+        .frame(minWidth: CardSpotPreview.width * CardSpotPreview.scale + 40)
     }
+}
 
-    private var preview: some View {
+private struct CardSpotPreview: View {
+    @Binding var spots: CardSpots
+    let deletesImmediately: Bool
+    @State private var hovered: CardSpots.Spot?
+    @State private var hoversPicture = false
+
+    /// The card drawn, in a card's own points: as short as holds every spot at the size chosen.
+    private var card: CGSize {
+        let button = (CardControlLayout.buttonSize * spots.buttonSize.scale).rounded()
+        let pill = (26 * spots.buttonSize.scale).rounded()
+        return CGSize(width: Self.width, height: max(172, button * 5 + 40, (button + 12) * 2 + pill * 3 + 8))
+    }
+    static let width: CGFloat = 240
+    static let scale: CGFloat = 1.6
+
+    var body: some View {
         let k = Self.scale
         let frames = CardSpotLayout.frames(
             in: card, occupied: Set(CardSpots.Spot.allCases), pillWidth: CaptureCardView.pillWidth(for: .medium),
@@ -63,7 +68,7 @@ struct QuickAccessButtonsSheet: View {
             // The shade a card under the pointer has.
             Color.black.opacity(0.22)
             Menu {
-                pictureChoices
+                CardToolMenu(tools: CardSpots.pictureTools, selected: $spots.picture, deletesImmediately: deletesImmediately)
             } label: {
                 Rectangle()
                     .fill(Color.white.opacity(hoversPicture && hovered == nil ? 0.12 : 0))
@@ -87,15 +92,23 @@ struct QuickAccessButtonsSheet: View {
     }
 
     private func menu(for spot: CardSpots.Spot, size: CGSize) -> some View {
-        let immediately = settings.deletesCapturesImmediately
+        let immediately = deletesImmediately
         let tool = spots[spot]
         let name = tool?.title(deletesImmediately: immediately) ?? String(localized: "None", bundle: .module)
         return Menu {
-            choices(CardSpots.Tool.allCases, current: tool) { assign($0, to: spot) }
+            CardToolMenu(
+                tools: CardSpots.Tool.allCases,
+                selected: Binding(get: { spots[spot] }, set: { spots.assign($0, to: spot) }),
+                deletesImmediately: immediately
+            )
         } label: {
-            SpotFace(tool: tool, isMiddle: CardSpots.Spot.middle.contains(spot), isHovered: hovered == spot, deletesImmediately: immediately, isLight: spots.hasLightButtons, isSolid: spots.hasSolidButtons, k: Self.scale * spots.buttonSize.scale)
-                .frame(width: size.width, height: size.height)
-                .contentShape(Capsule())
+            SpotFace(
+                tool: tool, isMiddle: CardSpots.Spot.middle.contains(spot), isHovered: hovered == spot,
+                deletesImmediately: immediately, isLight: spots.hasLightButtons, isSolid: spots.hasSolidButtons,
+                k: Self.scale * spots.buttonSize.scale
+            )
+            .frame(width: size.width, height: size.height)
+            .contentShape(Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -104,48 +117,73 @@ struct QuickAccessButtonsSheet: View {
         .onHover { inside in
             if inside { hovered = spot } else if hovered == spot { hovered = nil }
         }
-        .help(tool == nil ? "" : name)
+        .help(tool == nil ? Self.name(of: spot) : name)
         .accessibilityLabel(Text(verbatim: String(localized: "\(Self.name(of: spot)): \(name)", bundle: .module)))
     }
 
-    /// A menu's tools, the current one checked, and None.
-    @ViewBuilder
-    private func choices(
-        _ tools: [CardSpots.Tool], current: CardSpots.Tool?, choose: @escaping (CardSpots.Tool?) -> Void
-    ) -> some View {
-        let immediately = settings.deletesCapturesImmediately
+    private static func name(of spot: CardSpots.Spot) -> String {
+        switch spot {
+        case .leading1: return String(localized: "Top left", bundle: .module)
+        case .leading5: return String(localized: "Bottom left", bundle: .module)
+        case .trailing1: return String(localized: "Top right", bundle: .module)
+        case .trailing5: return String(localized: "Bottom right", bundle: .module)
+        case .topCenter: return String(localized: "Top center", bundle: .module)
+        case .bottomCenter: return String(localized: "Bottom center", bundle: .module)
+        default: return rowName(of: spot)
+        }
+    }
+
+    private static func rowName(of spot: CardSpots.Spot) -> String {
+        if let index = CardSpots.Spot.leading.firstIndex(of: spot) {
+            return String(localized: "Left \(index + 1)", bundle: .module)
+        }
+        if let index = CardSpots.Spot.trailing.firstIndex(of: spot) {
+            return String(localized: "Right \(index + 1)", bundle: .module)
+        }
+        let index = CardSpots.Spot.middle.firstIndex(of: spot) ?? 0
+        return String(localized: "Middle \(index + 1)", bundle: .module)
+    }
+}
+
+private struct CardToolMenu: View {
+    let tools: [CardSpots.Tool]
+    @Binding var selected: CardSpots.Tool?
+    let deletesImmediately: Bool
+
+    var body: some View {
         ForEach(tools, id: \.self) { tool in
-            Toggle(isOn: Binding(get: { current == tool }, set: { _ in choose(tool) })) {
+            Toggle(isOn: Binding(get: { selected == tool }, set: { _ in selected = tool })) {
                 Label {
-                    Text(verbatim: tool.title(deletesImmediately: immediately))
+                    Text(verbatim: tool.title(deletesImmediately: deletesImmediately))
                 } icon: {
-                    Image(systemName: tool.symbol(deletesImmediately: immediately))
+                    Image(systemName: tool.symbol(deletesImmediately: deletesImmediately))
                 }
             }
         }
         Divider()
-        Toggle(isOn: Binding(get: { current == nil }, set: { _ in choose(nil) })) {
+        Toggle(isOn: Binding(get: { selected == nil }, set: { _ in selected = nil })) {
             Text("None", bundle: .module)
         }
     }
+}
 
-    /// What a click on the card away from its buttons does.
-    private var pictureChoices: some View {
-        choices(CardSpots.pictureTools, current: spots.picture) { tool in
-            var changed = spots
-            changed.picture = tool
-            settings.quickAccessSpots = changed
+private struct CardSpotOptions: View {
+    @Binding var spots: CardSpots
+    let deletesImmediately: Bool
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+            pictureRow
+            sizeRow
+            colorRow
+            fillRow
         }
     }
 
     private var sizeRow: some View {
         GridRow {
             Text("Button Size", bundle: .module)
-            Picker(selection: Binding(get: { spots.buttonSize }, set: { size in
-                var changed = spots
-                changed.buttonSize = size
-                settings.quickAccessSpots = changed
-            })) {
+            Picker(selection: $spots.buttonSize) {
                 ForEach(CardSpots.ButtonSize.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
             } label: {
                 Text("Button Size", bundle: .module)
@@ -158,11 +196,7 @@ struct QuickAccessButtonsSheet: View {
     private var colorRow: some View {
         GridRow {
             Text("Button Color", bundle: .module)
-            Picker(selection: Binding(get: { spots.hasLightButtons }, set: { light in
-                var changed = spots
-                changed.hasLightButtons = light
-                settings.quickAccessSpots = changed
-            })) {
+            Picker(selection: $spots.hasLightButtons) {
                 Text("White on Black", bundle: .module).tag(false)
                 Text("Black on White", bundle: .module).tag(true)
             } label: {
@@ -176,11 +210,7 @@ struct QuickAccessButtonsSheet: View {
     private var fillRow: some View {
         GridRow {
             Text("Button Background", bundle: .module)
-            Picker(selection: Binding(get: { spots.hasSolidButtons }, set: { solid in
-                var changed = spots
-                changed.hasSolidButtons = solid
-                settings.quickAccessSpots = changed
-            })) {
+            Picker(selection: $spots.hasSolidButtons) {
                 Text("Transparent", bundle: .module).tag(false)
                 Text("Solid", bundle: .module).tag(true)
             } label: {
@@ -192,41 +222,17 @@ struct QuickAccessButtonsSheet: View {
     }
 
     private var pictureRow: some View {
-        let name = spots.picture?.title(deletesImmediately: settings.deletesCapturesImmediately) ?? String(localized: "None", bundle: .module)
+        let name = spots.picture?.title(deletesImmediately: deletesImmediately) ?? String(localized: "None", bundle: .module)
         return GridRow {
             Text("Click on Picture", bundle: .module)
             Menu {
-                pictureChoices
+                CardToolMenu(tools: CardSpots.pictureTools, selected: $spots.picture, deletesImmediately: deletesImmediately)
             } label: {
                 Text(verbatim: name)
             }
             .fixedSize()
             .accessibilityLabel(Text("Click on Picture", bundle: .module))
             .accessibilityValue(Text(verbatim: name))
-        }
-    }
-
-    private func assign(_ tool: CardSpots.Tool?, to spot: CardSpots.Spot) {
-        var changed = spots
-        changed.assign(tool, to: spot)
-        settings.quickAccessSpots = changed
-    }
-
-    /// What VoiceOver calls a spot.
-    static func name(of spot: CardSpots.Spot) -> String {
-        switch spot {
-        case .leading1: String(localized: "Top left", bundle: .module)
-        case .leading5: String(localized: "Bottom left", bundle: .module)
-        case .leading2, .leading3, .leading4:
-            String(localized: "Left \((CardSpots.Spot.leading.firstIndex(of: spot) ?? 0) + 1)", bundle: .module)
-        case .trailing1: String(localized: "Top right", bundle: .module)
-        case .trailing5: String(localized: "Bottom right", bundle: .module)
-        case .trailing2, .trailing3, .trailing4:
-            String(localized: "Right \((CardSpots.Spot.trailing.firstIndex(of: spot) ?? 0) + 1)", bundle: .module)
-        case .topCenter: String(localized: "Top center", bundle: .module)
-        case .bottomCenter: String(localized: "Bottom center", bundle: .module)
-        case .middle1, .middle2, .middle3:
-            String(localized: "Middle \((CardSpots.Spot.middle.firstIndex(of: spot) ?? 0) + 1)", bundle: .module)
         }
     }
 }

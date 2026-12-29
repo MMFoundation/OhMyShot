@@ -250,6 +250,10 @@ final class CardButton: NSControl {
             outline.stroke()
         }
 
+        drawContent(ink: ink)
+    }
+
+    private func drawContent(ink: NSColor) {
         let image = symbol(ink: symbolTint ?? ink)
         let symbolSize = image?.size ?? .zero
         switch style {
@@ -258,7 +262,7 @@ final class CardButton: NSControl {
         case .pill, .chip:
             let spacing: CGFloat = style == .pill ? 6 * scale : 5
             // A capsule too narrow for its label sets it smaller, then cuts it short.
-            let room = style == .pill ? bounds.width - 12 * scale - symbolSize.width - spacing : .greatestFiniteMagnitude
+            let room = style == .pill ? max(0, bounds.width - 12 * scale - symbolSize.width - spacing) : .greatestFiniteMagnitude
             var text = label(ink: ink)
             if text.size().width > room { text = label(ink: ink, size: max(11, (13 * scale * room / text.size().width).rounded(.down))) }
             let textSize = CGSize(width: min(text.size().width, room), height: text.size().height)

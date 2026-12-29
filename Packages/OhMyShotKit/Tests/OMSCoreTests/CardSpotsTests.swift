@@ -88,6 +88,25 @@ struct CardSpotsTests {
         }
     }
 
+    @Test func sparseMiddlePositionsFollowThePreviewWhenTheyFit() {
+        let size = CGSize(width: 240, height: 172)
+        let preview = CardSpotLayout.frames(in: size, occupied: Set(CardSpots.Spot.allCases), pillWidth: 112)
+        for spot in CardSpots.Spot.middle {
+            let actual = CardSpotLayout.frames(in: size, occupied: [spot], pillWidth: 112)
+            #expect(actual[spot]?.midY == preview[spot]?.midY)
+        }
+    }
+
+    @Test func pictureClicksCannotDeleteOrUploadCaptures() {
+        for tool in [CardSpots.Tool.trash, .upload, .close] {
+            #expect(!CardSpots.pictureTools.contains(tool))
+            #expect(CardSpots(rawValues: ["picture": tool.rawValue]).picture == nil)
+            var spots = CardSpots()
+            spots.picture = tool
+            #expect(spots.picture == nil)
+        }
+    }
+
     @Test func aShortCardKeepsTheCorners() {
         let all = Set(CardSpots.Spot.allCases)
         let short = CardSpotLayout.frames(in: CGSize(width: 180, height: 100), occupied: all, pillWidth: 96)
