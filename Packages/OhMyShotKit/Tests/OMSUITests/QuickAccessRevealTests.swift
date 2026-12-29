@@ -30,15 +30,17 @@ extension QuickAccessWindowTests {
             cards.clock = { now }
             let captures = try (0..<4).map { try item(TimeInterval($0)) }
             defer { for capture in captures { try? FileManager.default.removeItem(at: capture.fileURL) } }
-            // Closed in no order: what counts is when each was captured.
+            // The last closed card comes back first. Once visible, older captures sit above newer ones.
             for index in [2, 0, 3, 1] {
                 cards.add(captures[index])
                 cards.dismiss(captures[index].id)
             }
+            let order = [1, 3, 0, 2]
             for shown in 1...4 {
                 now += 6
                 cards.restoreRecentlyClosed()
-                #expect(cards.visibleItems.map(\.id) == captures.prefix(shown).reversed().map(\.id))
+                let expected = order.prefix(shown).sorted(by: >).map { captures[$0].id }
+                #expect(cards.visibleItems.map(\.id) == expected)
                 #expect(cards.overflowItems.isEmpty)
             }
             now += 9
@@ -51,19 +53,64 @@ extension QuickAccessWindowTests {
             #expect(cards.itemIDs == [captures[0].id])
         }
 
-        @Test func captureHistoryGoesOnWhereTheClosedCardsEnd() async throws {
-            try await QuickAccessHistoryFixture().withHistory { cards, history, make in
+        @Test func restoreNeverRevealsACaptureThatHadNoCard() async throws {
+            try await QuickAccessHistoryFixture().withHistory(configure: { $0.closed = { _ in } }) { cards, _, make in
                 defer { cards.dismissAll() }
-                let captures = try (1...3).map { try make(pixelValue: UInt8($0), pixelWidth: 1_000, pixelHeight: 100) }
-                let newestFirst = history.items().map(\.id)
-                #expect(Set(newestFirst) == Set(captures.map(\.id)))
-                for shown in 1...3 {
-                    #expect(cards.canRestoreRecentlyClosed)
-                    cards.restoreRecentlyClosed()
-                    #expect(cards.itemIDs == Set(newestFirst.prefix(shown)))
-                }
+                let closed = try make()
+                cards.add(closed)
+                cards.dismiss(closed.id)
+                _ = try make()
+                cards.restoreRecentlyClosed()
+                #expect(cards.itemIDs == [closed.id])
                 #expect(!cards.canRestoreRecentlyClosed)
+                cards.restoreRecentlyClosed()
+                #expect(cards.itemIDs == [closed.id])
             }
+        }
+
+        @Test func aHeldCountdownStillHasItsFullIntervalWhenReleased() throws {
+            var actions = QuickAccessWindowTests.inertActions(succeeds: false)
+            actions.preferences = { QuickAccessPreferences(closeAfter: 10) }
+            let cards = QuickAccessController(actions: actions)
+            QuickAccessWindowTests.fixLayout(of: cards)
+            defer { cards.dismissAll() }
+            var now: TimeInterval = 0
+            cards.clock = { now }
+            let old = try item(1), fresh = try item(0)
+            defer { for capture in [old, fresh] { try? FileManager.default.removeItem(at: capture.fileURL) } }
+            cards.add(old)
+            cards.dismiss(old.id)
+            cards.add(fresh)
+            now = 9
+            cards.select(fresh.id)
+            cards.restoreRecentlyClosed()
+            now = 20
+            cards.closeDueCards(at: now)
+            #expect(cards.itemIDs == [fresh.id])
+            cards.select(nil)
+            now += 9
+            cards.closeDueCards(at: now)
+            #expect(cards.itemIDs == [fresh.id])
+            now += 1
+            cards.closeDueCards(at: now)
+            #expect(cards.isEmpty)
+        }
+
+        @Test func theRestoredCardIsVisibleEvenOnAShortDisplay() throws {
+            let cards = QuickAccessController(actions: QuickAccessWindowTests.inertActions(succeeds: false))
+            QuickAccessWindowTests.fixLayout(of: cards)
+            cards.availableStackHeight = { _ in 1 }
+            let old = try item(1), fresh = try item(0)
+            defer {
+                cards.dismissAll()
+                for capture in [old, fresh] { try? FileManager.default.removeItem(at: capture.fileURL) }
+            }
+            cards.add(old)
+            cards.dismiss(old.id)
+            cards.add(fresh)
+            cards.restoreRecentlyClosed()
+            #expect(cards.visibleItems.map(\.id) == [old.id])
+            #expect(cards.overflowItems.map(\.id) == [fresh.id])
         }
     }
 }

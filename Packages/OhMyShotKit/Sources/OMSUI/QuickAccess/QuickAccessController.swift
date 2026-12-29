@@ -287,9 +287,9 @@ public final class QuickAccessController {
     private var failures: [UUID: ExportFailure] = [:]
     var items: [QuickAccessItem] = []
     private var displayOrder: [UUID] = []
-    /// Cards Restore Recently Closed brought back, which stack past `maximumCards` as far as the display has room.
-    var revealed: Set<UUID> = []
-    private var cardLimit: Int { revealed.isDisjoint(with: itemIDs) ? maximumCards : max(maximumCards, items.count) }
+    /// A restore may make room for one more visible card, never for the entire overflow.
+    private var revealed = Set<UUID>()
+    private var cardLimit: Int { min(items.count, max(1, maximumCards)) + revealed.count }
     private var fittingCardCount = Int.max
     var availableStackHeight: (CGRect) -> CGFloat = QuickAccessPlacement.tallestStack(visible:)
     var stackPointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
@@ -450,9 +450,14 @@ public final class QuickAccessController {
         place(item, revealing: false)
     }
 
-    /// `revealing`: the card takes its place among the others by when it was captured, older ones above, and every
-    /// countdown starts over, so the stack stays while more are brought back.
     func place(_ item: QuickAccessItem, revealing: Bool) {
+        prepareForPlacement(item)
+        insertIntoStack(item, restoring: revealing)
+        if revealing { restartStackCountdowns() }
+        showPlacedCard(item)
+    }
+
+    private func prepareForPlacement(_ item: QuickAccessItem) {
         if firstCaptureHint?.captureID != item.id { dismissFirstCaptureHint() }
         // Restoring a live capture from History only brings it to the front.
         // Keep its chosen write unless the input or saved-copy state changed.
@@ -461,8 +466,18 @@ public final class QuickAccessController {
         if takePendingTrash(item.id) != nil {
             stack?.setTrashing(false, for: item.id)
         }
-        insert(item, byDate: revealing)
-        if revealing { revealed.insert(item.id) }
+    }
+
+    /// Restart running and paused countdowns alike. The schedule reapplies existing holds
+    /// when it syncs the stack. Failed saves and recovery cards remain outside the countdown.
+    private func restartStackCountdowns() {
+        for other in liveItems where schedule.isCounting(other.id) {
+            schedule.restart(other.id)
+            countdownVisuals[other.id] = nil
+        }
+    }
+
+    private func showPlacedCard(_ item: QuickAccessItem) {
         detachedTrash[item.id] = nil
         actions.undo?.finishCard(item.id)
         if isTuckedAtEdge { untuckFromEdge(animated: false) }
@@ -475,11 +490,6 @@ public final class QuickAccessController {
             windowLease = ActiveResources.shared.acquire(.window)
         }
         restartCountdown(for: item)
-        if revealing {
-            for other in liveItems where other.id != item.id && schedule.isCounting(other.id) && schedule.holds(on: other.id).isEmpty {
-                restartCountdown(for: other)
-            }
-        }
         updateCountdowns()
         scheduleEdgeTuckIfEligible(delay: edgeHideInitialDelay)
     }
@@ -532,21 +542,22 @@ public final class QuickAccessController {
     }
 
     func insertIntoStack(_ item: QuickAccessItem) {
-        insert(item, byDate: false)
+        insertIntoStack(item, restoring: false)
     }
 
-    private func insert(_ item: QuickAccessItem, byDate: Bool) {
+    private func insertIntoStack(_ item: QuickAccessItem, restoring: Bool) {
         let item = restoreSavedCopies(for: item)
         items.removeAll { $0.id == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
-        let newer = byDate ? items.firstIndex { $0.createdAt > item.createdAt } : nil
-        moveToEndOfDisplayOrder(item.id)
-        if let newer {
-            let newerIDs = Set(items.filter { $0.createdAt > item.createdAt }.map(\.id))
-            displayOrder.removeLast()
-            displayOrder.insert(item.id, at: displayOrder.firstIndex(where: newerIDs.contains) ?? displayOrder.endIndex)
+        if restoring {
+            revealed.insert(item.id)
+            let newer = items.firstIndex { $0.createdAt > item.createdAt }
+            items.insert(item, at: newer ?? items.endIndex)
+        } else {
+            items.append(item)
         }
-        items.insert(item, at: newer ?? items.endIndex)
+        // Keep the restored card visible even when an older capture belongs above the fold.
+        moveToEndOfDisplayOrder(item.id)
     }
 
     @discardableResult
@@ -1058,7 +1069,6 @@ public final class QuickAccessController {
         if firstCaptureHint?.captureID == item.id { dismissFirstCaptureHint() }
         activeActions[item.id] = nil
         failures[item.id] = nil
-        revealed.remove(item.id)
         recentlyClosed.append((item, evicted))
         if recentlyClosed.count > 20 {
             let oldest = recentlyClosed.removeFirst()
@@ -1076,6 +1086,7 @@ public final class QuickAccessController {
 
     /// Re-lays the stack after cards left it; the last card slides out before the panel goes.
     private func refresh() {
+        if !revealed.isEmpty { revealed.formIntersection(itemIDs) }
         updateCountdowns()
         if stack != nil, let latest = items.last {
             present(entering: nil, on: displayID ?? latest.displayID)
@@ -1219,7 +1230,7 @@ public final class QuickAccessController {
 
     func fitStack(to height: CGFloat, size: QuickAccessSize) {
         let ordered = displayItems
-        var count = min(ordered.count, max(1, cardLimit))
+        var count = min(ordered.count, cardLimit)
         while count > 1, CardStackView.height(for: Array(ordered.suffix(count)), size: size) - CardStackView.margin * 2 > height {
             count -= 1
         }
@@ -1255,7 +1266,7 @@ public final class QuickAccessController {
     }
 
     /// The display the pointer is on.
-    static func pointerDisplayID() -> CGDirectDisplayID? {
+    private static func pointerDisplayID() -> CGDirectDisplayID? {
         let pointer = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }?.displayID
     }
@@ -1864,57 +1875,58 @@ public final class QuickAccessController {
     }
 
     func closeDueCards(at now: TimeInterval) {
-        // Cards due together leave together.
+        // Dismiss ordinary cards in stack order in one layout pass. A pending export must
+        // finish independently before its card can close.
+        let due = Set(schedule.takeDue(at: now))
         var closing: [QuickAccessItem] = []
-        for id in schedule.takeDue(at: now) {
-            countdownVisuals[id] = nil
-            guard let item = item(id) else { continue }
+        for item in liveItems where due.contains(item.id) {
+            countdownVisuals[item.id] = nil
             if actions.preferences().closeAction == .saveAndClose, item.validatedSavedURL == nil {
-                // The card goes once its copy is saved, which never asks for a name: nobody is waiting for it. A copy that
-                // could not be saved leaves the card, which may be the capture's only holder; it is not tried again. A
-                // copy being saved already (by hand) is the one waited for.
-                guard let activity = beginAction(.automatic, for: id) else { continue }
-                pendingWrites += 1
-                Task {
-                    defer { pendingWrites -= 1 }
-                    guard activeActions[id] === activity else { return }
-                    let saved = await save(item, .quiet)
-                    guard activeActions[id] === activity else { return }
-                    endAction(.automatic, for: id, activity: activity)
-                    if activity.nextSaveAs != nil {
-                        schedule.restart(id)
-                        updateCountdowns()
-                        return
-                    }
-                    guard saved.url != nil else {
-                        schedule.keepOpen(id)
-                        scheduleCloser()
-                        return
-                    }
-                    // If the user hovered, focused, or started interacting while saving, keep the card open.
-                    guard schedule.holds(on: id).isEmpty, recoveryCompletions[id] == nil else {
-                        schedule.restart(id)
-                        updateCountdowns()
-                        return
-                    }
-                    dismissAfterAction(id)
-                }
-                continue
+                saveOnTimeout(item)
+            } else if needsDismissalDecision(item) {
+                schedule.keepOpen(item.id)
+            } else if !hasPendingSave(item.id) {
+                closing.append(item)
             }
-            if needsDismissalDecision(item) {
-                schedule.keepOpen(id)
-                continue
-            }
-            if !isTrashing(id), !hasPendingSave(id) { closing.append(item) }
         }
         if !closing.isEmpty {
-            let ids = Set(closing.map(\.id))
-            items.removeAll { ids.contains($0.id) }
-            for item in closing { close(item) }
-            refresh()
+            closeConfirmed(closing)
             syncPreviewAfterChange()
         }
         scheduleCloser()
+    }
+
+    private func saveOnTimeout(_ item: QuickAccessItem) {
+        let id = item.id
+        // The card goes once its copy is saved, which never asks for a name: nobody is waiting for it. A copy that
+        // could not be saved leaves the card, which may be the capture's only holder; it is not tried again. A
+        // copy being saved already (by hand) is the one waited for.
+        guard let activity = beginAction(.automatic, for: id) else { return }
+        pendingWrites += 1
+        Task {
+            defer { pendingWrites -= 1 }
+            guard activeActions[id] === activity else { return }
+            let saved = await save(item, .quiet)
+            guard activeActions[id] === activity else { return }
+            endAction(.automatic, for: id, activity: activity)
+            if activity.nextSaveAs != nil {
+                schedule.restart(id)
+                updateCountdowns()
+                return
+            }
+            guard saved.url != nil else {
+                schedule.keepOpen(id)
+                scheduleCloser()
+                return
+            }
+            // If the user hovered, focused, or started interacting while saving, keep the card open.
+            guard schedule.holds(on: id).isEmpty, recoveryCompletions[id] == nil else {
+                schedule.restart(id)
+                updateCountdowns()
+                return
+            }
+            dismissAfterAction(id)
+        }
     }
 
     // MARK: Keyboard

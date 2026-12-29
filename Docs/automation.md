@@ -228,7 +228,7 @@ Raycast opens the URL, the prompt names Raycast or command-line tools.
 | Annotate Clipboard Image | Opens the clipboard image in the editor. |
 | Pick Color, Measure, Draw on Screen, Guides & Layout | Open or toggle the corresponding screen tools. |
 | Save Replay | Runs `save-replay` on macOS 15 or later and saves the [full available buffer](#instant-replay) for each active display. |
-| Toggle Desktop Icons, Open Capture History, Restore Recently Closed, Open OhMyShot Settings | Toggle desktop icons, show history, bring back the newest capture without a card, or open Settings. |
+| Toggle Desktop Icons, Open Capture History, Restore Recently Closed, Open OhMyShot Settings | Toggle desktop icons, show history, undo a pending card deletion or restore the last closed card (repeat to restore more), or open Settings. |
 
 To try it, run `npm install && npm run dev` in `Integrations/Raycast`. Raycast then lists the commands. Its App
 preference chooses between OhMyShot and OhMyShot Dev. Before publishing to the Raycast Store, set `author` in

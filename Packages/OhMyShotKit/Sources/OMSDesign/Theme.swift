@@ -144,14 +144,6 @@ public enum Theme {
     public enum Motion {
         /// Cards sliding in, out, and into their new places.
         public static let slide: TimeInterval = 0.22
-        /// A Quick Access card coming in from the screen edge, and the others making room for it.
-        public static let cardIn: TimeInterval = 0.45
-        /// A Quick Access card going back out past the screen edge.
-        public static let cardOut: TimeInterval = 0.32
-        /// Quick at first, then a long soft landing.
-        public static var settle: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1) }
-        /// A gentle start that gathers speed.
-        public static var leave: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.5, 0, 0.75, 0.3) }
         /// Hover states fading in and out.
         public static let fade: TimeInterval = 0.12
     }
