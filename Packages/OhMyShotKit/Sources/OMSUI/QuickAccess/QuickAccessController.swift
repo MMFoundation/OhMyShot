@@ -1077,6 +1077,7 @@ public final class QuickAccessController {
         stack.corner = preferences.corner
         stack.deletesImmediately = preferences.deletesImmediately && actions.deleteImmediately != nil
         stack.buttons = preferences.buttons
+        stack.spots = preferences.spots
         guard let panel else { return }
         let cornerFrame = QuickAccessPlacement.panelFrame(
             corner: preferences.corner, visible: visible, panelWidth: CardStackView.width(for: size),

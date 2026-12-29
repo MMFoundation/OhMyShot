@@ -63,7 +63,7 @@ struct QuickAccessSettingsView: View {
                 .fixedSize()
             }
             SettingsRow(String(localized: "Buttons", bundle: .module), help: [
-                HelpTopic(String(localized: "Customize Buttons…", bundle: .module), Text("Choose the buttons on a Quick Access card and their order: Copy and Save in its middle, and down its sides the editor, Pin to Screen, Upload, Recognize Text, and Move to Trash, with AirDrop and Share… left out until you choose them. A button left out keeps its key, and the card’s More menu still has it.", bundle: .module)),
+                HelpTopic(String(localized: "Customize Buttons…", bundle: .module), Text("Choose which button stands where on a Quick Access card: down its sides, at the top and bottom, and in its middle. A button left off keeps its key, and the card’s right-click menu still has it.", bundle: .module)),
             ]) {
                 Button {
                     customizesButtons = true

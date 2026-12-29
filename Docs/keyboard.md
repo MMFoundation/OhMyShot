@@ -408,7 +408,8 @@ image leaves those changes unsaved. If you edit during a save, the newer changes
 
 ## Quick Access card
 
-A card takes the keys when its picture is clicked, or with the Control Quick Access shortcut (Settings ›
+A card takes the keys when its picture is clicked (unless Settings › Quick Access › Customize Buttons… gives that click
+to a tool), or with the Control Quick Access shortcut (Settings ›
 Shortcuts). The app in front stays in front. Toss a card toward its screen edge to close it. Drag inward,
 vertically or onto another display to drag the file. If you moved the stack away from the edge, a drag in
 either direction takes the file. Cards awaiting recording recovery or a failed save also keep file dragging
