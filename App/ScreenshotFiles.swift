@@ -489,11 +489,19 @@ final class ScreenshotFiles {
         catch is CancellationError { return .cancelled }
         catch { return Self.logged(.failed(.converting(error)), "Saving") }
         let output = prepared?.output ?? overrideOutput ?? output
-        let request = ScreenshotWrite(source: source, entry: entry, selection: selection, output: output, scale: scale)
+        let exportScale = await outputScale(scale, for: entry, output: output)
+        let request = ScreenshotWrite(source: source, entry: entry, selection: selection, output: output, scale: exportScale)
         if replacesSavedCopy, prepared == nil, let outcome = await replaceLastCopy(request, asks: asks) {
             return outcome
         }
         return await saveNewCopy(request, asks: asks, prepared: prepared)
+    }
+
+    /// Older editor renders could carry a guessed display DPI. For an edited import
+    /// with no recorded scale, trust the rendition's DPI only when the original had one.
+    private func outputScale(_ scale: Double?, for entry: HistoryItem?, output: ScreenshotOutput) async -> Double? {
+        guard scale == nil, output.retinaAtOneX, let entry, entry.sourcePath != nil else { return scale }
+        return await history.canUseRenditionDPI(for: entry) ? nil : 1
     }
 
     private struct ScreenshotWrite {
@@ -833,9 +841,10 @@ final class ScreenshotFiles {
             return false
         }
         let png = url.pathExtension.lowercased() == "png" ? loaded.data : nil
+        let scale = await outputScale(entry?.pixelsPerPoint, for: entry, output: profile.output)
         return await copy(
             Picture(loaded.image), png: png, name: url.deletingPathExtension().lastPathComponent,
-            scale: entry?.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
+            scale: scale ?? loaded.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
         )
     }
 
@@ -843,10 +852,19 @@ final class ScreenshotFiles {
     struct EditorCopyIntent {
         let profile: OutputProfile
         let changeCount: Int
+        fileprivate let awaitingFirstRecord: Bool
     }
 
     func editorCopyIntent(for entry: HistoryItem?) -> EditorCopyIntent {
-        EditorCopyIntent(profile: entry.flatMap(captureProfile) ?? defaultProfile, changeCount: pasteboard.changeCount)
+        EditorCopyIntent(profile: entry.flatMap(captureProfile) ?? defaultProfile, changeCount: pasteboard.changeCount,
+                         awaitingFirstRecord: entry == nil)
+    }
+
+    /// Recovery can create the first History record during rendering. Only its own
+    /// restored profile may supersede the defaults captured at the key press.
+    func resolvedEditorCopy(_ intent: EditorCopyIntent?, for entry: HistoryItem) -> EditorCopyIntent? {
+        guard let intent, intent.awaitingFirstRecord, let recovered = captureProfile(entry) else { return intent }
+        return EditorCopyIntent(profile: recovered, changeCount: intent.changeCount, awaitingFirstRecord: false)
     }
 
     /// A protected render may carry redactions absent from History. Validate the exact
@@ -854,6 +872,7 @@ final class ScreenshotFiles {
     func copyEditorRender(
         fileAt url: URL, entry: HistoryItem, stamp: RegularFileStamp?, intent: EditorCopyIntent
     ) async -> Bool {
+        let scale = await outputScale(entry.pixelsPerPoint, for: entry, output: intent.profile.output)
         guard let stamp, RegularFileStamp(url) == stamp, pasteboard.changeCount == intent.changeCount,
               let loaded = await Self.load(url), RegularFileStamp(url) == stamp else {
             copyFailed?()
@@ -861,7 +880,8 @@ final class ScreenshotFiles {
         }
         return await copy(
             Picture(loaded.image), png: url.pathExtension.lowercased() == "png" ? loaded.data : nil,
-            name: (entry.fileName as NSString).deletingPathExtension, scale: entry.pixelsPerPoint, source: entry,
+            name: (entry.fileName as NSString).deletingPathExtension,
+            scale: scale ?? loaded.pixelsPerPoint, source: entry,
             profile: intent.profile, ifUnchangedSince: intent.changeCount
         )
     }
@@ -928,12 +948,12 @@ final class ScreenshotFiles {
     }
 
     /// Reads a picture file with its bytes, off the main actor.
-    @concurrent private static func load(_ url: URL) async -> (image: CGImage, data: Data)? {
+    @concurrent private static func load(_ url: URL) async -> (image: CGImage, data: Data, pixelsPerPoint: Double?)? {
         guard
             let data = try? Data(contentsOf: url),
             let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = ImageLoader.orientedImage(from: source)
         else { return nil }
-        return (image, data)
+        return (image, data, ImageLoader.pixelsPerPoint(of: source))
     }
 }

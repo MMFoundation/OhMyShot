@@ -7,13 +7,18 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
     public let image: CGImage
     public let document: AnnotationDocument?
     public let requiresFlattenedCopy: Bool
+    /// Read from the picture the document edits, independent of the display it is opened on.
+    public let sourcePixelsPerPoint: Double?
+
+    private static func image(at url: URL, upright: Bool) -> (image: CGImage, scale: Double?)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let decoded = upright ? ImageLoader.orientedImage(from: source)
+            : CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        guard let decoded else { return nil }
+        return (decoded, ImageLoader.pixelsPerPoint(of: source))
+    }
 
     @concurrent public static func load(_ item: HistoryItem, from history: HistoryStore) async -> Self? {
-        func image(at url: URL, upright: Bool) -> CGImage? {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-            if upright { return ImageLoader.orientedImage(from: source) }
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        }
         guard let current = history.item(forFileAt: history.fileURL(for: item)), current.id == item.id else { return nil }
         let annotations = history.annotationsURL(for: item)
         let hasOriginal = history.hasOriginal(item)
@@ -22,11 +27,12 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
            let document = try? JSONDecoder().decode(AnnotationDocument.self, from: data),
            Self.canOpen(document),
            let original = image(at: history.originalURL(for: item), upright: current.usesOrientedOriginal == true),
-           document.pixelSize == CGSize(width: original.width, height: original.height) {
-            return Self(image: original, document: document, requiresFlattenedCopy: false)
+           document.pixelSize == CGSize(width: original.image.width, height: original.image.height) {
+            return Self(image: original.image, document: document, requiresFlattenedCopy: false, sourcePixelsPerPoint: original.scale)
         }
         guard let flattened = image(at: history.fileURL(for: item), upright: true) else { return nil }
-        return Self(image: flattened, document: nil, requiresFlattenedCopy: marked)
+        let scale = await history.canUseRenditionDPI(for: current) ? flattened.scale : nil
+        return Self(image: flattened.image, document: nil, requiresFlattenedCopy: marked, sourcePixelsPerPoint: scale)
     }
 
     private static func canOpen(_ document: AnnotationDocument) -> Bool {
@@ -58,10 +64,12 @@ nonisolated public struct AnnotationCaptureSource: Sendable {
 
     @concurrent public func itemForEditing(_ item: HistoryItem, in history: HistoryStore) async throws -> HistoryItem {
         guard requiresFlattenedCopy else { return item }
-        let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: item.pixelsPerPoint)
+        // The new PNG and its History record must agree even before the editor renders again.
+        let scale = item.pixelsPerPoint ?? sourcePixelsPerPoint
+        let png = try await ImageExporter.encode(image, as: .png, pixelsPerPoint: scale)
         return try history.add(
             data: png, name: (item.fileName as NSString).deletingPathExtension, fileExtension: "png", kind: .screenshot,
-            pixelWidth: image.width, pixelHeight: image.height, appName: item.appName, pixelsPerPoint: item.pixelsPerPoint,
+            pixelWidth: image.width, pixelHeight: image.height, appName: item.appName, pixelsPerPoint: scale,
             windowTitle: item.windowTitle
         )
     }
