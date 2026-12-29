@@ -703,23 +703,23 @@ public final class OverlayController {
             transientWindows: transientWindows, pointerDisplay: pointerDisplay, firstDisplay: firstDisplay,
             session: session, requestedOwnWindowID: requestedOwnWindowID, probes: (visible, frozen)
         )
+        scheduleStartupWatchdog(for: session)
+        beginning.end()
+    }
+
+    private func scheduleStartupWatchdog(for session: Int) {
         #if DEBUG
-        let shouldScheduleWatchdog = !disablesStartupWatchdogForTesting
-        #else
-        let shouldScheduleWatchdog = true
+        guard !disablesStartupWatchdogForTesting else { return }
         #endif
-        if shouldScheduleWatchdog {
-            startupWatchdog = Task { [weak self] in
-                do {
-                    try await Task.sleep(for: .milliseconds(500))
-                    try Task.checkCancellation()
-                    self?.watchdog(session: session)
-                } catch {
-                    // The session ended before its deadline.
-                }
+        startupWatchdog = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                try Task.checkCancellation()
+                self?.watchdog(session: session)
+            } catch {
+                // The session ended before its deadline.
             }
         }
-        beginning.end()
     }
 
     private func resetOverlayViews(
@@ -1056,8 +1056,8 @@ public final class OverlayController {
     private func claimStartupPress(options: SessionOptions, mode: Mode, purpose: Purpose) {
         guard let pendingPress else { return }
         self.pendingPress = nil
-        if pendingPress.owner != options.pressOwner || pendingPress.purpose != purpose || mode != .area {
-            stopStartupPress()
+        guard mode == .area, pendingPress.owner == options.pressOwner, pendingPress.purpose == purpose else {
+            return stopStartupPress()
         }
     }
 
