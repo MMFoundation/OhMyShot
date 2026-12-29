@@ -52,6 +52,7 @@ extension ScreenshotFilesChecks {
         try await checkImportedScale(app, image: image, root: root)
         try await checkEditedImportScale(app, image: image, root: root, dpiScale: nil)
         try await checkEditedImportScale(app, image: image, root: root, dpiScale: 2)
+        try await checkResizedImport(app, image: image, root: root)
         try await checkLegacyRender(app, image: image, root: root)
         try await checkRecoveredProfile(app, image: image, root: root)
         print("Command-C and Command-S updated one export and the private clipboard through the editor window.")
@@ -105,6 +106,38 @@ extension ScreenshotFilesChecks {
         precondition(copied)
         try checkDimensions(app.files.pasteboard.data(forType: .png), width: expected.0, height: expected.1)
         print("Edited import respected source resolution at \(expected.0)×\(expected.1).")
+    }
+
+    private static func checkResizedImport(_ app: CompositionRoot, image: CGImage, root: URL) async throws {
+        let file = root.appending(path: "Resized.png")
+        try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2).write(to: file)
+        let entry = try await app.history.add(copyOf: file)
+        let directory = root.appending(path: "Resized", directoryHint: .isDirectory)
+        app.settings.exportDirectory = directory
+        app.settings.savesRetinaAtOneX = true
+        defer { app.settings.savesRetinaAtOneX = false }
+        let existing = Set(app.annotations.openEditors.map(ObjectIdentifier.init))
+        let opened = await app.annotations.annotateAndWait(entry, scale: 1)
+        precondition(opened)
+        let editor = app.annotations.openEditors.first { !existing.contains(ObjectIdentifier($0)) }!
+        defer { editor.window?.orderOut(nil) }
+        editor.session.apply(.resize(to: CGSize(width: 200, height: 120)))
+        editor.save()
+        await editor.waitForPendingWork()
+        let saved = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        precondition(saved.count == 1)
+        let other = directory.appending(path: "Save As.png")
+        let choose = app.files.choosePictureDestination
+        defer { app.files.choosePictureDestination = choose }
+        app.files.choosePictureDestination = { _, output, _, _ in (other, output) }
+        editor.saveAs()
+        await editor.waitForPendingWork()
+        guard let drag = editor.fileForDragging() else { throw CocoaError(.fileReadUnknown) }
+        for destination in [saved[0], other, drag] {
+            try checkDimensions(Data(contentsOf: destination), width: 50, height: 30)
+        }
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: 50, height: 30)
+        print("Resized 2x import produced 50×30 through Save, Save As, drag and the clipboard.")
     }
 
     /// Before scale provenance was tracked, an old marked PNG could carry the monitor DPI

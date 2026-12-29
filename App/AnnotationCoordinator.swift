@@ -142,7 +142,13 @@ final class AnnotationCoordinator {
     /// committed that replacement can rebind the editor to the new file.
     private final class EditorFile {
         var current: HistoryImageBatch?
-        init(_ current: HistoryImageBatch?) { self.current = current }
+        /// Scale of the pixels in the last successful keep. A display-only estimate stays nil.
+        var renderedScale: Double?
+
+        init(_ current: HistoryImageBatch?, renderedScale: Double? = nil) {
+            self.current = current
+            self.renderedScale = renderedScale
+        }
 
         func matches(_ file: URL) -> Bool {
             guard let current else { return false }
@@ -152,12 +158,12 @@ final class AnnotationCoordinator {
 
     private func showEditor(for entry: HistoryItem, file: HistoryImageBatch, source loaded: AnnotationCaptureSource, scale: CGFloat) {
         let id = entry.id
-        let source = EditorFile(file)
         let knownScale = entry.pixelsPerPoint ?? loaded.sourcePixelsPerPoint
+        let displayScale = loaded.document?.scale ?? knownScale.map { CGFloat($0) } ?? scale
+        let source = EditorFile(file, renderedScale: knownScale.map { _ in Double(displayScale) })
         let editor = AnnotationEditorWindowController(
             image: loaded.image,
-            scale: loaded.document?.scale ?? knownScale.map { CGFloat($0) } ?? scale,
-            usesFallbackScale: knownScale == nil,
+            scale: displayScale, usesFallbackScale: knownScale == nil,
             document: loaded.document,
             title: (entry.fileName as NSString).deletingPathExtension,
             fileURL: history.fileURL(for: entry),
@@ -168,7 +174,7 @@ final class AnnotationCoordinator {
                     return await self.saveCopy?(entry, file, nil)
                 },
                 coordinator: self, name: (entry.fileName as NSString).deletingPathExtension,
-                scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint ?? knownScale },
+                scale: { source.renderedScale },
                 entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
             )
         )
@@ -435,6 +441,7 @@ final class AnnotationCoordinator {
                 source.current = try? HistoryImageBatch([entry], store: history)
             }
             source.current = try HistoryImageBatch([updated], store: history)
+            if source.renderedScale != nil { source.renderedScale = Double(document.scale) }
             let file = history.fileURL(for: updated)
             if let onChange {
                 onChange(updated, document.isEmpty ? (try? Data(contentsOf: file)) ?? png : png)
