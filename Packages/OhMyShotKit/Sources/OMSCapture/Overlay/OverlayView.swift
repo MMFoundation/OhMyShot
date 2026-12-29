@@ -24,6 +24,9 @@ final class OverlayView: NSView {
     private(set) var mode: Mode = .area
     private(set) var windows: [WindowTarget] = []
     private var windowPress: (target: WindowTarget?, element: CGRect?)?
+    /// Window mode tints the window under the pointer, and gives it an edge instead once it is clicked: while the button
+    /// is down on it, and after, while its pixels are waited for.
+    var showsWindowEdge: Bool { awaitsAnnotation || (windowPress != nil && windowPress?.target == hoveredWindow) }
     private(set) var hoveredWindow: WindowTarget? {
         didSet { if hoveredWindow != oldValue { leaveElements() } }
     }
@@ -133,6 +136,8 @@ final class OverlayView: NSView {
     let room = CAShapeLayer()
     let outline = CAShapeLayer()
     let border = CAShapeLayer()
+    /// Window mode's highlight: the whole window under the pointer in the accent.
+    let windowTint = CAShapeLayer()
     /// The highlighted window's edge where windows in front of it cover it: white dashes over dark ones, as `border`
     /// lies over `outline`.
     let occludedWindowOutline = CAShapeLayer()
@@ -308,6 +313,7 @@ final class OverlayView: NSView {
         applyAppearance()
         room.isHidden = !purpose.dimsScreen
         outline.isHidden = !purpose.dimsScreen
+        windowTint.isHidden = false
         border.isHidden = false
         border.lineDashPattern = nil
         snapEdges.isHidden = false
@@ -647,14 +653,9 @@ final class OverlayView: NSView {
         lockedBorder.path != nil && lockedOutline.path != nil
     }
 
-    /// Whether a separate hovered-window outline path is drawn on this display, for tests.
+    /// Whether a separate hovered window is tinted on this display, for tests.
     var debugHasHoveredWindowPath: Bool {
-        border.path != nil
-    }
-
-    /// Whether the hovered window border is dashed (indicating unlocked candidate while multi-selecting).
-    var debugHoveredBorderDashed: Bool {
-        border.lineDashPattern != nil
+        windowTint.path != nil
     }
 
     /// Visible bottom-center shortcut hint text and frame, for tests.
@@ -727,7 +728,7 @@ final class OverlayView: NSView {
         selfTimerBar.isHidden = true
         withoutAnimation {
             showCoveredEdge(nil)
-            for layer in [room, outline, border, snapEdges, lockedOutline, lockedBorder, crosshair, crosshairOutline, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer] {
+            for layer in [room, windowTint, outline, border, snapEdges, lockedOutline, lockedBorder, crosshair, crosshairOutline, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer] {
                 layer.isHidden = true
             }
             for badge in lockedBadges { badge.layer.isHidden = true }
@@ -748,8 +749,7 @@ final class OverlayView: NSView {
 
     /// A secondary display shows only the portion of the confirmed window within its panel.
     func showConfirmedWindowOutlines(_ frames: [CGRect]) {
-        let visible = frames.map { $0.intersection(display.frame) }.filter { !$0.isNull && !$0.isEmpty }
-        let path = Self.roundedWindowPath(visible.map(local))
+        let path = Self.combinedPath(Self.windowPaths(frames, on: display))
         withoutAnimation {
             outline.path = path
             outline.isHidden = false
@@ -1204,6 +1204,7 @@ final class OverlayView: NSView {
         if mode == .window {
             // Alpha can resolve before mouse-up. Keep the target the user saw when pressing.
             windowPress = (hoveredWindow, pickedElement?.frame)
+            withoutAnimation { updateSelectionLayers() }
             return
         }
         let point = convert(event.locationInWindow, from: nil)
@@ -1530,7 +1531,7 @@ final class OverlayView: NSView {
         windowPreviewLayer.masksToBounds = true
         occludedWindowOutline.frame = bounds
         occludedWindowShade.frame = bounds
-        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, outline, border, occludedWindowShade, occludedWindowOutline, snapEdges, lockedOutline, lockedBorder, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, shortcutPanel.layer, keyList.layer] {
+        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, windowTint, outline, border, occludedWindowShade, occludedWindowOutline, snapEdges, lockedOutline, lockedBorder, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, shortcutPanel.layer, keyList.layer] {
             root.addSublayer(sublayer)
         }
         withoutAnimation {
@@ -1633,6 +1634,7 @@ final class OverlayView: NSView {
         border.fillColor = text
             ? Theme.cgColor(.selectedTextBackgroundColor, for: effectiveAppearance).copy(alpha: isDark ? 0.45 : 0.35)
             : nil
+        windowTint.fillColor = accent.copy(alpha: increasedContrast ? 0.5 : 0.35)
         // An edge that snapped is the accent and a half point heavier than the others (a point heavier on the
         // text selection's thin edge), so it reads without the color.
         snapEdges.strokeColor = accent
