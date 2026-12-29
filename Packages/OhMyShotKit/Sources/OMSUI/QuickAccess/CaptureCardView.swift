@@ -526,14 +526,7 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
     }
 
     private func arrangePills(_ pills: [SpotPlacement]) {
-        let capsules: [NSView] = pills.map(\.button)
-        if actions.arrangedSubviews != capsules {
-            for view in actions.arrangedSubviews {
-                actions.removeArrangedSubview(view)
-                if !capsules.contains(view) { returnToCard(view) }
-            }
-            for view in capsules { actions.addArrangedSubview(view) }
-        }
+        setCapsules(pills.map(\.button))
         for pill in pills {
             pill.button.style = .pill
             pill.button.scale = buttonScale
@@ -549,6 +542,15 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         } else {
             actions.frame = .zero
         }
+    }
+
+    private func setCapsules(_ capsules: [NSView]) {
+        guard actions.arrangedSubviews != capsules else { return }
+        for view in actions.arrangedSubviews {
+            actions.removeArrangedSubview(view)
+            if !capsules.contains(view) { returnToCard(view) }
+        }
+        for view in capsules { actions.addArrangedSubview(view) }
     }
 
     private func arrangeRoundButton(_ button: CardButton, placement: SpotPlacement?) {
