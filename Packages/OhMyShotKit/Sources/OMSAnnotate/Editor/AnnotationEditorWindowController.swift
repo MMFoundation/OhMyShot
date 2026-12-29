@@ -32,6 +32,8 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         /// Saves a copy of the capture's file to the export location; returns where it went, or nil when it was not saved
         /// (cancelled, or failed, which it has said why for).
         public var save: (_ file: URL) async -> URL?
+        /// Snapshot clipboard ownership and output settings before any rendering or await.
+        public var prepareSaveAndCopy: (() -> @MainActor (URL) async -> URL?)?
         /// Asks where and how to save a copy of the capture's file, in the Save panel; returns where it went, or nil when
         /// it was not saved. Nil when the editor offers no Save As.
         public var saveAs: ((_ file: URL) async -> URL?)?
@@ -166,12 +168,7 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         window.center()
         window.delegate = self
 
-        content.canvas.onCopy = { [weak self] in
-            guard let self else { return }
-            // Saving over the saved copy copies the picture too, so Copy is the same action.
-            if session.toolPreferences.replacesSavedCopy, !confirmsSaveOnClose { return save() }
-            copy(thenClose: session.toolPreferences.closesAfterCopyOrSave)
-        }
+        content.canvas.onCopy = { [weak self] in self?.copyFromCanvas() }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }
         content.canvas.onSave = { [weak self] in self?.save() }
         content.canvas.onSaveProject = { [weak self] in self?.saveProject() }
@@ -592,8 +589,21 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         return startOutput(thenClose: thenClose) { await copied.value }
     }
 
+    fileprivate var combinesSaveAndCopy: Bool {
+        !confirmsSaveOnClose && session.toolPreferences.replacesSavedCopy && actions.prepareSaveAndCopy != nil
+    }
+
+    private func copyFromCanvas() {
+        if combinesSaveAndCopy { save() }
+        else { copy(thenClose: session.toolPreferences.closesAfterCopyOrSave) }
+    }
+
     func save() {
-        save(using: actions.save)
+        if combinesSaveAndCopy, let prepare = actions.prepareSaveAndCopy {
+            save(using: prepare())
+        } else {
+            save(using: actions.save)
+        }
     }
 
     @discardableResult
@@ -1278,7 +1288,7 @@ struct EditorView: View {
 
     /// Copy's key while it leaves the window open; none once Settings have it close the window.
     static func keyCopyingWithoutClosing(_ preferences: EditorToolPreferences = .shared) -> EditorKey? {
-        preferences.closesAfterCopyOrSave ? nil : EditorShortcuts.shared.key(for: .copy)
+        preferences.closesAfterCopyOrSave || preferences.replacesSavedCopy ? nil : EditorShortcuts.shared.key(for: .copy)
     }
 
     static func copyActionHelp(copyKey: EditorKey?) -> String {
@@ -1294,6 +1304,14 @@ struct EditorView: View {
     static func saveActionHelp(saveKey: EditorKey?) -> String {
         saveKey.map { String(localized: "Save a Copy (\($0.displayString))", bundle: .module) }
             ?? String(localized: "Save a Copy", bundle: .module)
+    }
+
+    private var saveHelp: String {
+        if model.isProject { return Self.exportActionHelp(saveKey: EditorShortcuts.shared.key(for: .save)) }
+        if model.controller?.combinesSaveAndCopy == true {
+            return String(localized: "Save & Copy", bundle: .module)
+        }
+        return Self.saveActionHelp
     }
 
     var body: some View {
@@ -1419,14 +1437,18 @@ struct EditorView: View {
                 Label {
                     if model.isProject {
                         Text("Export Image", bundle: .module)
+                    } else if succeeded {
+                        Text("Saved", bundle: .module)
+                    } else if model.controller?.combinesSaveAndCopy == true {
+                        Text("Save & Copy", bundle: .module)
                     } else {
-                        succeeded ? Text("Saved", bundle: .module) : Text("Save", bundle: .module)
+                        Text("Save", bundle: .module)
                     }
                 } icon: {
                     Image(systemName: succeeded ? "checkmark" : "square.and.arrow.down")
                 }
             }
-            .help(Text(verbatim: model.isProject ? Self.exportActionHelp(saveKey: EditorShortcuts.shared.key(for: .save)) : Self.saveActionHelp))
+            .help(Text(verbatim: saveHelp))
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {

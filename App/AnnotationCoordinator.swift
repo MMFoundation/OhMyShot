@@ -31,7 +31,8 @@ final class AnnotationCoordinator {
     /// A capture's editor opened (true) or closed (false).
     var onEditing: ((UUID, Bool) -> Void)?
     /// Saves a copy of a capture's file to the export location; returns where it went.
-    var saveCopy: ((HistoryItem, URL) async -> URL?)?
+    var saveCopy: ((HistoryItem, URL, ScreenshotFiles.EditorCopyIntent?) async -> URL?)?
+    var prepareEditorCopy: ((HistoryItem?) -> ScreenshotFiles.EditorCopyIntent?)?
     /// Asks where and how to save a copy of an editor's picture: its file, the capture it is (nil for a project's), and
     /// its scale (nil when unknown). Returns where it went.
     var saveAs: ((URL, HistoryItem?, Double?) async -> URL?)?
@@ -162,7 +163,7 @@ final class AnnotationCoordinator {
                 keep: { [weak self] document, png, image in self?.keep(id, source: source, document: document, png: png, image: image) },
                 save: { [weak self] file in
                     guard let self, let entry = self.history.item(id: id) else { return nil }
-                    return await self.saveCopy?(entry, file)
+                    return await self.saveCopy?(entry, file, nil)
                 },
                 coordinator: self, name: (entry.fileName as NSString).deletingPathExtension, scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint },
                 entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
@@ -223,7 +224,7 @@ final class AnnotationCoordinator {
                 },
                 save: { [weak self] file in
                     guard let self, let entry = history.item(id: id) else { return nil }
-                    return await saveCopy?(entry, file)
+                    return await saveCopy?(entry, file, nil)
                 },
                 coordinator: self, name: title, scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint ?? Double(scale) },
                 entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
@@ -248,6 +249,13 @@ final class AnnotationCoordinator {
         var actions = AnnotationEditorWindowController.Actions(keep: keep, save: save)
         if let historyFile {
             actions.isCurrentHistoryFile = historyFile.matches
+            actions.prepareSaveAndCopy = { [weak coordinator] in
+                let intent = coordinator?.prepareEditorCopy?(entry())
+                return { [weak coordinator] file in
+                    guard let intent, let current = entry() else { return nil }
+                    return await coordinator?.saveCopy?(current, file, intent)
+                }
+            }
         } else {
             actions.exportProjectImage = { [weak coordinator] file, scale, saveAs in
                 if saveAs { return await coordinator?.saveAs?(file, nil, scale) }

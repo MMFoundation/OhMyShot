@@ -14848,40 +14848,6 @@
         }
       }
     },
-    "Copy and Save both write your edits over the copy saved before and put the picture on the clipboard. A new copy is saved when there is none yet, or when it was moved, changed elsewhere, or saved in another format. When this is off, Copy only copies and Save always saves a new copy." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copiar y Guardar escriben tus cambios sobre la copia guardada anteriormente y ponen la imagen en el portapapeles. Se guarda una copia nueva si aún no hay ninguna o si se movió, se modificó en otra app o se guardó en otro formato. Si está desactivado, Copiar solo copia y Guardar siempre guarda una copia nueva."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copier et Enregistrer écrivent tous deux vos modifications sur la copie enregistrée auparavant et placent l’image dans le presse-papiers. Une nouvelle copie est enregistrée s’il n’y en a pas encore, ou si elle a été déplacée, modifiée ailleurs ou enregistrée dans un autre format. Lorsque cette option est désactivée, Copier ne fait que copier et Enregistrer crée toujours une nouvelle copie."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「コピー」と「保存」のどちらでも、以前に保存したコピーに編集内容を上書きし、画像をクリップボードに入れます。保存したコピーがまだない場合や、移動された場合、ほかで変更された場合、別の形式で保存されていた場合は、新しいコピーを保存します。オフのときは、「コピー」はコピーのみを行い、「保存」は常に新しいコピーを保存します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“拷贝”和“存储”都会将编辑内容写入之前存储的副本，并将图片放入剪贴板。如果尚无副本，或副本已被移动、在其他地方被更改或以其他格式存储，则会存储新副本。关闭此选项时，“拷贝”仅拷贝，“存储”始终存储新副本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「拷貝」和「儲存」都會將編輯內容寫入先前儲存的拷貝，並將圖片放入剪貼板。如果尚無拷貝，或拷貝已被移動、在其他地方被更改或以其他格式儲存，則會儲存新的拷貝。關閉此選項時，「拷貝」只會拷貝，「儲存」一律儲存新的拷貝。"
-          }
-        }
-      }
-    },
     "Copy and Save replace the saved copy" : {
       "localizations" : {
         "es" : {
@@ -27317,6 +27283,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "依照擷取記錄中顯示的順序排列。"
+          }
+        }
+      }
+    },
+    "In the screenshot editor, the Copy shortcut and Save both save your edits and copy the picture. They update the last copy in the current export folder only if it is unchanged and in the same format. Otherwise they save a new copy. Return, Copy & Close, Copy Without Closing and Save As keep their usual behavior." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el editor de capturas, el atajo de Copiar y la acción Guardar guardan los cambios y copian la imagen. Solo actualizan la última copia en la carpeta de exportación actual si no ha cambiado y tiene el mismo formato. En los demás casos, guardan una copia nueva. Retorno, Copiar y cerrar, Copiar sin cerrar y Guardar como mantienen su comportamiento habitual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans l’éditeur de captures, le raccourci Copier et la commande Enregistrer sauvegardent vos modifications et copient l’image. La dernière copie du dossier d’exportation actuel est mise à jour uniquement si elle est intacte et de même format. Sinon, une nouvelle copie est créée. Retour, Copier et fermer, Copier sans fermer et Enregistrer sous conservent leur fonctionnement habituel."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショットの編集画面では、「コピー」のショートカットと「保存」のどちらでも、編集内容を保存して画像をコピーします。現在の書き出し先フォルダにある前回のコピーが変更されておらず、形式も同じ場合に限り、上書きします。それ以外は新しいコピーを保存します。Return キー、「コピーして閉じる」「閉じずにコピー」「別名で保存」の動作は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在截图编辑器中，按“拷贝”快捷键或选择“存储”都会存储编辑内容并拷贝图片。只有当前导出文件夹中上次存储的副本未经修改且格式相同时，才会覆盖该副本。其他情况下会存储新副本。回车键、“拷贝并关闭”、“拷贝但不关闭”和“存储为”的行为保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在截圖編輯器中，按下「拷貝」快速鍵或選擇「儲存」都會儲存編輯內容並拷貝圖片。只有目前輸出檔案夾中上次儲存的副本未經修改且格式相同時，才會覆寫該副本。其他情況下會儲存新副本。Return 鍵、「拷貝並關閉」、「拷貝但不關閉」和「儲存為」的行為維持不變。"
           }
         }
       }

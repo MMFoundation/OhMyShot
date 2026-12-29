@@ -103,30 +103,8 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
     /// even when the transform leaves the dimensions unchanged.
     package fileprivate(set) var usesOrientedOriginal: Bool?
 
-    /// The copy Save wrote last, which it can write over; nil before there is one.
+    /// The last ordinary export, constrained to the configured export folder.
     public internal(set) var savedCopy: SavedCopy?
-
-    public struct SavedCopy: Codable, Equatable, Sendable {
-        let path: String
-        let stamp: RegularFileStamp
-
-        init?(_ url: URL) {
-            guard let stamp = Self.stamp(url) else { return nil }
-            path = url.path(percentEncoded: false)
-            self.stamp = stamp
-        }
-
-        /// Size and date alone: opening or tagging the file changes its inode's date but not the picture.
-        private static func stamp(_ url: URL) -> RegularFileStamp? {
-            RegularFileStamp(url).map { RegularFileStamp(size: $0.size, modified: $0.modified) }
-        }
-
-        /// Where the copy is while it is as it was written; nil once it was moved, deleted, or changed elsewhere.
-        public var unchangedURL: URL? {
-            let url = URL(filePath: path)
-            return Self.stamp(url) == stamp ? url : nil
-        }
-    }
 
     /// Whether the capture is in Favorites.
     public var isFavorite: Bool { favorite == true }
@@ -1142,15 +1120,15 @@ public final class HistoryStore: Sendable {
         return updated
     }
 
-    /// Keeps where a copy of the capture was just saved on its latest sidecar record.
-    @discardableResult
-    public func setSavedCopy(at url: URL, of item: HistoryItem) throws -> HistoryItem {
+    /// Record only the identity captured before publication. A late export cannot authorize
+    /// replacement for a newer edit or for an unrelated file now occupying that name.
+    public func setSavedCopy(_ copy: HistoryItem.SavedCopy?, of item: HistoryItem) throws {
         beginWrite()
         defer { endWrite() }
         var current = try currentItem(matching: item)
-        current.savedCopy = HistoryItem.SavedCopy(url)
+        guard current.effectiveContentRevision == item.effectiveContentRevision else { throw HistoryImageBatch.Failure.changed }
+        current.savedCopy = copy
         try writeRecord(current)
-        return current
     }
 
     /// The items older than the retention allows, except those in `keeping` (captures still on screen as

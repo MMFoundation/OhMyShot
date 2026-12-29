@@ -35,6 +35,9 @@ public struct SavedFileStamp: Codable, Equatable, Sendable {
     private let stamp: RegularFileStamp
     private let generation: UInt32?
 
+    /// Renaming the file may change ctime, so a strict stamp alone cannot verify a swap.
+    var canVerifyRename: Bool { generation != nil }
+
     public init?(_ url: URL) {
         guard let stamp = RegularFileStamp(url) else { return nil }
         self.stamp = stamp

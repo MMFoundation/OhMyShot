@@ -193,10 +193,15 @@ struct ScreenshotFilesChecks {
         precondition(changed.failure != nil && remaining == protected)
 
         try await checkExportIdentities(files, image: image, entry: store.item(id: edited.id)!, store: store, root: root)
-        try await checkSavedCopyIsReplaced(
-            files: files, store: store, settings: settings, png: png, edited: ImageExporter.encoded(context.makeImage()!, as: .png)
-        )
+        let images = (png, try ImageExporter.encoded(context.makeImage()!, as: .png))
+        try await checkSavedCopyIsReplaced(files, store: store, settings: settings, images: images)
+        await checkCounter(files, settings: settings, picture: picture, destination: destination)
+        print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
+    }
 
+    private static func checkCounter(
+        _ files: ScreenshotFiles, settings: SettingsStore, picture: ScreenshotFiles.Picture, destination: URL
+    ) async {
         let counter = settings.nextFileNumber
         for anotherReservation in [false, true] {
             files.choosePictureDestination = { name, output, _, _ in
@@ -207,17 +212,18 @@ struct ScreenshotFilesChecks {
             precondition(failure.failure != nil)
             precondition(settings.nextFileNumber == counter + (anotherReservation ? 2 : 0))
         }
-        print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
     }
 
     /// Save in the editor with Copy and Save replace the saved copy on: over the copy while it is as it was written.
     private static func checkSavedCopyIsReplaced(
-        files: ScreenshotFiles, store: HistoryStore, settings: SettingsStore, png: Data, edited: Data
+        _ files: ScreenshotFiles, store: HistoryStore, settings: SettingsStore, images: (Data, Data)
     ) async throws {
+        let (png, edited) = images
         let names = { try FileManager.default.contentsOfDirectory(atPath: settings.exportDirectory.path).count }
         let entry = try store.add(data: png, name: "Marked", fileExtension: "png", kind: .screenshot,
                                   pixelWidth: 100, pixelHeight: 60, appName: nil)
         let first = await files.saveScreenshot(fileAt: store.fileURL(for: entry), entry: entry, asks: false).url!
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: first.path)
         let count = try names()
         let marked = try store.replaceImage(of: store.item(id: entry.id)!, with: edited, pixelWidth: 100, pixelHeight: 60, annotations: Data([1]))
         let again = await files.saveScreenshot(fileAt: store.fileURL(for: marked), entry: marked, asks: false, replacesSavedCopy: true)
@@ -225,9 +231,21 @@ struct ScreenshotFilesChecks {
         precondition(again.url?.path == first.path && replaced == edited)
         let unchanged = try names()
         precondition(unchanged == count)
+        let mode = try FileManager.default.attributesOfItem(atPath: first.path)[.posixPermissions] as? Int
+        precondition(mode == 0o600)
 
-        // History still has the bare picture while the editor's own render has the redaction: only the render goes out.
         let bare = try store.replaceImage(of: marked, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([1]))
+        try await checkEditorClipboard(files, store: store, savedCopy: (bare, first), images: images)
+        try await checkDestinationRace(files, store: store, entry: entry, first: first)
+        print("Verified private in-place replacement, redacted clipboard delivery and new-copy fallback during external edits.")
+    }
+
+    private static func checkEditorClipboard(
+        _ files: ScreenshotFiles, store: HistoryStore, savedCopy: (HistoryItem, URL), images: (Data, Data)
+    ) async throws {
+        // History still has the bare picture while the editor's own render has the redaction: only the render goes out.
+        let (bare, first) = savedCopy
+        let (png, edited) = images
         let folder = ExportedFiles.standardFolder.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -235,14 +253,25 @@ struct ScreenshotFilesChecks {
         try edited.write(to: render)
         let redacted = await files.saveScreenshot(fileAt: render, entry: bare, asks: false, editorRender: true, replacesSavedCopy: true)
         let saved = try Data(contentsOf: first)
-        let copied = await files.copyEditorRender(fileAt: render, entry: bare)
+        let stamp = RegularFileStamp(render)
+        let intent = files.editorCopyIntent(for: bare)
+        let copied = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: intent)
         precondition(redacted.url?.path == first.path && saved == edited && png != edited)
         precondition(copied && files.pasteboard.data(forType: .png) == edited)
+        let interrupted = files.editorCopyIntent(for: bare)
+        files.pasteboard.clearContents()
+        files.pasteboard.setString("Newer Copy", forType: .string)
+        let overwrote = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: interrupted)
+        precondition(!overwrote && files.pasteboard.string(forType: .string) == "Newer Copy")
         // Edited again since: nothing is copied.
         try store.replaceImage(of: bare, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([2]))
-        let stale = await files.copyEditorRender(fileAt: render, entry: bare)
+        let stale = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: files.editorCopyIntent(for: bare))
         precondition(!stale)
+    }
 
+    private static func checkDestinationRace(
+        _ files: ScreenshotFiles, store: HistoryStore, entry: HistoryItem, first: URL
+    ) async throws {
         // Off, as it is by default, Save makes a new copy; that one is then the copy to write over.
         let current = store.item(id: entry.id)!
         let new = await files.saveScreenshot(fileAt: store.fileURL(for: current), entry: current, asks: false).url!
@@ -254,6 +283,18 @@ struct ScreenshotFilesChecks {
         let beside = await files.saveScreenshot(fileAt: store.fileURL(for: latest), entry: latest, asks: false, replacesSavedCopy: true).url!
         let kept = try Data(contentsOf: new)
         precondition(beside.path != new.path && kept == foreign)
+        let fresh = store.item(id: entry.id)!
+        let encode = files.encodeScreenshotFile
+        files.encodeScreenshotFile = { url, scale, output in
+            let result = try await encode(url, scale, output)
+            try foreign.write(to: beside, options: .atomic)
+            return result
+        }
+        let raced = await files.saveScreenshot(fileAt: store.fileURL(for: fresh), entry: fresh, asks: false,
+                                               output: .init(addsBorder: true), replacesSavedCopy: true)
+        files.encodeScreenshotFile = encode
+        let remains = try Data(contentsOf: beside)
+        precondition(remains == foreign && raced.url != nil && raced.url != beside)
     }
 
     private static func checkExportIdentities(

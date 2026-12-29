@@ -950,22 +950,28 @@ final class CompositionRoot {
         }
     }
 
+    private func saveEditorCopy(_ entry: HistoryItem, file: URL, intent: ScreenshotFiles.EditorCopyIntent?) async -> URL? {
+        let input = HistorySaveBatch.Input(entry, in: history)
+        let stamp = RegularFileStamp(file)
+        let done = beginCaptureWrite(entry.id)
+        defer { done() }
+        let result = await files.saveScreenshot(
+            fileAt: file, entry: entry, asks: true, output: intent?.profile.output,
+            editorRender: true, replacesSavedCopy: intent != nil
+        )
+        guard let saved = savedOrSaidWhy(result) else { return nil }
+        let current = input.isCurrent(in: history)
+        quickAccess.markSaved(entry.id, at: saved, isCurrent: current)
+        guard let intent else { return saved }
+        guard current, await files.copyEditorRender(fileAt: file, entry: entry, stamp: stamp, intent: intent) else { return nil }
+        return saved
+    }
+
     private func wireAnnotationActions() {
         // The editor's window has no card to say why a copy could not be saved: the reading by the pointer does.
-        annotations.saveCopy = { [weak self] entry, file in
-            guard let self else { return nil }
-            let input = HistorySaveBatch.Input(entry, in: history)
-            let done = beginCaptureWrite(entry.id)
-            defer { done() }
-            let replaces = EditorToolPreferences.shared.replacesSavedCopy
-            guard let saved = savedOrSaidWhy(await files.saveScreenshot(
-                fileAt: file, entry: entry, asks: true, editorRender: true, replacesSavedCopy: replaces
-            )) else { return nil }
-            quickAccess.markSaved(entry.id, at: saved, isCurrent: input.isCurrent(in: history))
-            guard replaces else { return saved }
-            // The editor stays open when the clipboard didn't take the picture, or the capture changed meanwhile.
-            guard input.isCurrent(in: history), await files.copyEditorRender(fileAt: file, entry: entry) else { return nil }
-            return saved
+        annotations.prepareEditorCopy = { [weak self] in self?.files.editorCopyIntent(for: $0) }
+        annotations.saveCopy = { [weak self] entry, file, intent in
+            await self?.saveEditorCopy(entry, file: file, intent: intent)
         }
         annotations.saveAs = { [weak self] file, entry, scale in
             guard let self else { return nil }
