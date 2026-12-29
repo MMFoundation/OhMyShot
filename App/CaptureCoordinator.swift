@@ -86,6 +86,7 @@ final class CaptureCoordinator {
     private final class CaptureWork {
         let followUp: CaptureFollowUp
         var startup: HotkeyLatencyProbe?
+        var cancelStartupPress: (@MainActor () -> Void)?
         var desktopHide: TemporaryDesktopHide?
         var task: Task<Void, Never>?
 
@@ -96,6 +97,7 @@ final class CaptureCoordinator {
 
         func cancel() {
             startup?.mark(.cancelled)
+            cancelStartupPress?()
             task?.cancel()
             desktopHide?.release()
             followUp.finish(nil)
@@ -138,17 +140,20 @@ final class CaptureCoordinator {
     }
 
     private func runWithTemporaryDesktopCover(
-        hidesDesktopIcons: Bool, startsFrozenArea: Bool, followUp: CaptureFollowUp, startup: HotkeyLatencyProbe? = nil,
+        hidesDesktopIcons: Bool, followUp: CaptureFollowUp, options: OverlayController.SessionOptions,
+        mode: OverlayController.Mode = .area, purpose: OverlayController.Purpose = .screenshot, choosing area: CGRect? = nil,
         _ action: @escaping (TemporaryDesktopHide?) -> Void
     ) {
-        guard preparation == nil else { startup?.mark(.cancelled); return followUp.finish(nil) }
+        guard preparation == nil else { options.startup?.mark(.cancelled); return followUp.finish(nil) }
         guard hidesDesktopIcons, let cover = desktopIcons else { return action(nil) }
-        if startsFrozenArea { overlay.listenForStartupPress() }
+        let cancelPress = overlay.prepareStartupPress(for: options, mode: mode, purpose: purpose, choosing: area)
         let hide = TemporaryDesktopHide(cover)
         let work = CaptureWork(followUp, desktopHide: hide)
-        work.startup = startup
+        work.startup = options.startup
+        work.cancelStartupPress = cancelPress
         preparation = work
         work.task = Task { [weak self] in
+            defer { cancelPress?() }
             await hide.waitForRefresh()
             guard !Task.isCancelled else { return }
             guard let self else { hide.release(); return followUp.finish(nil) }
@@ -364,8 +369,9 @@ final class CaptureCoordinator {
             overrides: sessionOverrides(for: captureOptions), startup: startup, includesLiveStudio: context.followUp.isManualScreenshot
         )
         let start = area ?? rememberedAllInOneArea(for: captureOptions)
-        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: start == nil && overlay.freezesScreen,
-                                     followUp: context.followUp, startup: startup) { [weak self] desktopHide in
+        runWithTemporaryDesktopCover(
+            hidesDesktopIcons: effective.hidesDesktopIcons, followUp: context.followUp, options: options, choosing: start
+        ) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { startup?.mark(.cancelled); desktopHide?.release(); return context.followUp.finish(nil) }
             overlay.onAnnotate = { [weak self] request in
                 desktopHide?.release()
@@ -460,7 +466,14 @@ final class CaptureCoordinator {
         )
         let effective = effectiveOptions(options)
         let followUp = context.followUp
-        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: true, followUp: followUp) { [weak self] desktopHide in
+        // A window chosen to mark up is kept on its own picture, with its shadow while Settings keep it.
+        let sessionOptions = OverlayController.SessionOptions(
+            windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: false),
+            overrides: sessionOverrides(for: options), includesLiveStudio: isManualScreenshot
+        )
+        runWithTemporaryDesktopCover(
+            hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp, options: sessionOptions, purpose: .annotate
+        ) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { desktopHide?.release(); return }
             overlay.onAnnotate = { [weak self] request in
                 desktopHide?.release()
@@ -468,11 +481,6 @@ final class CaptureCoordinator {
             }
             configureCaptureOverlay()
             overlayRequestID = followUp.requestID
-            // A window chosen to mark up is kept on its own picture, with its shadow while Settings keep it.
-            let sessionOptions = OverlayController.SessionOptions(
-                windowSelectionSnapshots: .init(shadow: effective.windowShadow, showsCursor: false),
-                overrides: sessionOverrides(for: options), includesLiveStudio: isManualScreenshot
-            )
             let launcher = isManualScreenshot ? openLauncherWindowID() : nil
             overlay.begin(mode: .area, purpose: .annotate, options: sessionOptions, includingOwnWindowID: launcher) { [weak self] outcome in
                 desktopHide?.release()
@@ -833,7 +841,6 @@ final class CaptureCoordinator {
     func cancelRequest(_ id: UUID) {
         if let work = preparation, work.followUp.requestID == id {
             preparation = nil
-            overlay.stopStartupPress()
             work.cancel()
         }
         if overlayRequestID == id, handOffAnnotation() { overlay.cancel() }
@@ -1131,8 +1138,9 @@ final class CaptureCoordinator {
         if mode == .windowPicker {
             startOverlay(nil)
         } else {
-            runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: mode == .area && overlay.freezesScreen,
-                                         followUp: followUp, startup: startup, startOverlay)
+            runWithTemporaryDesktopCover(
+                hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp, options: sessionOptions, mode: mode, startOverlay
+            )
         }
     }
 

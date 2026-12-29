@@ -66,8 +66,8 @@ struct OverlayStartupPressTests {
             }
         }
 
-        func begin(purpose: OverlayController.Purpose = .screenshot) {
-            controller.begin(purpose: purpose) { [weak self] outcome, _ in self?.outcomes.append(outcome) }
+        func begin(purpose: OverlayController.Purpose = .screenshot, options: OverlayController.SessionOptions = .init()) {
+            controller.begin(purpose: purpose, options: options) { [weak self] outcome, _ in self?.outcomes.append(outcome) }
         }
 
         @discardableResult
@@ -117,11 +117,13 @@ struct OverlayStartupPressTests {
     func aDragBegunBeforeTheOverlayIsTaken(released: Bool) async throws {
         let session = try Session(begins: false)
         defer { session.controller.cancel() }
-        session.controller.listenForStartupPress()
+        let options = OverlayController.SessionOptions()
+        let cancel = try #require(session.controller.prepareStartupPress(for: options))
         #expect(session.mouse(.leftMouseDown, 10, 10))
         #expect(session.mouse(.leftMouseDragged, 30, 20))
         if released { session.mouse(.leftMouseUp, 50, 40) }
-        session.begin()
+        session.begin(options: options)
+        cancel()
         await session.takeInput()
         if !released {
             #expect(session.isDragging)
@@ -134,15 +136,43 @@ struct OverlayStartupPressTests {
     /// Cancelled before it began, or begun as a session that takes no early press: nothing goes on listening.
     @Test func listeningEndsWhenNoFrozenAreaBegins() throws {
         let cancelled = try Session(begins: false)
-        cancelled.controller.listenForStartupPress()
-        cancelled.controller.stopStartupPress()
+        let cancel = try #require(cancelled.controller.prepareStartupPress(for: .init()))
+        cancel()
+        cancel()
         #expect(cancelled.installed == 1 && cancelled.removed == 1)
         #expect(!cancelled.mouse(.leftMouseDown, 10, 10))
         let live = try Session(freezes: false, begins: false)
         defer { live.controller.cancel() }
-        live.controller.listenForStartupPress()
+        #expect(live.controller.prepareStartupPress(for: .init()) == nil)
         live.begin()
-        #expect(live.installed == 1 && live.removed == 1)
+        #expect(live.installed == 0)
+    }
+
+    @Test func aPreselectedOrWindowCaptureNeverInterceptsTheMouse() throws {
+        let session = try Session(begins: false)
+        var fixed = OverlayController.SessionOptions()
+        fixed.overrides.fixedPixelSize = CGSize(width: 30, height: 20)
+        #expect(session.controller.prepareStartupPress(for: fixed) == nil)
+        #expect(session.controller.prepareStartupPress(for: .init(), choosing: Self.display.frame) == nil)
+        #expect(session.controller.prepareStartupPress(for: .init(), mode: .window) == nil)
+        #expect(session.installed == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [OverlayController.Purpose.text, .screenshot])
+    func anUnrelatedOverlayCannotTakeThePendingDrag(purpose: OverlayController.Purpose) async throws {
+        let session = try Session(begins: false)
+        defer { session.controller.cancel() }
+        let cancel = try #require(session.controller.prepareStartupPress(for: .init()))
+        #expect(session.mouse(.leftMouseDown, 10, 10))
+        #expect(session.mouse(.leftMouseDragged, 30, 20))
+        #expect(session.mouse(.leftMouseUp, 50, 40))
+        session.begin(purpose: purpose)
+        cancel()
+        #expect(session.installed == 2 && session.removed == 1)
+        await session.takeInput()
+        #expect(session.outcomes.isEmpty)
+        #expect(session.controller.isActive)
+        #expect(session.installed == 2 && session.removed == 2)
     }
 
     /// Command used before the overlay had input counts for the rest of the drag, as it does after.
