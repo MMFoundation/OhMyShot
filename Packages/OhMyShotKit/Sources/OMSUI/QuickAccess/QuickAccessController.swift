@@ -877,11 +877,14 @@ public final class QuickAccessController {
 
     private func closeConfirmed(_ candidates: [QuickAccessItem]) {
         guard !candidates.isEmpty else { return }
-        quickLookFocusReturn = nil
         let ids = Set(candidates.map(\.id))
         let closing = items.filter { ids.contains($0.id) }
         let closingIDs = Set(closing.map(\.id))
         items.removeAll { closingIDs.contains($0.id) }
+        // A timeout may close only the neighbors of a card held by Quick Look.
+        if let session = quickLookFocusReturn, quickLookFocusReturnTarget(for: session) == nil {
+            quickLookFocusReturn = nil
+        }
         for item in closing {
             if isTrashing(item.id), let undo = actions.undo, undo.contains(item.id) {
                 var detached = QuickAccessItem(id: item.id, contentRevision: item.contentRevision, kind: item.kind, fileURL: item.fileURL, thumbnail: Self.hiddenThumbnail,
