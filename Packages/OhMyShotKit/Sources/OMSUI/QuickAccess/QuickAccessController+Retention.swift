@@ -222,7 +222,7 @@ extension QuickAccessController {
     /// Brings back the card moved to the Trash last while it waits to go, or else the most recently closed card
     /// whose capture still exists (clearing a saved URL whose file was removed from disk).
     public func restoreRecentlyClosed() {
-        if undoTrash() { return }
+        if restorePendingTrash() { return }
         guard var item = takeRecentlyClosed() else { return }
         if item.savedFile != nil, item.validatedSavedURL == nil {
             item.savedURL = nil
@@ -231,7 +231,7 @@ extension QuickAccessController {
                 setSavedCopies(copies, for: item.id)
             }
         }
-        add(item)
+        place(item, revealing: true)
     }
 
     func takeRecentlyClosed() -> QuickAccessItem? {

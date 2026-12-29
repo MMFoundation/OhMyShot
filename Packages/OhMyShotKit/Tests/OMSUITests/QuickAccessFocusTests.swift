@@ -338,6 +338,30 @@ extension QuickAccessWindowTests.QuickAccessFocusTests {
         }
     }
 
+    @Test func expiringOtherCardsPreservesQuickLookKeyboardReturn() async throws {
+        try await fixture(configure: { actions in
+            actions.preferences = { QuickAccessPreferences(closeAfter: 60) }
+        }) { cards, make in
+            defer { cards.dismissAll() }
+            let kept = try make()
+            cards.add(kept)
+            cards.add(try make())
+            let stack = try #require(cards.stack)
+            let panel = try #require(stack.window as? QuickAccessPanel)
+            try await focusCard(kept.id, in: stack)
+            try #require(cards.beginStackQuickLookFocusReturn(for: kept.id))
+            let preview = keyableWindow()
+            defer { preview.orderOut(nil) }
+            preview.makeKeyAndOrderFront(nil)
+            cards.closeDueCards(at: .greatestFiniteMagnitude)
+            #expect(cards.itemIDs == [kept.id])
+            stack.quickLook.onClose?()
+            try await waitFor { NSApp.keyWindow === panel }
+            #expect(cards.selectedID == kept.id)
+            #expect(panel.firstResponder === stack)
+        }
+    }
+
     @Test func stackQuickLookReturnRestoresFocusAfterHistoryBecomesKey() async throws {
         let copies = CopyRecorder()
         try await withQuickLookFixture(copies: copies) { context in
