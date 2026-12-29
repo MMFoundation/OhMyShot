@@ -40,16 +40,15 @@ public struct QuickAccessItem: Identifiable, Sendable {
 
     package struct SavedFile: Sendable {
         package let url: URL
-        private let stamp: RegularFileStamp?
+        private let stamp: SavedFileStamp?
 
         package init(_ url: URL) {
             self.url = url
-            stamp = RegularFileStamp(url)
+            stamp = SavedFileStamp(url)
         }
 
         package var validatedURL: URL? {
-            guard let stamp, RegularFileStamp(url) == stamp else { return nil }
-            return url
+            stamp?.matches(url) == true ? url : nil
         }
     }
 
