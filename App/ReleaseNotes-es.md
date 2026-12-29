@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+### Tarjetas a tu gusto y guardado más rápido
+
+- **Organiza los botones de Acceso rápido.** En Ajustes › Acceso rápido › Personalizar botones…, coloca las herramientas sobre la vista previa, ajusta su tamaño y contraste y elige qué ocurre al hacer clic en la imagen.
+- **Recupera varias tarjetas.** Usa «Restaurar lo cerrado recientemente» varias veces para recuperar las tarjetas en orden inverso al cierre. Cada vez se reinicia la cuenta atrás del cierre automático de toda la pila.
+- **Guarda y copia en un solo paso.** En Cómo capturar › Marcar, puedes configurar el atajo de copia y el comando Guardar para que hagan ambas cosas. Si el archivo anterior se ha modificado, ha cambiado de ubicación o tiene otro formato, se guarda una copia nueva.
+- **Conserva la escala de las imágenes importadas.** Al copiar, guardar, arrastrar o compartir se respeta la escala de la imagen editada. Añadir una etiqueta en el Finder ya no hace que la tarjeta aparezca como si estuviera sin guardar.
+- **Empieza a arrastrar sin esperar.** Si ocultas los iconos del escritorio al capturar, la selección empieza donde pulsaste, aunque los iconos aún estén desapareciendo.
+- **Consulta las novedades de un vistazo.** Despliega las notas antes de descargar y sigue el progreso en la misma ventana. Tras actualizar, abre Novedades › Historial de versiones para consultar los cambios anteriores sin conexión.
+
 ## [0.14.0] - 2026-12-29
 
 ### Captura más rápido y comparte con confianza

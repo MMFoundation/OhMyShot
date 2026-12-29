@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+### Cartes sur mesure et enregistrement simplifié
+
+- **Disposez les boutons d’Accès rapide.** Dans Réglages › Accès rapide › Personnaliser les boutons…, placez les outils sur l’aperçu de la carte, réglez leur taille et leur contraste et choisissez l’action d’un clic sur l’image.
+- **Rouvrez plusieurs cartes.** Utilisez « Rouvrir les éléments récemment fermés » plusieurs fois pour retrouver les cartes dans l’ordre inverse de leur fermeture. Chaque réouverture relance le compte à rebours de fermeture automatique de toute la pile.
+- **Enregistrez et copiez en une fois.** Dans Mode de capture › Annoter, vous pouvez attribuer ces deux actions au raccourci de copie et à la commande Enregistrer. Si le fichier précédent a été modifié ou déplacé, ou si son format est différent, une nouvelle copie est créée.
+- **Conservez l’échelle des images importées.** La copie, l’enregistrement, le glisser-déposer et le partage respectent l’échelle de l’image modifiée. L’ajout d’une étiquette dans le Finder ne fait plus apparaître la carte comme non enregistrée.
+- **Commencez la sélection sans attendre.** Si vous masquez les icônes du bureau pendant la capture, la sélection commence à l’endroit où vous avez appuyé, même si les icônes sont encore visibles.
+- **Parcourez les nouveautés en un coup d’œil.** Dépliez les notes avant le téléchargement et suivez sa progression dans la même fenêtre. Après la mise à jour, ouvrez Nouveautés › Historique des versions pour consulter les changements précédents hors ligne.
+
 ## [0.14.0] - 2026-12-29
 
 ### Des captures plus rapides et un partage plus sûr

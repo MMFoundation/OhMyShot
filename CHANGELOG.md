@@ -9,6 +9,21 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+### Custom cards and faster saving
+
+- **Arrange Quick Access buttons.** Open Settings › Quick Access › Customize Buttons… to place tools on a card preview, adjust their size and contrast, and choose what clicking the picture does.
+- **Bring back several cards.** Use Restore Recently Closed again to bring back the next older card. Each restore restarts the stack’s auto-close timers.
+- **Save and copy the same edit.** Under Capture Setup › Mark Up, you can set the Copy shortcut and Save to do both. OhMyShot saves a new copy if the previous file has changed, moved or uses a different format.
+- **Keep imported images at the right scale.** Copying, saving, dragging and sharing now use the edited image’s scale consistently. Adding a Finder tag alone no longer makes a saved card look unsaved.
+- **Start dragging right away.** When you hide desktop icons during capture, your selection now starts where you pressed, even if the icons were still disappearing.
+- **Read updates at a glance.** Expand the notes before downloading and follow progress in the same window. After updating, open What’s New › Version History to read older releases offline.
+
+Thanks to [@akaready] for the Quick Access, editor and capture improvements ([#175], [#176], [#177], [#178], [#179]) and [@fzlzjerry] for the image scale and recovery fixes ([#180]).
+
+[Changes in this release][0.14.1 changes]
+
 ## [0.14.0] - 2026-12-29
 
 ### Faster capture and safer sharing
@@ -872,7 +887,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.1
+[0.14.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.0
 [0.14.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.4
@@ -898,6 +915,12 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 [#171]: https://github.com/MMFoundation/OhMyShot/pull/171
 [#172]: https://github.com/MMFoundation/OhMyShot/pull/172
 [#173]: https://github.com/MMFoundation/OhMyShot/pull/173
+[#175]: https://github.com/MMFoundation/OhMyShot/pull/175
+[#176]: https://github.com/MMFoundation/OhMyShot/pull/176
+[#177]: https://github.com/MMFoundation/OhMyShot/pull/177
+[#178]: https://github.com/MMFoundation/OhMyShot/pull/178
+[#179]: https://github.com/MMFoundation/OhMyShot/pull/179
+[#180]: https://github.com/MMFoundation/OhMyShot/pull/180
 [@akaready]: https://github.com/akaready
 [#162]: https://github.com/MMFoundation/OhMyShot/issues/162
 [2e7a1cb]: https://github.com/MMFoundation/OhMyShot/commit/2e7a1cb1876bcee9342870a0c68b6099117a4d29
