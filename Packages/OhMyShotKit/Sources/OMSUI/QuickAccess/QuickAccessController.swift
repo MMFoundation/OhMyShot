@@ -287,6 +287,9 @@ public final class QuickAccessController {
     private var failures: [UUID: ExportFailure] = [:]
     var items: [QuickAccessItem] = []
     private var displayOrder: [UUID] = []
+    /// Cards Restore Recently Closed brought back, which stack past `maximumCards` as far as the display has room.
+    var revealed: Set<UUID> = []
+    private var cardLimit: Int { revealed.isDisjoint(with: itemIDs) ? maximumCards : max(maximumCards, items.count) }
     private var fittingCardCount = Int.max
     var availableStackHeight: (CGRect) -> CGFloat = QuickAccessPlacement.tallestStack(visible:)
     var stackPointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
@@ -391,7 +394,7 @@ public final class QuickAccessController {
 
     private var visibleItemIDs: Set<UUID> {
         let ordered = displayItems
-        let count = min(ordered.count, max(1, min(maximumCards, fittingCardCount)))
+        let count = min(ordered.count, max(1, min(cardLimit, fittingCardCount)))
         return Set(ordered.suffix(count).map(\.id))
     }
 
@@ -444,6 +447,12 @@ public final class QuickAccessController {
 
     /// Shows a card for `item`, or brings an existing card for it back to the bottom of the stack.
     public func add(_ item: QuickAccessItem) {
+        place(item, revealing: false)
+    }
+
+    /// `revealing`: the card takes its place among the others by when it was captured, older ones above, and every
+    /// countdown starts over, so the stack stays while more are brought back.
+    func place(_ item: QuickAccessItem, revealing: Bool) {
         if firstCaptureHint?.captureID != item.id { dismissFirstCaptureHint() }
         // Restoring a live capture from History only brings it to the front.
         // Keep its chosen write unless the input or saved-copy state changed.
@@ -452,7 +461,8 @@ public final class QuickAccessController {
         if takePendingTrash(item.id) != nil {
             stack?.setTrashing(false, for: item.id)
         }
-        insertIntoStack(item)
+        insert(item, byDate: revealing)
+        if revealing { revealed.insert(item.id) }
         detachedTrash[item.id] = nil
         actions.undo?.finishCard(item.id)
         if isTuckedAtEdge { untuckFromEdge(animated: false) }
@@ -465,6 +475,11 @@ public final class QuickAccessController {
             windowLease = ActiveResources.shared.acquire(.window)
         }
         restartCountdown(for: item)
+        if revealing {
+            for other in liveItems where other.id != item.id && schedule.isCounting(other.id) && schedule.holds(on: other.id).isEmpty {
+                restartCountdown(for: other)
+            }
+        }
         updateCountdowns()
         scheduleEdgeTuckIfEligible(delay: edgeHideInitialDelay)
     }
@@ -517,11 +532,21 @@ public final class QuickAccessController {
     }
 
     func insertIntoStack(_ item: QuickAccessItem) {
+        insert(item, byDate: false)
+    }
+
+    private func insert(_ item: QuickAccessItem, byDate: Bool) {
         let item = restoreSavedCopies(for: item)
         items.removeAll { $0.id == item.id }
         recentlyClosed.removeAll { $0.item.id == item.id }
-        items.append(item)
+        let newer = byDate ? items.firstIndex { $0.createdAt > item.createdAt } : nil
         moveToEndOfDisplayOrder(item.id)
+        if let newer {
+            let newerIDs = Set(items.filter { $0.createdAt > item.createdAt }.map(\.id))
+            displayOrder.removeLast()
+            displayOrder.insert(item.id, at: displayOrder.firstIndex(where: newerIDs.contains) ?? displayOrder.endIndex)
+        }
+        items.insert(item, at: newer ?? items.endIndex)
     }
 
     @discardableResult
@@ -1033,6 +1058,7 @@ public final class QuickAccessController {
         if firstCaptureHint?.captureID == item.id { dismissFirstCaptureHint() }
         activeActions[item.id] = nil
         failures[item.id] = nil
+        revealed.remove(item.id)
         recentlyClosed.append((item, evicted))
         if recentlyClosed.count > 20 {
             let oldest = recentlyClosed.removeFirst()
@@ -1193,7 +1219,7 @@ public final class QuickAccessController {
 
     func fitStack(to height: CGFloat, size: QuickAccessSize) {
         let ordered = displayItems
-        var count = min(ordered.count, max(1, maximumCards))
+        var count = min(ordered.count, max(1, cardLimit))
         while count > 1, CardStackView.height(for: Array(ordered.suffix(count)), size: size) - CardStackView.margin * 2 > height {
             count -= 1
         }
@@ -1229,7 +1255,7 @@ public final class QuickAccessController {
     }
 
     /// The display the pointer is on.
-    private static func pointerDisplayID() -> CGDirectDisplayID? {
+    static func pointerDisplayID() -> CGDirectDisplayID? {
         let pointer = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }?.displayID
     }
@@ -1838,6 +1864,8 @@ public final class QuickAccessController {
     }
 
     func closeDueCards(at now: TimeInterval) {
+        // Cards due together leave together.
+        var closing: [QuickAccessItem] = []
         for id in schedule.takeDue(at: now) {
             countdownVisuals[id] = nil
             guard let item = item(id) else { continue }
@@ -1877,7 +1905,14 @@ public final class QuickAccessController {
                 schedule.keepOpen(id)
                 continue
             }
-            dismissAfterAction(id)
+            if !isTrashing(id), !hasPendingSave(id) { closing.append(item) }
+        }
+        if !closing.isEmpty {
+            let ids = Set(closing.map(\.id))
+            items.removeAll { ids.contains($0.id) }
+            for item in closing { close(item) }
+            refresh()
+            syncPreviewAfterChange()
         }
         scheduleCloser()
     }

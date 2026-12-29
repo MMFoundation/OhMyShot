@@ -453,7 +453,7 @@ struct QuickAccessRetentionTests {
             cards.remove(second.id)
             cards.dismissAll()
             #expect(cards.heldCaptureIDs(for: .never).isEmpty)
-            #expect(!cards.canRestoreRecentlyClosed)
+            #expect(cards.takeRecentlyClosed() == nil)
             #expect(!FileManager.default.fileExists(atPath: first.fileURL.path))
             #expect(FileManager.default.fileExists(atPath: second.fileURL.path))
         }
@@ -575,7 +575,6 @@ struct QuickAccessRetentionTests {
                                     kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
             #expect(new.id != entry.id)
             #expect(store.fileURL(for: new) == first.fileURL)
-            #expect(!cards.canRestoreRecentlyClosed)
             #expect(cards.takeRecentlyClosed() == nil)
             #expect(released == [entry.id])
             #expect(store.item(id: new.id) != nil)

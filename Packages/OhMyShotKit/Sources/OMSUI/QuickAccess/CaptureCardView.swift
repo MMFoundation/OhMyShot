@@ -711,20 +711,22 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         return changes
     }
 
-    /// The card slides in from the screen edge with a short ease-out, or simply appears with Reduce
-    /// Motion on.
+    /// The card slides in from past the screen edge, quickly at first and settling softly, or simply appears with
+    /// Reduce Motion on.
     func slideIn(fromLeft: Bool = true) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return }
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
-        slide.fromValue = fromLeft ? -36 : 36
+        let distance = bounds.width + CardStackView.margin
+        slide.fromValue = fromLeft ? -distance : distance
         slide.toValue = 0
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
+        fade.duration = Theme.Motion.cardIn / 3
         let group = CAAnimationGroup()
         group.animations = [slide, fade]
-        group.duration = Theme.Motion.slide
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.duration = Theme.Motion.cardIn
+        group.timingFunction = Theme.Motion.settle
         layer.add(group, forKey: "slideIn")
     }
 

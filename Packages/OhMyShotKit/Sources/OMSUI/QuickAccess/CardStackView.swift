@@ -140,7 +140,8 @@ final class CardStackView: NSView, NSPopoverDelegate {
     ) {
         generation += 1
         let generation = generation
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !animatesLayout ? 0 : Theme.Motion.slide
+        let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && animatesLayout
+        let duration = animates ? Theme.Motion.cardIn : 0
         oldestVisibleItemID = items.first?.id
         let wasFolded = Set(overflowItems.map(\.id))
         let folding = Set(overflow.map(\.id))
@@ -180,23 +181,27 @@ final class CardStackView: NSView, NSPopoverDelegate {
         }
 
         let tossed = startFlights(for: leaving, folding: folding, animated: duration > 0)
-        let departure: CGFloat = corner.slidesFromLeft ? -40 : 40
+        let distance = size.cardWidth + Self.margin
+        let departure = corner.slidesFromLeft ? -distance : distance
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.timingFunction = Theme.Motion.settle
             for (card, frame) in staying {
                 card.animator().frame = frame
             }
             for card in unfolding {
                 card.animator().alphaValue = 1
             }
-            for card in leaving where !tossed.contains(card) {
-                card.animator().alphaValue = 0
-                if !tucking.contains(card) {
-                    card.animator().setFrameOrigin(CGPoint(x: card.frame.minX + departure, y: card.frame.minY))
-                }
-            }
+            for card in tucking where !tossed.contains(card) { card.animator().alphaValue = 0 }
             if let oldest = items.first.flatMap({ frames[$0.id] }) { positionOverflowHandle(above: oldest) }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animates ? Theme.Motion.cardOut : 0
+            context.timingFunction = Theme.Motion.leave
+            for card in leaving where !tossed.contains(card) && !tucking.contains(card) {
+                card.animator().alphaValue = 0
+                card.animator().setFrameOrigin(CGPoint(x: card.frame.minX + departure, y: card.frame.minY))
+            }
         }
         if overflowPickerIsPresented { overflowPopover?.positioningRect = overflowPickerAnchor }
         let deadline = max(flightDeadline, ContinuousClock.now + .seconds(duration))

@@ -46,7 +46,13 @@ extension QuickAccessController {
     }
 
     public var canRestoreRecentlyClosed: Bool {
-        !trashing.isEmpty || recentlyClosed.reversed().contains { canRestore($0.item) }
+        !trashing.isEmpty || recentlyClosed.reversed().contains { canRestore($0.item) } || newestHidden != nil
+    }
+
+    /// The newest capture in Capture History that neither has a card nor had one lately.
+    private var newestHidden: HistoryItem? {
+        let known = itemIDs.union(recentlyClosed.map(\.item.id)).union(actions.undo?.pendingIDs ?? [])
+        return history?.items().first { !known.contains($0.id) }
     }
 
     /// Alias matching settings/menu queries for whether a live recently-closed card can be restored.
@@ -62,14 +68,18 @@ extension QuickAccessController {
     /// History may have finished loading before the file was replaced. Check its record before showing
     /// anything, and register a new card before decoding so a subsequent edit supersedes that decoding.
     public func restore(_ entry: HistoryItem, on displayID: CGDirectDisplayID) {
+        restore(entry, on: displayID, revealing: false)
+    }
+
+    private func restore(_ entry: HistoryItem, on displayID: CGDirectDisplayID, revealing: Bool) {
         guard let history else { return }
         let url = history.fileURL(for: entry)
         guard let current = history.item(forFileAt: url), current.id == entry.id else { return }
         pruneSavedCopiesIfNeeded()
         if let card = visibleOrRecentlyClosedItem(entry.id) {
-            add(card)
+            place(card, revealing: revealing)
         } else {
-            add(QuickAccessItem(current, fileURL: url, thumbnail: Self.hiddenThumbnail, displayID: displayID))
+            place(QuickAccessItem(current, fileURL: url, thumbnail: Self.hiddenThumbnail, displayID: displayID), revealing: revealing)
             pictureChanged(current, savedCopyIsStale: false) {
                 await HistoryStore.cardThumbnail(of: url, maxPixels: QuickAccessItem.thumbnailPixels)
             }
@@ -219,10 +229,15 @@ extension QuickAccessController {
         }
     }
 
-    /// Brings back the card moved to the Trash last while it waits to go, or else the most recently closed card
-    /// whose capture still exists (clearing a saved URL whose file was removed from disk).
+    /// Brings back the card moved to the Trash last while it waits to go, or else the newest capture without a card
+    /// (clearing a saved URL whose file was removed from disk): each call shows one more, further back.
     public func restoreRecentlyClosed() {
         if undoTrash() { return }
+        let closed = recentlyClosed.filter { canRestore($0.item) }.map(\.item.createdAt).max()
+        if let entry = newestHidden, closed.map({ entry.createdAt > $0 }) ?? true {
+            restore(entry, on: Self.pointerDisplayID() ?? 0, revealing: true)
+            return
+        }
         guard var item = takeRecentlyClosed() else { return }
         if item.savedFile != nil, item.validatedSavedURL == nil {
             item.savedURL = nil
@@ -231,16 +246,18 @@ extension QuickAccessController {
                 setSavedCopies(copies, for: item.id)
             }
         }
-        add(item)
+        place(item, revealing: true)
     }
 
+    /// The newest capture among the closed cards whose captures still exist.
     func takeRecentlyClosed() -> QuickAccessItem? {
-        while let entry = recentlyClosed.popLast() {
-            if canRestore(entry.item) {
-                return entry.item
-            }
-            if entry.evicted { actions.closed(entry.item) }
-        }
-        return nil
+        let gone = recentlyClosed.filter { !canRestore($0.item) }
+        let goneIDs = Set(gone.map(\.item.id))
+        recentlyClosed.removeAll { goneIDs.contains($0.item.id) }
+        for entry in gone where entry.evicted { actions.closed(entry.item) }
+        guard let newest = recentlyClosed.indices.reversed().max(by: {
+            recentlyClosed[$0].item.createdAt < recentlyClosed[$1].item.createdAt
+        }) else { return nil }
+        return recentlyClosed.remove(at: newest).item
     }
 }
