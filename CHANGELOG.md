@@ -9,6 +9,19 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+### Faster capture and safer sharing
+
+- **Start from the menu bar.** The default layout puts eight capture cards above two columns of tools. Click a command to run it. Use the button beside it to change its shortcut. Compact List is still available.
+- **Recover a failed copy.** If copying fails with History and Quick Access off, a quiet notice lets you choose Copy Again or Save As… when no other copy is available. OhMyShot keeps the image in memory and preserves newer clipboard contents. Copy Without History skips recovery.
+- **Check every redaction.** A suggestion stays visible until your masks cover the entire visible part of the detected area. Export Image creates a finished picture. Save Project keeps the editable marks.
+- **Choose what gets uploaded.** Practice screenshots and interrupted recordings skip automatic upload. If you change the destination while a capture is preparing, you can review it and choose Upload again.
+- **Stop at the right moment.** Recording and Instant Replay respect Stop, Save and microphone mute even when samples arrive late. Saving a replay on multiple displays uses the same cutoff for every clip.
+- **Keep your place.** Live Translate stays paused when you change its source. In Studio, splitting a clip inside a crossfade keeps the cut at the playhead.
+
+[Changes in this release][0.14.0 changes]
+
 ## [0.13.4] - 2026-12-28
 
 ### Easier settings and a smoother update
@@ -859,7 +872,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.0
+[0.14.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.4
 [0.13.4 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.13.3

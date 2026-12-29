@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+### Des captures plus rapides et un partage plus sûr
+
+- **Lancez une capture depuis la barre des menus.** Par défaut, huit cartes de capture surmontent deux colonnes d’outils. Cliquez sur une commande pour l’exécuter ou sur le bouton de raccourci pour changer les touches. La liste compacte reste disponible.
+- **Retrouvez une capture si la copie échoue.** Lorsque l’historique et l’accès rapide sont désactivés, un avis discret propose « Copier à nouveau » et « Enregistrer sous… ». L’image reste en mémoire et le contenu plus récent du presse-papiers est préservé. « Copier sans historique » ne conserve aucune copie de secours.
+- **Vérifiez le masquage.** La suggestion reste visible tant que les masques ne couvrent pas toute la zone détectée. « Exporter l’image » crée l’image finale. « Enregistrer le projet » conserve les annotations modifiables.
+- **Choisissez ce que vous partagez.** Les captures d’essai et les enregistrements interrompus ne sont pas téléversés automatiquement. Si vous changez de destination pendant la préparation d’une capture, vous pouvez la vérifier puis choisir à nouveau « Téléverser ».
+- **Arrêtez l’enregistrement au bon moment.** Les images et les sons reçus en retard respectent le moment où vous avez arrêté l’enregistrement, sauvegardé le replay ou coupé le micro. Si vous enregistrez un replay instantané sur plusieurs écrans, tous les clips se terminent au même instant.
+- **Gardez vos repères.** La traduction en direct reste en pause quand vous changez de source. Dans Studio, vous pouvez scinder un clip pendant un fondu enchaîné à l’emplacement de la tête de lecture.
+
 ## [0.13.4] - 2026-12-28
 
 ### Des réglages plus faciles à trouver et des mises à jour plus simples

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+### Captura más rápido y comparte con confianza
+
+- **Accede desde la barra de menús.** El diseño predeterminado muestra ocho tarjetas de captura y, debajo, dos columnas de herramientas. Haz clic en un comando para ejecutarlo o en su botón de atajo para cambiar las teclas. También puedes usar «Lista compacta».
+- **Recupera una captura si falla la copia.** Si has desactivado el historial y el acceso rápido, un aviso discreto te permite elegir «Volver a copiar» o «Guardar como…». La imagen se conserva en memoria y el contenido más reciente del portapapeles queda intacto. «Copiar sin historial» omite esta recuperación.
+- **Comprueba qué falta por ocultar.** La sugerencia sigue visible hasta que las máscaras cubren toda la zona detectada. «Exportar imagen» crea la imagen final. «Guardar proyecto» conserva las anotaciones editables.
+- **Elige qué subir.** Las capturas de práctica y las grabaciones interrumpidas quedan fuera de las subidas automáticas. Si cambias el destino mientras se prepara una captura, puedes revisarla y volver a elegir «Subir».
+- **Detén la grabación en el momento preciso.** Aunque el vídeo o el audio lleguen con retraso, se respeta el momento en que detuviste la grabación, guardaste la repetición o silenciaste el micrófono. Al guardar una repetición instantánea en varias pantallas, todos los clips terminan al mismo tiempo.
+- **Mantén el punto de edición.** La traducción en vivo sigue en pausa al cambiar de fuente. En Studio, al dividir un clip durante un fundido encadenado, el corte se hace en la posición del cabezal de reproducción.
+
 ## [0.13.4] - 2026-12-28
 
 ### Ajustes más fáciles de encontrar y actualizaciones más sencillas
