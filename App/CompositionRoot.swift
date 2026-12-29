@@ -964,8 +964,7 @@ final class CompositionRoot {
             quickAccess.markSaved(entry.id, at: saved, isCurrent: input.isCurrent(in: history))
             guard replaces else { return saved }
             // The editor stays open when the clipboard didn't take the picture, or the capture changed meanwhile.
-            guard input.isCurrent(in: history),
-                  await files.copyToClipboard(fileAt: history.fileURL(for: entry), expectedID: entry.id) else { return nil }
+            guard input.isCurrent(in: history), await files.copyEditorRender(fileAt: file, entry: entry) else { return nil }
             return saved
         }
         annotations.saveAs = { [weak self] file, entry, scale in

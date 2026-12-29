@@ -225,8 +225,23 @@ struct ScreenshotFilesChecks {
         precondition(again.url?.path == first.path && replaced == edited)
         let unchanged = try names()
         precondition(unchanged == count)
-        let copied = await files.copyToClipboard(fileAt: store.fileURL(for: marked), expectedID: marked.id)
+
+        // History still has the bare picture while the editor's own render has the redaction: only the render goes out.
+        let bare = try store.replaceImage(of: marked, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([1]))
+        let folder = ExportedFiles.standardFolder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let render = folder.appending(path: "Rendered.png")
+        try edited.write(to: render)
+        let redacted = await files.saveScreenshot(fileAt: render, entry: bare, asks: false, editorRender: true, replacesSavedCopy: true)
+        let saved = try Data(contentsOf: first)
+        let copied = await files.copyEditorRender(fileAt: render, entry: bare)
+        precondition(redacted.url?.path == first.path && saved == edited && png != edited)
         precondition(copied && files.pasteboard.data(forType: .png) == edited)
+        // Edited again since: nothing is copied.
+        try store.replaceImage(of: bare, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([2]))
+        let stale = await files.copyEditorRender(fileAt: render, entry: bare)
+        precondition(!stale)
 
         // Off, as it is by default, Save makes a new copy; that one is then the copy to write over.
         let current = store.item(id: entry.id)!

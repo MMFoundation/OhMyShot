@@ -790,6 +790,21 @@ final class ScreenshotFiles {
         )
     }
 
+    /// Copies the very file the editor saved. A protected render can differ from the picture in History, which may lack
+    /// its redactions, so that one is never read here.
+    func copyEditorRender(fileAt url: URL, entry: HistoryItem) async -> Bool {
+        let changeCount = pasteboard.changeCount
+        guard let loaded = await Self.load(url) else {
+            copyFailed?()
+            return false
+        }
+        return await copy(
+            Picture(loaded.image), png: url.pathExtension.lowercased() == "png" ? loaded.data : nil,
+            name: (entry.fileName as NSString).deletingPathExtension, scale: entry.pixelsPerPoint, source: entry,
+            profile: captureProfile(entry) ?? defaultProfile, ifUnchangedSince: changeCount
+        )
+    }
+
     var convertClipboardPicture = PictureExport.clipboardPicture
     var encodeClipboardPNG: @MainActor (CGImage, Double?) async throws -> Data = { image, scale in
         try await ImageExporter.encode(image, as: .png, pixelsPerPoint: scale)
