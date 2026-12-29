@@ -153,9 +153,11 @@ final class AnnotationCoordinator {
     private func showEditor(for entry: HistoryItem, file: HistoryImageBatch, source loaded: AnnotationCaptureSource, scale: CGFloat) {
         let id = entry.id
         let source = EditorFile(file)
+        let knownScale = entry.pixelsPerPoint ?? loaded.sourcePixelsPerPoint
         let editor = AnnotationEditorWindowController(
             image: loaded.image,
-            scale: loaded.document?.scale ?? entry.pixelsPerPoint.map { CGFloat($0) } ?? scale,
+            scale: loaded.document?.scale ?? knownScale.map { CGFloat($0) } ?? scale,
+            usesFallbackScale: knownScale == nil,
             document: loaded.document,
             title: (entry.fileName as NSString).deletingPathExtension,
             fileURL: history.fileURL(for: entry),
@@ -165,7 +167,8 @@ final class AnnotationCoordinator {
                     guard let self, let entry = self.history.item(id: id) else { return nil }
                     return await self.saveCopy?(entry, file, nil)
                 },
-                coordinator: self, name: (entry.fileName as NSString).deletingPathExtension, scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint },
+                coordinator: self, name: (entry.fileName as NSString).deletingPathExtension,
+                scale: { [weak self] in self?.history.item(id: id)?.pixelsPerPoint ?? knownScale },
                 entry: { [weak self] in self?.history.item(id: id) }, uploadID: { id }, historyFile: source
             )
         )

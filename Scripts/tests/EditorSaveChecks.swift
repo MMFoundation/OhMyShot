@@ -24,7 +24,7 @@ extension ScreenshotFilesChecks {
         let shown = await app.annotations.annotateAndWait(entry, scale: 1)
         precondition(shown)
         let editor = app.annotations.openEditors.first!
-        defer { editor.window?.close() }
+        defer { for open in app.annotations.openEditors { open.window?.close() } }
         let tools = editor.session.toolPreferences
         let prior = (tools.replacesSavedCopy, tools.closesAfterCopyOrSave)
         defer { (tools.replacesSavedCopy, tools.closesAfterCopyOrSave) = prior }
@@ -50,6 +50,9 @@ extension ScreenshotFilesChecks {
         tools.closesAfterCopyOrSave = false
         let image = NSBitmapImageRep(data: png)!.cgImage!
         try await checkImportedScale(app, image: image, root: root)
+        try await checkEditedImportScale(app, image: image, root: root, dpiScale: nil)
+        try await checkEditedImportScale(app, image: image, root: root, dpiScale: 2)
+        try await checkLegacyRender(app, image: image, root: root)
         try await checkRecoveredProfile(app, image: image, root: root)
         print("Command-C and Command-S updated one export and the private clipboard through the editor window.")
     }
@@ -74,6 +77,58 @@ extension ScreenshotFilesChecks {
         precondition(ordinaryCopy)
         try checkDimensions(app.files.pasteboard.data(forType: .png), width: width, height: height)
         print("Imported 2x image saved and copied at \(width)×\(height).")
+    }
+
+    private static func checkEditedImportScale(
+        _ app: CompositionRoot, image: CGImage, root: URL, dpiScale: Double?
+    ) async throws {
+        let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let file = root.appending(path: "\(UUID()).png")
+        try ImageExporter.encoded(image, as: .png, pixelsPerPoint: dpiScale).write(to: file)
+        let entry = try await app.history.add(copyOf: file)
+        app.settings.exportDirectory = directory
+        app.settings.savesRetinaAtOneX = true
+        defer { app.settings.savesRetinaAtOneX = false }
+        let existing = Set(app.annotations.openEditors.map(ObjectIdentifier.init))
+        let opened = await app.annotations.annotateAndWait(entry, scale: dpiScale == nil ? 2 : 1)
+        precondition(opened)
+        let editor = app.annotations.openEditors.first { !existing.contains(ObjectIdentifier($0)) }!
+        defer { editor.window?.orderOut(nil) }
+        try await exerciseKey("s", width: 80, editor: editor)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        precondition(files.count == 1)
+        let expected = dpiScale == nil ? (80, 50) : (40, 25)
+        try checkDimensions(Data(contentsOf: files[0]), width: expected.0, height: expected.1)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: expected.0, height: expected.1)
+        let source = app.history.fileURL(for: entry)
+        let copied = await app.files.copyToClipboard(fileAt: source, expectedID: entry.id)
+        precondition(copied)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: expected.0, height: expected.1)
+        print("Edited import respected source resolution at \(expected.0)×\(expected.1).")
+    }
+
+    /// Before scale provenance was tracked, an old marked PNG could carry the monitor DPI
+    /// even though the retained original did not. It can be copied without reopening an editor.
+    private static func checkLegacyRender(_ app: CompositionRoot, image: CGImage, root: URL) async throws {
+        let source = root.appending(path: "Legacy.png")
+        try ImageExporter.encoded(image, as: .png).write(to: source)
+        let entry = try await app.history.add(copyOf: source)
+        let generated = try ImageExporter.encoded(image, as: .png, pixelsPerPoint: 2)
+        let marked = try app.history.replaceImage(of: entry, with: generated, pixelWidth: image.width, pixelHeight: image.height,
+                                                 annotations: Data([1]))
+        app.settings.savesRetinaAtOneX = true
+        defer { app.settings.savesRetinaAtOneX = false }
+        let file = app.history.fileURL(for: marked)
+        let saved = await app.files.saveScreenshot(fileAt: file, entry: marked, asks: false, replacesSavedCopy: true).url!
+        let copied = await app.files.copyToClipboard(fileAt: file, expectedID: marked.id)
+        precondition(copied)
+        try checkDimensions(Data(contentsOf: saved), width: image.width, height: image.height)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: image.width, height: image.height)
+        let intent = app.files.editorCopyIntent(for: marked)
+        let combined = await app.files.copyEditorRender(fileAt: file, entry: marked, stamp: RegularFileStamp(file), intent: intent)
+        precondition(combined)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: image.width, height: image.height)
+        print("An old display-derived DPI did not shrink the edited import.")
     }
 
     private static func checkRecoveredProfile(_ app: CompositionRoot, image: CGImage, root: URL) async throws {

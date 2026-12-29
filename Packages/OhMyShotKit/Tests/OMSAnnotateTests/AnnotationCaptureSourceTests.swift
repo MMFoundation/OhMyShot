@@ -142,6 +142,23 @@ struct AnnotationCaptureSourceTests {
         #expect(!loaded.requiresFlattenedCopy && loaded.document == document)
     }
 
+    /// An old render can have a DPI guessed from a different screen. Only the original
+    /// supplies a real image scale when reopening editable marks.
+    @Test(arguments: [nil, 2.0] as [Double?])
+    func reopeningUsesTheOriginalResolution(scale: Double?) async throws {
+        let fixture = try Fixture()
+        let history = fixture.history
+        defer { try? FileManager.default.removeItem(at: history.directory) }
+        let picture = makeBase()
+        let original = try ImageExporter.encoded(picture, as: .png, pixelsPerPoint: scale)
+        let rendition = try ImageExporter.encoded(picture, as: .png, pixelsPerPoint: 3)
+        try original.write(to: history.originalURL(for: fixture.item))
+        try rendition.write(to: history.fileURL(for: fixture.item))
+        let loaded = try #require(await AnnotationCaptureSource.load(fixture.item, from: history))
+        #expect(loaded.document == fixture.document)
+        #expect(loaded.sourcePixelsPerPoint == scale)
+    }
+
     @Test func aValidPairKeepsItsOriginalAndEditableMarks() async throws {
         let fixture = try Fixture(), history = fixture.history, item = fixture.item
         defer { try? FileManager.default.removeItem(at: history.directory) }

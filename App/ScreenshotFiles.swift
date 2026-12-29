@@ -489,11 +489,27 @@ final class ScreenshotFiles {
         catch is CancellationError { return .cancelled }
         catch { return Self.logged(.failed(.converting(error)), "Saving") }
         let output = prepared?.output ?? overrideOutput ?? output
-        let request = ScreenshotWrite(source: source, entry: entry, selection: selection, output: output, scale: scale)
+        let exportScale = await outputScale(scale, for: entry, output: output)
+        let request = ScreenshotWrite(source: source, entry: entry, selection: selection, output: output, scale: exportScale)
         if replacesSavedCopy, prepared == nil, let outcome = await replaceLastCopy(request, asks: asks) {
             return outcome
         }
         return await saveNewCopy(request, asks: asks, prepared: prepared)
+    }
+
+    /// Older editor renders could carry a guessed display DPI. For an edited import
+    /// with no recorded scale, trust the rendition's DPI only when the original had one.
+    private func outputScale(_ scale: Double?, for entry: HistoryItem?, output: ScreenshotOutput) async -> Double? {
+        guard scale == nil, output.retinaAtOneX, let entry, entry.sourcePath != nil else { return scale }
+        return await Self.legacyScaleOverride(for: entry, in: history)
+    }
+
+    @concurrent private static func legacyScaleOverride(for entry: HistoryItem, in history: HistoryStore) async -> Double? {
+        guard history.hasOriginal(entry) else { return nil }
+        let original = history.originalURL(for: entry)
+        guard let source = CGImageSourceCreateWithURL(original as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              ImageLoader.pixelsPerPoint(of: source) != nil else { return 1 }
+        return nil
     }
 
     private struct ScreenshotWrite {
@@ -833,9 +849,10 @@ final class ScreenshotFiles {
             return false
         }
         let png = url.pathExtension.lowercased() == "png" ? loaded.data : nil
+        let scale = await outputScale(entry?.pixelsPerPoint, for: entry, output: profile.output)
         return await copy(
             Picture(loaded.image), png: png, name: url.deletingPathExtension().lastPathComponent,
-            scale: entry?.pixelsPerPoint ?? loaded.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
+            scale: scale ?? loaded.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
         )
     }
 
@@ -863,6 +880,7 @@ final class ScreenshotFiles {
     func copyEditorRender(
         fileAt url: URL, entry: HistoryItem, stamp: RegularFileStamp?, intent: EditorCopyIntent
     ) async -> Bool {
+        let scale = await outputScale(entry.pixelsPerPoint, for: entry, output: intent.profile.output)
         guard let stamp, RegularFileStamp(url) == stamp, pasteboard.changeCount == intent.changeCount,
               let loaded = await Self.load(url), RegularFileStamp(url) == stamp else {
             copyFailed?()
@@ -871,7 +889,7 @@ final class ScreenshotFiles {
         return await copy(
             Picture(loaded.image), png: url.pathExtension.lowercased() == "png" ? loaded.data : nil,
             name: (entry.fileName as NSString).deletingPathExtension,
-            scale: entry.pixelsPerPoint ?? loaded.pixelsPerPoint, source: entry,
+            scale: scale ?? loaded.pixelsPerPoint, source: entry,
             profile: intent.profile, ifUnchangedSince: intent.changeCount
         )
     }

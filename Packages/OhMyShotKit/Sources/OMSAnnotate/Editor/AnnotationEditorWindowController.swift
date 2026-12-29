@@ -97,6 +97,8 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     private let actions: Actions
     private var fileURL: URL?
     private var fileStamp: RegularFileStamp?
+    /// A display scale used for window sizing is not evidence of the imported picture's DPI.
+    private var usesFallbackScale = false
     var handoffFolder: URL = ExportedFiles.standardFolder
     private var previewDocument: AnnotationDocument?
     private var pendingKeep: Task<Void, Never>?
@@ -128,9 +130,13 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
     ///   - fileURL: the capture's file, which holds the marked-up picture once edits are kept. Nil for a capture in no file
     ///     yet (History couldn't take it): the picture and its marks start unkept, so nothing that needs the file goes
     ///     without them, and closing asks before they are lost, until `keep` gives a file.
-    public convenience init(image: CGImage, scale: CGFloat, document: AnnotationDocument?, title: String, fileURL: URL?, actions: Actions) {
+    public convenience init(
+        image: CGImage, scale: CGFloat, usesFallbackScale: Bool = false, document: AnnotationDocument?,
+        title: String, fileURL: URL?, actions: Actions
+    ) {
         let session = AnnotationSession(image: image, scale: scale, document: document, isKept: fileURL != nil)
         self.init(session: session, title: title, fileURL: fileURL, actions: actions)
+        self.usesFallbackScale = usesFallbackScale
     }
 
     init(session editingSession: AnnotationSession, title: String, fileURL: URL?, actions: Actions) {
@@ -1091,15 +1097,19 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
         }
     }
 
+    private func exportScale(_ document: AnnotationDocument) -> Double? {
+        usesFallbackScale ? nil : Double(document.scale)
+    }
+
     private func renderNow(_ document: AnnotationDocument) -> RenderedCapture? {
         guard let image = AnnotationRenderer.flatten(document, base: session.base),
-              let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: Double(document.scale)) else { return nil }
+              let png = try? ImageExporter.encoded(image, as: .png, pixelsPerPoint: exportScale(document)) else { return nil }
         return RenderedCapture(document: document, image: image, png: png)
     }
 
     private func render(_ document: AnnotationDocument) async -> RenderedCapture? {
         guard let image = await AnnotationRenderer.render(document, base: session.base),
-              let png = try? await ImageExporter.encode(image, as: .png, pixelsPerPoint: Double(document.scale)) else { return nil }
+              let png = try? await ImageExporter.encode(image, as: .png, pixelsPerPoint: exportScale(document)) else { return nil }
         return RenderedCapture(document: document, image: image, png: png)
     }
 
