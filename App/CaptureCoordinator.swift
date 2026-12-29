@@ -138,11 +138,12 @@ final class CaptureCoordinator {
     }
 
     private func runWithTemporaryDesktopCover(
-        hidesDesktopIcons: Bool, followUp: CaptureFollowUp, startup: HotkeyLatencyProbe? = nil,
+        hidesDesktopIcons: Bool, startsFrozenArea: Bool, followUp: CaptureFollowUp, startup: HotkeyLatencyProbe? = nil,
         _ action: @escaping (TemporaryDesktopHide?) -> Void
     ) {
         guard preparation == nil else { startup?.mark(.cancelled); return followUp.finish(nil) }
         guard hidesDesktopIcons, let cover = desktopIcons else { return action(nil) }
+        if startsFrozenArea { overlay.listenForStartupPress() }
         let hide = TemporaryDesktopHide(cover)
         let work = CaptureWork(followUp, desktopHide: hide)
         work.startup = startup
@@ -363,7 +364,8 @@ final class CaptureCoordinator {
             overrides: sessionOverrides(for: captureOptions), startup: startup, includesLiveStudio: context.followUp.isManualScreenshot
         )
         let start = area ?? rememberedAllInOneArea(for: captureOptions)
-        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: context.followUp, startup: startup) { [weak self] desktopHide in
+        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: start == nil && overlay.freezesScreen,
+                                     followUp: context.followUp, startup: startup) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { startup?.mark(.cancelled); desktopHide?.release(); return context.followUp.finish(nil) }
             overlay.onAnnotate = { [weak self] request in
                 desktopHide?.release()
@@ -458,7 +460,7 @@ final class CaptureCoordinator {
         )
         let effective = effectiveOptions(options)
         let followUp = context.followUp
-        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp) { [weak self] desktopHide in
+        runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: true, followUp: followUp) { [weak self] desktopHide in
             guard let self, !overlay.isActive else { desktopHide?.release(); return }
             overlay.onAnnotate = { [weak self] request in
                 desktopHide?.release()
@@ -831,6 +833,7 @@ final class CaptureCoordinator {
     func cancelRequest(_ id: UUID) {
         if let work = preparation, work.followUp.requestID == id {
             preparation = nil
+            overlay.stopStartupPress()
             work.cancel()
         }
         if overlayRequestID == id, handOffAnnotation() { overlay.cancel() }
@@ -1128,7 +1131,8 @@ final class CaptureCoordinator {
         if mode == .windowPicker {
             startOverlay(nil)
         } else {
-            runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, followUp: followUp, startup: startup, startOverlay)
+            runWithTemporaryDesktopCover(hidesDesktopIcons: effective.hidesDesktopIcons, startsFrozenArea: mode == .area && overlay.freezesScreen,
+                                         followUp: followUp, startup: startup, startOverlay)
         }
     }
 

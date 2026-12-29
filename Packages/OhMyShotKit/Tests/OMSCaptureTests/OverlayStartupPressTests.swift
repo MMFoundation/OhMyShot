@@ -26,7 +26,7 @@ struct OverlayStartupPressTests {
 
         init(
             purpose: OverlayController.Purpose = .screenshot, freezes: Bool = true,
-            textBlocks: [CGRect]? = nil, snaps: Bool = false
+            textBlocks: [CGRect]? = nil, snaps: Bool = false, begins: Bool = true
         ) throws {
             let display = OverlayStartupPressTests.display
             controller = OverlayController(
@@ -60,10 +60,14 @@ struct OverlayStartupPressTests {
                 self?.handler = handler
                 return { self?.removed += 1 }
             }
-            controller.begin(purpose: purpose) { [weak self] outcome, _ in self?.outcomes.append(outcome) }
+            if begins { begin(purpose: purpose) }
             if snaps {
                 controller.injectHoverWindows([WindowTarget(id: 7, frame: display.frame, ownerName: "App", title: nil)])
             }
+        }
+
+        func begin(purpose: OverlayController.Purpose = .screenshot) {
+            controller.begin(purpose: purpose) { [weak self] outcome, _ in self?.outcomes.append(outcome) }
         }
 
         @discardableResult
@@ -106,6 +110,39 @@ struct OverlayStartupPressTests {
         #expect(session.mouse(.leftMouseUp, 50, 40))
         #expect(session.region == CGRect(x: 10, y: 10, width: 40, height: 30))
         #expect(session.removed == 1)
+    }
+
+    /// Hiding the desktop icons comes between the shortcut and the overlay: a drag made then is the selection too.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aDragBegunBeforeTheOverlayIsTaken(released: Bool) async throws {
+        let session = try Session(begins: false)
+        defer { session.controller.cancel() }
+        session.controller.listenForStartupPress()
+        #expect(session.mouse(.leftMouseDown, 10, 10))
+        #expect(session.mouse(.leftMouseDragged, 30, 20))
+        if released { session.mouse(.leftMouseUp, 50, 40) }
+        session.begin()
+        await session.takeInput()
+        if !released {
+            #expect(session.isDragging)
+            session.mouse(.leftMouseUp, 50, 40)
+        }
+        #expect(session.region == CGRect(x: 10, y: 10, width: 40, height: 30))
+        #expect(session.installed == 1 && session.removed == 1)
+    }
+
+    /// Cancelled before it began, or begun as a session that takes no early press: nothing goes on listening.
+    @Test func listeningEndsWhenNoFrozenAreaBegins() throws {
+        let cancelled = try Session(begins: false)
+        cancelled.controller.listenForStartupPress()
+        cancelled.controller.stopStartupPress()
+        #expect(cancelled.installed == 1 && cancelled.removed == 1)
+        #expect(!cancelled.mouse(.leftMouseDown, 10, 10))
+        let live = try Session(freezes: false, begins: false)
+        defer { live.controller.cancel() }
+        live.controller.listenForStartupPress()
+        live.begin()
+        #expect(live.installed == 1 && live.removed == 1)
     }
 
     /// Command used before the overlay had input counts for the rest of the drag, as it does after.

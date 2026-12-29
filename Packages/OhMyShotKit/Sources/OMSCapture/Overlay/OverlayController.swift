@@ -1027,7 +1027,14 @@ public final class OverlayController {
 
     private func watchForStartupPressIfNeeded(mode: OverlayView.Mode) {
         // A press over a preselected area would adjust it instead of beginning a selection.
-        guard holdsStill, mode == .area, !purpose.picksPixels, chosenAhead == nil else { return }
+        guard holdsStill, mode == .area, !purpose.picksPixels, chosenAhead == nil else { return stopStartupPress() }
+        listenForStartupPress()
+    }
+
+    /// Hears a press from now on, for the area session about to begin on a frozen screen: hiding the desktop icons first
+    /// takes long enough for a drag to start. `begin` takes it over; `stopStartupPress` ends it if none begins.
+    public func listenForStartupPress() {
+        guard startupPress == nil else { return }
         #if DEBUG
         let source = injectedStartupPressSource ?? (presentsPanels ? StartupPress.monitors : nil)
         #else
@@ -1085,7 +1092,7 @@ public final class OverlayController {
         overlayView(view, didReleaseWith: modifiers)
     }
 
-    private func stopStartupPress() {
+    public func stopStartupPress() {
         startupPress?.stop()
         startupPress = nil
     }
