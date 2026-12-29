@@ -3,6 +3,7 @@ import Foundation
 import OMSCore
 import UniformTypeIdentifiers
 @testable import OhMyShot
+@testable import OMSAnnotate
 
 /// Exercise Save, Save As and clipboard races with a private pasteboard and controlled panel responses.
 @main @MainActor
@@ -196,7 +197,77 @@ struct ScreenshotFilesChecks {
         let images = (png, try ImageExporter.encoded(context.makeImage()!, as: .png))
         try await checkSavedCopyIsReplaced(files, store: store, settings: settings, images: images)
         await checkCounter(files, settings: settings, picture: picture, destination: destination)
+        try await checkEditorShortcuts(board: board, png: png, root: root)
         print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
+    }
+
+    /// Drive the real canvas and application save callbacks in the disposable home created by
+    /// test-capture-delivery.sh. No app launch, global hotkeys or general pasteboard required.
+    private static func checkEditorShortcuts(board: NSPasteboard, png: Data, root: URL) async throws {
+        let home = URL(filePath: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]!).resolvingSymlinksInPath()
+        let app = CompositionRoot()
+        precondition(app.history.directory.resolvingSymlinksInPath().path.hasPrefix(home.path + "/"))
+        app.settings.asksForFileName = false
+        app.settings.exportDirectory = root.appending(path: "Editor", directoryHint: .isDirectory)
+        app.settings.clipboardFormat = .pictureOnly
+        app.settings.screenshotFormat = .png
+        app.files.pasteboard = board
+        app.wireAnnotationActions()
+        let entry = try app.history.add(data: png, name: "Shortcut", fileExtension: "png", kind: .screenshot,
+                                        pixelWidth: 100, pixelHeight: 60, appName: nil, pixelsPerPoint: 1)
+        let saved = await app.files.saveCapture(entry, asks: false).url!
+        let shown = await app.annotations.annotateAndWait(entry, scale: 1)
+        precondition(shown)
+        let editor = app.annotations.openEditors.first!
+        defer { editor.window?.close() }
+        let tools = editor.session.toolPreferences
+        let prior = (tools.replacesSavedCopy, tools.closesAfterCopyOrSave)
+        defer { (tools.replacesSavedCopy, tools.closesAfterCopyOrSave) = prior }
+        tools.replacesSavedCopy = true
+        tools.closesAfterCopyOrSave = false
+        try await exerciseKey("c", width: 80, editor: editor)
+        try checkPixels(saved, board: board, width: 80)
+        try await exerciseKey("s", width: 60, editor: editor) {
+            app.settings.screenshotFormat = .jpeg
+        }
+        try checkPixels(saved, board: board, width: 60)
+        app.settings.screenshotFormat = .png
+        tools.closesAfterCopyOrSave = true
+        try await exerciseKey("c", width: 40, editor: editor) {
+            board.clearContents()
+            precondition(board.setString("Newer Copy", forType: .string))
+        }
+        let latest = try Data(contentsOf: saved)
+        precondition(NSBitmapImageRep(data: latest)?.pixelsWide == 40)
+        precondition(board.string(forType: .string) == "Newer Copy")
+        let names = try FileManager.default.contentsOfDirectory(atPath: app.settings.exportDirectory.path)
+        precondition(names == [saved.lastPathComponent])
+        print("Command-C and Command-S updated one export and the private clipboard through the editor window.")
+    }
+
+    private static func exerciseKey(
+        _ character: String, width: CGFloat, editor: AnnotationEditorWindowController, duringRender: () -> Void = {}
+    ) async throws {
+        let canvas = editor.content.canvas
+        editor.session.crop(to: CGRect(x: 0, y: 0, width: width, height: 50))
+        let window = editor.window!
+        precondition(window.makeFirstResponder(canvas))
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: false, keyCode: character == "c" ? 8 : 1
+        )!
+        precondition(canvas.performKeyEquivalent(with: event))
+        duringRender()
+        await editor.waitForPendingWork()
+        precondition(!editor.didClose)
+    }
+
+    private static func checkPixels(_ url: URL, board: NSPasteboard, width: Int) throws {
+        let data = try Data(contentsOf: url)
+        let picture = NSBitmapImageRep(data: data)
+        precondition(picture?.pixelsWide == width && picture?.pixelsHigh == 50)
+        precondition(board.data(forType: .png) == data)
     }
 
     private static func checkCounter(

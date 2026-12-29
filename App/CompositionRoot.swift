@@ -967,7 +967,7 @@ final class CompositionRoot {
         return saved
     }
 
-    private func wireAnnotationActions() {
+    func wireAnnotationActions() {
         // The editor's window has no card to say why a copy could not be saved: the reading by the pointer does.
         annotations.prepareEditorCopy = { [weak self] in self?.files.editorCopyIntent(for: $0) }
         annotations.saveCopy = { [weak self] entry, file, intent in

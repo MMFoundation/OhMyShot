@@ -239,6 +239,19 @@ final class AnnotationCoordinator {
         editor.show()
     }
 
+    /// The key press owns the clipboard version. The kept render owns the new History revision.
+    private func saveAndCopyAction(
+        _ entry: @escaping () -> HistoryItem?
+    ) -> () -> @MainActor (URL) async -> URL? {
+        { [weak self] in
+            let intent = self?.prepareEditorCopy?(entry())
+            return { [weak self] file in
+                guard let intent, let current = entry() else { return nil }
+                return await self?.saveCopy?(current, file, intent)
+            }
+        }
+    }
+
     /// The editor's actions: keeping and saving as given, and dragging out, copying, pinning, and uploading as a card
     /// does them. `uploadID` names the editor's uploads: the capture's own, or one a project's editor keeps.
     private static func editorActions(
@@ -249,13 +262,7 @@ final class AnnotationCoordinator {
         var actions = AnnotationEditorWindowController.Actions(keep: keep, save: save)
         if let historyFile {
             actions.isCurrentHistoryFile = historyFile.matches
-            actions.prepareSaveAndCopy = { [weak coordinator] in
-                let intent = coordinator?.prepareEditorCopy?(entry())
-                return { [weak coordinator] file in
-                    guard let intent, let current = entry() else { return nil }
-                    return await coordinator?.saveCopy?(current, file, intent)
-                }
-            }
+            actions.prepareSaveAndCopy = coordinator.saveAndCopyAction(entry)
         } else {
             actions.exportProjectImage = { [weak coordinator] file, scale, saveAs in
                 if saveAs { return await coordinator?.saveAs?(file, nil, scale) }
