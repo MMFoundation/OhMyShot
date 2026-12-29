@@ -957,8 +957,15 @@ final class CompositionRoot {
             let input = HistorySaveBatch.Input(entry, in: history)
             let done = beginCaptureWrite(entry.id)
             defer { done() }
-            guard let saved = savedOrSaidWhy(await files.saveScreenshot(fileAt: file, entry: entry, asks: true, editorRender: true)) else { return nil }
+            let replaces = EditorToolPreferences.shared.replacesSavedCopy
+            guard let saved = savedOrSaidWhy(await files.saveScreenshot(
+                fileAt: file, entry: entry, asks: true, editorRender: true, replacesSavedCopy: replaces
+            )) else { return nil }
             quickAccess.markSaved(entry.id, at: saved, isCurrent: input.isCurrent(in: history))
+            guard replaces else { return saved }
+            // The editor stays open when the clipboard didn't take the picture, or the capture changed meanwhile.
+            guard input.isCurrent(in: history),
+                  await files.copyToClipboard(fileAt: history.fileURL(for: entry), expectedID: entry.id) else { return nil }
             return saved
         }
         annotations.saveAs = { [weak self] file, entry, scale in

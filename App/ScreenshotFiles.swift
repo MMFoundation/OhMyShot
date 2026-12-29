@@ -419,14 +419,18 @@ final class ScreenshotFiles {
     ///   - picture: the capture in memory, when it is at hand: an HDR copy of it makes a HEIC with a gain map.
     ///   - asks: asks for the name first, when Settings say to; a save nobody is waiting at (the URL API's, a
     ///     shortcut's) passes false.
+    ///   - replacesSavedCopy: writes over the copy saved last, asking nothing, while that is as it was written and in the
+    ///     same format; else a new copy is saved.
     /// - Returns: where it went, that it was cancelled, or why it failed, which the caller shows.
     func saveScreenshot(
         fileAt url: URL, entry: HistoryItem? = nil, scale: Double? = nil, picture: Picture? = nil, asks: Bool,
-        output overrideOutput: ScreenshotOutput? = nil, prepared: PreparedSave? = nil, editorRender: Bool = false
+        output overrideOutput: ScreenshotOutput? = nil, prepared: PreparedSave? = nil, editorRender: Bool = false,
+        replacesSavedCopy: Bool = false
     ) async -> SaveOutcome {
         let entry = entry ?? history.item(forFileAt: url)
         return await save(.file(url, picture), entry: entry, scale: scale ?? entry?.pixelsPerPoint, asks: asks,
-                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output, prepared: prepared, editorRender: editorRender)
+                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output, prepared: prepared, editorRender: editorRender,
+                          replacesSavedCopy: replacesSavedCopy)
     }
 
     /// The same for a picture that has no file of its own.
@@ -476,7 +480,8 @@ final class ScreenshotFiles {
 
     private func save(
         _ source: Source, entry: HistoryItem?, scale: Double?, asks: Bool, output overrideOutput: ScreenshotOutput? = nil,
-        prepared: PreparedSave? = nil, editorRender: Bool = false
+        prepared: PreparedSave? = nil, editorRender: Bool = false,
+        replacesSavedCopy: Bool = false
     ) async -> SaveOutcome {
         guard !Task.isCancelled else { return .cancelled }
         let selection: SaveSelection?
@@ -487,6 +492,20 @@ final class ScreenshotFiles {
         // A capture left as it is, a PNG, is copied: what the history holds is what is saved.
         let copied: URL? = if case .file(let url, _) = source, output.isUnchanged { url } else { nil }
         let fileExtension = copied.map(ExportedFiles.unchangedFileExtension(of:)) ?? output.format.fileExtension
+        if replacesSavedCopy, let entry, let saved = entry.savedCopy, let file = saved.unchangedURL,
+           file.pathExtension.lowercased() == fileExtension.lowercased() {
+            let outcome = await SaveOutcome.saving(into: file.deletingLastPathComponent()) {
+                let data = if let copied { try Data(contentsOf: copied) } else { try await encoded(source, scale: scale, output: output).data }
+                try await AtomicFileCopy.stageAsync(at: file, validate: {
+                    try selection?.validate()
+                    guard saved.unchangedURL != nil else { throw CocoaError(.fileWriteFileExists) }
+                    try validateDestination(file, previous: RegularFileStamp(file), source: source.fileURL)
+                }, write: { try data.write(to: $0) })
+                return file
+            }
+            remember(outcome, of: entry)
+            return Self.logged(outcome, "Saving in place")
+        }
         let directory = prepared?.directory ?? settings.exportDirectory
         let offered = prepared.map { Name(text: $0.suggestedName, reserved: nil) } ?? offeredName(for: entry, fileURL: source.fileURL)
         let name: String
@@ -515,7 +534,18 @@ final class ScreenshotFiles {
         }
         prepared?.used = outcome.url != nil && name == offered.text
         if outcome.url == nil { gaveUp(offered) } else { didName(name, offered: offered) }
+        remember(outcome, of: entry)
         return Self.logged(outcome, "Saving")
+    }
+
+    /// Keeps where a capture's copy went, for a later Save to write over. Without it that Save makes a new copy.
+    private func remember(_ outcome: SaveOutcome, of entry: HistoryItem?) {
+        guard let entry, let url = outcome.url else { return }
+        do {
+            try history.setSavedCopy(at: url, of: entry)
+        } catch {
+            Log.capture.error("Keeping where a copy was saved failed: \(Log.kind(of: error), privacy: .public)")
+        }
     }
 
     private func saveName(offering name: String, asks: Bool, fileExtension: String, directory: URL) async -> String? {

@@ -14848,6 +14848,74 @@
         }
       }
     },
+    "Copy and Save both write your edits over the copy saved before and put the picture on the clipboard. A new copy is saved when there is none yet, or when it was moved, changed elsewhere, or saved in another format. When this is off, Copy only copies and Save always saves a new copy." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar y Guardar escriben tus cambios sobre la copia guardada anteriormente y ponen la imagen en el portapapeles. Se guarda una copia nueva si aún no hay ninguna o si se movió, se modificó en otra app o se guardó en otro formato. Si está desactivado, Copiar solo copia y Guardar siempre guarda una copia nueva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier et Enregistrer écrivent tous deux vos modifications sur la copie enregistrée auparavant et placent l’image dans le presse-papiers. Une nouvelle copie est enregistrée s’il n’y en a pas encore, ou si elle a été déplacée, modifiée ailleurs ou enregistrée dans un autre format. Lorsque cette option est désactivée, Copier ne fait que copier et Enregistrer crée toujours une nouvelle copie."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「コピー」と「保存」のどちらでも、以前に保存したコピーに編集内容を上書きし、画像をクリップボードに入れます。保存したコピーがまだない場合や、移動された場合、ほかで変更された場合、別の形式で保存されていた場合は、新しいコピーを保存します。オフのときは、「コピー」はコピーのみを行い、「保存」は常に新しいコピーを保存します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“拷贝”和“存储”都会将编辑内容写入之前存储的副本，并将图片放入剪贴板。如果尚无副本，或副本已被移动、在其他地方被更改或以其他格式存储，则会存储新副本。关闭此选项时，“拷贝”仅拷贝，“存储”始终存储新副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「拷貝」和「儲存」都會將編輯內容寫入先前儲存的拷貝，並將圖片放入剪貼板。如果尚無拷貝，或拷貝已被移動、在其他地方被更改或以其他格式儲存，則會儲存新的拷貝。關閉此選項時，「拷貝」只會拷貝，「儲存」一律儲存新的拷貝。"
+          }
+        }
+      }
+    },
+    "Copy and Save replace the saved copy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar y Guardar sustituyen la copia guardada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier et Enregistrer remplacent la copie enregistrée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーと保存で保存済みのコピーを置き換える"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝和存储时替换已存储的副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝和儲存時取代已儲存的拷貝"
+          }
+        }
+      }
+    },
     "Copy as CSV" : {
       "localizations" : {
         "es" : {

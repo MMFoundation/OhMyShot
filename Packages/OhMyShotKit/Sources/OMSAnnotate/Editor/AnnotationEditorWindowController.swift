@@ -168,6 +168,8 @@ public final class AnnotationEditorWindowController: NSWindowController, NSWindo
 
         content.canvas.onCopy = { [weak self] in
             guard let self else { return }
+            // Saving over the saved copy copies the picture too, so Copy is the same action.
+            if session.toolPreferences.replacesSavedCopy, !confirmsSaveOnClose { return save() }
             copy(thenClose: session.toolPreferences.closesAfterCopyOrSave)
         }
         content.canvas.onReturn = { [weak self] in self?.copy(thenClose: true) }

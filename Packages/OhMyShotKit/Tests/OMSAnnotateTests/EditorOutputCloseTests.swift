@@ -56,6 +56,20 @@ struct EditorOutputCloseTests {
         #expect(key == (closes ? nil : EditorShortcuts.shared.key(for: .copy)))
     }
 
+    /// Copy and Save replace the saved copy: ⌘C goes the way Save does, which also copies.
+    @Test(arguments: [Output.copy, .save], [false, true])
+    func copyAndSaveAreOneActionWhereSettingsSaySo(_ output: Output, succeeds: Bool) async throws {
+        var delivered: [Output] = []
+        let controller = try editor { delivered.append($0); return succeeds }
+        defer { controller.close() }
+        controller.session.toolPreferences.replacesSavedCopy = true
+        edit(controller)
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(delivered == [.save])
+        #expect(controller.didClose == succeeds)
+    }
+
     @Test(arguments: Output.allCases)
     func failedOrCancelledOutputLeavesTheEditorOpen(_ output: Output) async throws {
         var delivered: [Output] = []
