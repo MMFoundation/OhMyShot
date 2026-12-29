@@ -67,15 +67,13 @@ extension ScreenshotFilesChecks {
                                                    editorRender: true, replacesSavedCopy: true).url!
         let copied = await app.files.copyEditorRender(fileAt: url, entry: entry, stamp: RegularFileStamp(url), intent: intent)
         precondition(copied)
-        let disk = NSBitmapImageRep(data: try Data(contentsOf: saved))!
-        let clipboard = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
-        precondition(disk.pixelsWide == image.width / 2 && disk.pixelsHigh == image.height / 2)
-        precondition(clipboard.pixelsWide == disk.pixelsWide && clipboard.pixelsHigh == disk.pixelsHigh)
+        let width = image.width / 2, height = image.height / 2
+        try checkDimensions(Data(contentsOf: saved), width: width, height: height)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: width, height: height)
         let ordinaryCopy = await app.files.copyToClipboard(fileAt: url, expectedID: entry.id)
         precondition(ordinaryCopy)
-        let ordinary = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
-        precondition(ordinary.pixelsWide == disk.pixelsWide && ordinary.pixelsHigh == disk.pixelsHigh)
-        print("Imported 2x image saved and copied at \(disk.pixelsWide)×\(disk.pixelsHigh).")
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: width, height: height)
+        print("Imported 2x image saved and copied at \(width)×\(height).")
     }
 
     private static func checkRecoveredProfile(_ app: CompositionRoot, image: CGImage, root: URL) async throws {
@@ -94,18 +92,15 @@ extension ScreenshotFilesChecks {
         try await exerciseKey("s", width: 80, editor: editor)
         let saved = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         precondition(saved.count == 1)
-        let disk = NSBitmapImageRep(data: try Data(contentsOf: saved[0]))!
-        let clipboard = NSBitmapImageRep(data: app.files.pasteboard.data(forType: .png)!)!
         precondition(saved[0].pathExtension == ImageExporter.Format.jpeg.fileExtension)
-        precondition(disk.pixelsWide == 40 && disk.pixelsHigh == 25)
-        precondition(clipboard.pixelsWide == 40 && clipboard.pixelsHigh == 25)
+        try checkDimensions(Data(contentsOf: saved[0]), width: 40, height: 25)
+        try checkDimensions(app.files.pasteboard.data(forType: .png), width: 40, height: 25)
         guard let attachment = app.files.pasteboard.string(forType: .fileURL).flatMap(URL.init(string:)) else {
             throw CocoaError(.fileReadUnknown)
         }
         let bytes = try Data(contentsOf: attachment)
-        let attached = NSBitmapImageRep(data: bytes)
         precondition(bytes.starts(with: [0xff, 0xd8]))
-        precondition(attached?.pixelsWide == 40 && attached?.pixelsHigh == 25)
+        try checkDimensions(bytes, width: 40, height: 25)
         print("Recovered shortcut used its JPEG, 1x and file-and-picture settings on the first save.")
     }
 
@@ -127,10 +122,15 @@ extension ScreenshotFilesChecks {
         precondition(!editor.didClose)
     }
 
+    private static func checkDimensions(_ data: Data?, width: Int, height: Int) throws {
+        guard let data, let image = NSBitmapImageRep(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+        precondition(image.pixelsWide == width, "Expected width \(width), got \(image.pixelsWide)")
+        precondition(image.pixelsHigh == height, "Expected height \(height), got \(image.pixelsHigh)")
+    }
+
     private static func checkPixels(_ url: URL, board: NSPasteboard, width: Int) throws {
         let data = try Data(contentsOf: url)
-        let picture = NSBitmapImageRep(data: data)
-        precondition(picture?.pixelsWide == width && picture?.pixelsHigh == 50)
+        try checkDimensions(data, width: width, height: 50)
         precondition(board.data(forType: .png) == data)
     }
 
