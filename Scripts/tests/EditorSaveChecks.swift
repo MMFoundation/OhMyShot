@@ -1,0 +1,160 @@
+import AppKit
+import Foundation
+import OMSCore
+@testable import OhMyShot
+@testable import OMSAnnotate
+
+/// The editor's combined Save and Copy path, exercised by Scripts/test-capture-delivery.sh --files.
+extension ScreenshotFilesChecks {
+    /// Drive the real canvas and application save callbacks in the disposable home created by
+    /// test-capture-delivery.sh. No app launch, global hotkeys or general pasteboard required.
+    static func checkEditorShortcuts(board: NSPasteboard, png: Data, root: URL) async throws {
+        let home = URL(filePath: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]!).resolvingSymlinksInPath()
+        let app = CompositionRoot()
+        precondition(app.history.directory.resolvingSymlinksInPath().path.hasPrefix(home.path + "/"))
+        app.settings.asksForFileName = false
+        app.settings.exportDirectory = root.appending(path: "Editor", directoryHint: .isDirectory)
+        app.settings.clipboardFormat = .pictureOnly
+        app.settings.screenshotFormat = .png
+        app.files.pasteboard = board
+        app.wireAnnotationActions()
+        let entry = try app.history.add(data: png, name: "Shortcut", fileExtension: "png", kind: .screenshot,
+                                        pixelWidth: 100, pixelHeight: 60, appName: nil, pixelsPerPoint: 1)
+        let saved = await app.files.saveCapture(entry, asks: false).url!
+        let shown = await app.annotations.annotateAndWait(entry, scale: 1)
+        precondition(shown)
+        let editor = app.annotations.openEditors.first!
+        defer { editor.window?.close() }
+        let tools = editor.session.toolPreferences
+        let prior = (tools.replacesSavedCopy, tools.closesAfterCopyOrSave)
+        defer { (tools.replacesSavedCopy, tools.closesAfterCopyOrSave) = prior }
+        tools.replacesSavedCopy = true
+        tools.closesAfterCopyOrSave = false
+        try await exerciseKey("c", width: 80, editor: editor)
+        try checkPixels(saved, board: board, width: 80)
+        try await exerciseKey("s", width: 60, editor: editor) {
+            app.settings.screenshotFormat = .jpeg
+        }
+        try checkPixels(saved, board: board, width: 60)
+        app.settings.screenshotFormat = .png
+        tools.closesAfterCopyOrSave = true
+        try await exerciseKey("c", width: 40, editor: editor) {
+            board.clearContents()
+            precondition(board.setString("Newer Copy", forType: .string))
+        }
+        let latest = try Data(contentsOf: saved)
+        precondition(NSBitmapImageRep(data: latest)?.pixelsWide == 40)
+        precondition(board.string(forType: .string) == "Newer Copy")
+        let names = try FileManager.default.contentsOfDirectory(atPath: app.settings.exportDirectory.path)
+        precondition(names == [saved.lastPathComponent])
+        print("Command-C and Command-S updated one export and the private clipboard through the editor window.")
+    }
+
+    private static func exerciseKey(
+        _ character: String, width: CGFloat, editor: AnnotationEditorWindowController, duringRender: () -> Void = {}
+    ) async throws {
+        let canvas = editor.content.canvas
+        editor.session.crop(to: CGRect(x: 0, y: 0, width: width, height: 50))
+        let window = editor.window!
+        precondition(window.makeFirstResponder(canvas))
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: false, keyCode: character == "c" ? 8 : 1
+        )!
+        precondition(canvas.performKeyEquivalent(with: event))
+        duringRender()
+        await editor.waitForPendingWork()
+        precondition(!editor.didClose)
+    }
+
+    private static func checkPixels(_ url: URL, board: NSPasteboard, width: Int) throws {
+        let data = try Data(contentsOf: url)
+        let picture = NSBitmapImageRep(data: data)
+        precondition(picture?.pixelsWide == width && picture?.pixelsHigh == 50)
+        precondition(board.data(forType: .png) == data)
+    }
+
+    /// Save in the editor with Copy and Save replace the saved copy on: over the copy while it is as it was written.
+    static func checkSavedCopyIsReplaced(
+        _ files: ScreenshotFiles, store: HistoryStore, settings: SettingsStore, images: (Data, Data)
+    ) async throws {
+        let (png, edited) = images
+        let names = { try FileManager.default.contentsOfDirectory(atPath: settings.exportDirectory.path).count }
+        let entry = try store.add(data: png, name: "Marked", fileExtension: "png", kind: .screenshot,
+                                  pixelWidth: 100, pixelHeight: 60, appName: nil)
+        let first = await files.saveScreenshot(fileAt: store.fileURL(for: entry), entry: entry, asks: false).url!
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: first.path)
+        let count = try names()
+        let marked = try store.replaceImage(of: store.item(id: entry.id)!, with: edited, pixelWidth: 100, pixelHeight: 60, annotations: Data([1]))
+        let again = await files.saveScreenshot(fileAt: store.fileURL(for: marked), entry: marked, asks: false, replacesSavedCopy: true)
+        let replaced = try Data(contentsOf: first)
+        precondition(again.url?.path == first.path && replaced == edited)
+        let unchanged = try names()
+        precondition(unchanged == count)
+        let mode = try FileManager.default.attributesOfItem(atPath: first.path)[.posixPermissions] as? Int
+        precondition(mode == 0o600)
+
+        let bare = try store.replaceImage(of: marked, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([1]))
+        try await checkEditorClipboard(files, store: store, savedCopy: (bare, first), images: images)
+        try await checkDestinationRace(files, store: store, entry: entry, first: first)
+        print("Verified private in-place replacement, redacted clipboard delivery and new-copy fallback during external edits.")
+    }
+
+    private static func checkEditorClipboard(
+        _ files: ScreenshotFiles, store: HistoryStore, savedCopy: (HistoryItem, URL), images: (Data, Data)
+    ) async throws {
+        // History still has the bare picture while the editor's own render has the redaction: only the render goes out.
+        let (bare, first) = savedCopy
+        let (png, edited) = images
+        let folder = ExportedFiles.standardFolder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let render = folder.appending(path: "Rendered.png")
+        try edited.write(to: render)
+        let redacted = await files.saveScreenshot(fileAt: render, entry: bare, asks: false, editorRender: true, replacesSavedCopy: true)
+        let saved = try Data(contentsOf: first)
+        let stamp = RegularFileStamp(render)
+        let intent = files.editorCopyIntent(for: bare)
+        let copied = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: intent)
+        precondition(redacted.url?.path == first.path && saved == edited && png != edited)
+        precondition(copied && files.pasteboard.data(forType: .png) == edited)
+        let interrupted = files.editorCopyIntent(for: bare)
+        files.pasteboard.clearContents()
+        files.pasteboard.setString("Newer Copy", forType: .string)
+        let overwrote = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: interrupted)
+        precondition(!overwrote && files.pasteboard.string(forType: .string) == "Newer Copy")
+        // Edited again since: nothing is copied.
+        try store.replaceImage(of: bare, with: png, pixelWidth: 100, pixelHeight: 60, annotations: Data([2]))
+        let stale = await files.copyEditorRender(fileAt: render, entry: bare, stamp: stamp, intent: files.editorCopyIntent(for: bare))
+        precondition(!stale)
+    }
+
+    private static func checkDestinationRace(
+        _ files: ScreenshotFiles, store: HistoryStore, entry: HistoryItem, first: URL
+    ) async throws {
+        // Off, as it is by default, Save makes a new copy; that one is then the copy to write over.
+        let current = store.item(id: entry.id)!
+        let new = await files.saveScreenshot(fileAt: store.fileURL(for: current), entry: current, asks: false).url!
+        precondition(new.path != first.path)
+        // Changed by another app: left alone, and a new copy is saved.
+        let foreign = Data([7])
+        try foreign.write(to: new)
+        let latest = store.item(id: entry.id)!
+        let beside = await files.saveScreenshot(fileAt: store.fileURL(for: latest), entry: latest, asks: false, replacesSavedCopy: true).url!
+        let kept = try Data(contentsOf: new)
+        precondition(beside.path != new.path && kept == foreign)
+        let fresh = store.item(id: entry.id)!
+        let encode = files.encodeScreenshotFile
+        files.encodeScreenshotFile = { url, scale, output in
+            let result = try await encode(url, scale, output)
+            try foreign.write(to: beside, options: .atomic)
+            return result
+        }
+        let raced = await files.saveScreenshot(fileAt: store.fileURL(for: fresh), entry: fresh, asks: false,
+                                               output: .init(addsBorder: true), replacesSavedCopy: true)
+        files.encodeScreenshotFile = encode
+        let remains = try Data(contentsOf: beside)
+        precondition(remains == foreign && raced.url != nil && raced.url != beside)
+    }
+}

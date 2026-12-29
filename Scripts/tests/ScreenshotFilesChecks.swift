@@ -193,7 +193,16 @@ struct ScreenshotFilesChecks {
         precondition(changed.failure != nil && remaining == protected)
 
         try await checkExportIdentities(files, image: image, entry: store.item(id: edited.id)!, store: store, root: root)
+        let images = (png, try ImageExporter.encoded(context.makeImage()!, as: .png))
+        try await checkSavedCopyIsReplaced(files, store: store, settings: settings, images: images)
+        await checkCounter(files, settings: settings, picture: picture, destination: destination)
+        try await checkEditorShortcuts(board: board, png: png, root: root)
+        print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
+    }
 
+    private static func checkCounter(
+        _ files: ScreenshotFiles, settings: SettingsStore, picture: ScreenshotFiles.Picture, destination: URL
+    ) async {
         let counter = settings.nextFileNumber
         for anotherReservation in [false, true] {
             files.choosePictureDestination = { name, output, _, _ in
@@ -204,7 +213,6 @@ struct ScreenshotFilesChecks {
             precondition(failure.failure != nil)
             precondition(settings.nextFileNumber == counter + (anotherReservation ? 2 : 0))
         }
-        print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
     }
 
     private static func checkExportIdentities(

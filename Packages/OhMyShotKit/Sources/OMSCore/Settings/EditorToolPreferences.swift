@@ -98,8 +98,18 @@ public final class EditorToolPreferences {
         }
     }
 
+    /// Whether ⌘C and Save on a capture both write over its saved copy and copy the picture.
+    public var replacesSavedCopy: Bool {
+        didSet {
+            guard replacesSavedCopy != oldValue else { return }
+            defaults.set(replacesSavedCopy, forKey: Self.replacesKey)
+            NotificationCenter.default.post(name: Self.didChange, object: self)
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     private static let closesKey = "annotation.closesAfterCopyOrSave"
+    private static let replacesKey = "annotation.replacesSavedCopy"
     private static let openingToolKey = "annotation.inPlaceOpeningTool"
     private static let keepsToolsKey = "annotation.keepsToolsInHand"
     private static let lastToolKey = "annotation.lastInPlaceTool"
@@ -109,6 +119,7 @@ public final class EditorToolPreferences {
         inPlaceOpeningTool = defaults.string(forKey: Self.openingToolKey).flatMap(OpeningTool.init(rawValue:)) ?? .default
         keepsToolsInHand = defaults.bool(forKey: Self.keepsToolsKey)
         closesAfterCopyOrSave = defaults.bool(forKey: Self.closesKey)
+        replacesSavedCopy = defaults.bool(forKey: Self.replacesKey)
         lastInPlaceTool = defaults.string(forKey: Self.lastToolKey)
             .flatMap(EditorShortcut.init(rawValue:))
             .flatMap { OpeningTool.isOffered($0) ? $0 : nil }
@@ -120,8 +131,10 @@ public final class EditorToolPreferences {
         inPlaceOpeningTool = .default
         keepsToolsInHand = false
         closesAfterCopyOrSave = false
+        replacesSavedCopy = false
         defaults.removeObject(forKey: Self.openingToolKey)
         defaults.removeObject(forKey: Self.keepsToolsKey)
         defaults.removeObject(forKey: Self.closesKey)
+        defaults.removeObject(forKey: Self.replacesKey)
     }
 }

@@ -12,7 +12,7 @@ struct EditorToolPreferencesTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = EditorToolPreferences(defaults: defaults)
         #expect(preferences.inPlaceOpeningTool == .tool(.select))
-        #expect(!preferences.keepsToolsInHand && !preferences.closesAfterCopyOrSave)
+        #expect(!preferences.keepsToolsInHand && !preferences.closesAfterCopyOrSave && !preferences.replacesSavedCopy)
         #expect(preferences.lastInPlaceTool == nil)
         #expect(preferences.inPlaceStartingTool == .select)
     }
@@ -24,10 +24,11 @@ struct EditorToolPreferencesTests {
         preferences.inPlaceOpeningTool = .tool(.highlightBox)
         preferences.keepsToolsInHand = true
         preferences.closesAfterCopyOrSave = true
+        preferences.replacesSavedCopy = true
         preferences.lastInPlaceTool = .counter
         let reopened = EditorToolPreferences(defaults: defaults)
         #expect(reopened.inPlaceOpeningTool == .tool(.highlightBox))
-        #expect(reopened.keepsToolsInHand && reopened.closesAfterCopyOrSave)
+        #expect(reopened.keepsToolsInHand && reopened.closesAfterCopyOrSave && reopened.replacesSavedCopy)
         #expect(reopened.lastInPlaceTool == .counter)
         #expect(reopened.inPlaceStartingTool == .highlightBox)
         reopened.inPlaceOpeningTool = .lastUsed
@@ -79,12 +80,14 @@ struct EditorToolPreferencesTests {
         preferences.inPlaceOpeningTool = .lastUsed
         preferences.keepsToolsInHand = true
         preferences.closesAfterCopyOrSave = true
+        preferences.replacesSavedCopy = true
         preferences.lastInPlaceTool = .arrow
         preferences.restoreDefaults()
         #expect(preferences.inPlaceOpeningTool == .default && !preferences.keepsToolsInHand)
         #expect(defaults.object(forKey: "annotation.inPlaceOpeningTool") == nil)
         #expect(defaults.object(forKey: "annotation.keepsToolsInHand") == nil)
         #expect(!preferences.closesAfterCopyOrSave && defaults.object(forKey: "annotation.closesAfterCopyOrSave") == nil)
+        #expect(!preferences.replacesSavedCopy && defaults.object(forKey: "annotation.replacesSavedCopy") == nil)
         let reopened = EditorToolPreferences(defaults: defaults)
         #expect(reopened.inPlaceOpeningTool == .default && !reopened.keepsToolsInHand)
         #expect(reopened.lastInPlaceTool == .arrow)
@@ -105,9 +108,11 @@ struct EditorToolPreferencesTests {
         preferences.inPlaceOpeningTool = .lastUsed
         preferences.closesAfterCopyOrSave = true
         preferences.closesAfterCopyOrSave = true
+        preferences.replacesSavedCopy = true
+        preferences.replacesSavedCopy = true
         preferences.lastInPlaceTool = .pen
-        #expect(posts.withLock { $0 } == 3)
+        #expect(posts.withLock { $0 } == 4)
         preferences.restoreDefaults()
-        #expect(posts.withLock { $0 } == 6)
+        #expect(posts.withLock { $0 } == 8)
     }
 }

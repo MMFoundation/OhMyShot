@@ -403,6 +403,13 @@ on, each stays in hand, ring and all, as soon as it is picked up, and its toolti
 Turn on **Settings › Capture Setup › Mark Up › Close after Copy or Save** to close the editor after a successful
 Copy, Save, or Save As. This setting is off by default. Cancelling, an error, or further edits keep the window
 open. **Copy Without Closing** and **Save a Copy as Project…** always leave it open.
+
+With **Copy and Save replace the saved copy** on, the Copy shortcut (Command-C by default) and Save (Command-S)
+both save the edited screenshot and copy it. The editor updates the last ordinary save only when the file is
+unchanged, uses the same format and remains in the current export folder. Otherwise it saves a new copy.
+If another app takes the clipboard during the save, its copy stays there and the editor remains open.
+This option starts off. Return, Copy & Close, Copy Without Closing, Save As and open projects work as before.
+
 In an open `.ohmyshot` project, **Save Project** writes editable changes to the project. Exporting an
 image leaves those changes unsaved. If you edit during a save, the newer changes remain unsaved.
 

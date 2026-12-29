@@ -419,14 +419,18 @@ final class ScreenshotFiles {
     ///   - picture: the capture in memory, when it is at hand: an HDR copy of it makes a HEIC with a gain map.
     ///   - asks: asks for the name first, when Settings say to; a save nobody is waiting at (the URL API's, a
     ///     shortcut's) passes false.
+    ///   - replacesSavedCopy: writes over the copy saved last, asking nothing, while that is as it was written and in the
+    ///     same format; else a new copy is saved.
     /// - Returns: where it went, that it was cancelled, or why it failed, which the caller shows.
     func saveScreenshot(
         fileAt url: URL, entry: HistoryItem? = nil, scale: Double? = nil, picture: Picture? = nil, asks: Bool,
-        output overrideOutput: ScreenshotOutput? = nil, prepared: PreparedSave? = nil, editorRender: Bool = false
+        output overrideOutput: ScreenshotOutput? = nil, prepared: PreparedSave? = nil, editorRender: Bool = false,
+        replacesSavedCopy: Bool = false
     ) async -> SaveOutcome {
         let entry = entry ?? history.item(forFileAt: url)
         return await save(.file(url, picture), entry: entry, scale: scale ?? entry?.pixelsPerPoint, asks: asks,
-                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output, prepared: prepared, editorRender: editorRender)
+                          output: overrideOutput ?? entry.flatMap(captureProfile)?.output, prepared: prepared, editorRender: editorRender,
+                          replacesSavedCopy: replacesSavedCopy)
     }
 
     /// The same for a picture that has no file of its own.
@@ -476,7 +480,8 @@ final class ScreenshotFiles {
 
     private func save(
         _ source: Source, entry: HistoryItem?, scale: Double?, asks: Bool, output overrideOutput: ScreenshotOutput? = nil,
-        prepared: PreparedSave? = nil, editorRender: Bool = false
+        prepared: PreparedSave? = nil, editorRender: Bool = false,
+        replacesSavedCopy: Bool = false
     ) async -> SaveOutcome {
         guard !Task.isCancelled else { return .cancelled }
         let selection: SaveSelection?
@@ -484,38 +489,111 @@ final class ScreenshotFiles {
         catch is CancellationError { return .cancelled }
         catch { return Self.logged(.failed(.converting(error)), "Saving") }
         let output = prepared?.output ?? overrideOutput ?? output
-        // A capture left as it is, a PNG, is copied: what the history holds is what is saved.
-        let copied: URL? = if case .file(let url, _) = source, output.isUnchanged { url } else { nil }
-        let fileExtension = copied.map(ExportedFiles.unchangedFileExtension(of:)) ?? output.format.fileExtension
+        let request = ScreenshotWrite(source: source, entry: entry, selection: selection, output: output, scale: scale)
+        if replacesSavedCopy, prepared == nil, let outcome = await replaceLastCopy(request, asks: asks) {
+            return outcome
+        }
+        return await saveNewCopy(request, asks: asks, prepared: prepared)
+    }
+
+    private struct ScreenshotWrite {
+        let source: Source
+        let entry: HistoryItem?
+        let selection: SaveSelection?
+        let output: ScreenshotOutput
+        let scale: Double?
+
+        var copied: URL? { output.isUnchanged ? source.fileURL : nil }
+        var fileExtension: String {
+            copied.map(ExportedFiles.unchangedFileExtension(of:)) ?? output.format.fileExtension
+        }
+    }
+
+    @concurrent private static func readBytes(_ file: URL) async throws -> Data {
+        try Task.checkCancellation()
+        return try Data(contentsOf: file)
+    }
+
+    /// A lost or changed destination is a reason to choose a fresh name. A stale source
+    /// or a cancelled operation must stop before either destination receives any pixels.
+    private func replaceLastCopy(_ request: ScreenshotWrite, asks: Bool) async -> SaveOutcome? {
+        let directory = settings.exportDirectory
+        guard let entry = request.entry, let saved = entry.savedCopy, let file = saved.unchangedURL(in: directory),
+              file.pathExtension.lowercased() == request.fileExtension.lowercased(),
+              history.item(forFileAt: file.resolvingSymlinksInPath()) == nil else { return nil }
+        let data: Data
+        do {
+            try request.selection?.validate()
+            if let copied = request.copied {
+                data = try await Self.readBytes(copied)
+            } else {
+                data = try await encoded(request.source, scale: request.scale, output: request.output).data
+            }
+            try request.selection?.validate()
+        } catch is CancellationError { return .cancelled }
+        catch { return Self.logged(.failed(.converting(error)), "Preparing editor export") }
+        do {
+            if let next = try await saved.replace(at: file, with: data, validate: {
+                try request.selection?.validate()
+                try AtomicFileCopy.refuseSaving(over: request.source.fileURL, at: file)
+                try AtomicFileCopy.refuseSaving(over: history.fileURL(for: entry), at: file)
+            }) {
+                remember(next, of: entry)
+                return .saved(file)
+            }
+        } catch is CancellationError { return .cancelled }
+        catch { return Self.logged(.failed(.saving(error, into: directory)), "Saving in place") }
+        return await saveNewCopy(request, asks: asks, prepared: nil, converted: data)
+    }
+
+    private func saveNewCopy(
+        _ request: ScreenshotWrite, asks: Bool, prepared: PreparedSave?, converted: Data? = nil
+    ) async -> SaveOutcome {
+        guard !Task.isCancelled else { return .cancelled }
+        let entry = request.entry
         let directory = prepared?.directory ?? settings.exportDirectory
-        let offered = prepared.map { Name(text: $0.suggestedName, reserved: nil) } ?? offeredName(for: entry, fileURL: source.fileURL)
-        let name: String
-        if let prepared {
-            name = prepared.name
-        } else if let chosen = await saveName(offering: offered.text, asks: asks, fileExtension: fileExtension, directory: directory) {
-            name = chosen
-        } else {
+        let offered = prepared.map { Name(text: $0.suggestedName, reserved: nil) } ?? offeredName(for: entry, fileURL: request.source.fileURL)
+        let chosen: String? = if let prepared { prepared.name }
+            else { await saveName(offering: offered.text, asks: asks, fileExtension: request.fileExtension, directory: directory) }
+        guard let name = chosen, !Task.isCancelled else {
             gaveUp(offered)
             return Self.logged(.cancelled, "Saving")
         }
-        guard !Task.isCancelled else { gaveUp(offered); return .cancelled }
         let encodedData: Data?
         do {
-            try selection?.validate()
-            encodedData = copied == nil ? try await encoded(source, scale: scale, output: output).data : nil
-            if encodedData != nil { try selection?.validate() }
+            encodedData = try await prepareNewCopy(request, converted: converted)
         } catch {
             gaveUp(offered)
             if Task.isCancelled { return .cancelled }
             return Self.logged(.failed(.converting(error)), "Saving")
         }
         let outcome = await SaveOutcome.saving(into: directory) {
-            try Self.writeScreenshot(copied: copied, encodedData: encodedData, directory: directory, name: name,
-                                     fileExtension: fileExtension, selection: selection)
+            let result = try Self.writeScreenshot(request, data: encodedData, directory: directory, name: name)
+            remember(result.receipt, of: entry)
+            return result.url
         }
         prepared?.used = outcome.url != nil && name == offered.text
         if outcome.url == nil { gaveUp(offered) } else { didName(name, offered: offered) }
         return Self.logged(outcome, "Saving")
+    }
+
+    private func prepareNewCopy(_ request: ScreenshotWrite, converted: Data?) async throws -> Data? {
+        try request.selection?.validate()
+        guard request.copied == nil else { return nil }
+        if let converted { return converted }
+        let data = try await encoded(request.source, scale: request.scale, output: request.output).data
+        try request.selection?.validate()
+        return data
+    }
+
+    /// Keeps where a capture's copy went, for a later Save to write over. Without it that Save makes a new copy.
+    private func remember(_ receipt: HistoryItem.SavedCopy?, of entry: HistoryItem?) {
+        guard let entry else { return }
+        do {
+            try history.setSavedCopy(receipt, of: entry)
+        } catch {
+            Log.capture.error("Keeping where a copy was saved failed: \(Log.kind(of: error), privacy: .public)")
+        }
     }
 
     private func saveName(offering name: String, asks: Bool, fileExtension: String, directory: URL) async -> String? {
@@ -524,22 +602,23 @@ final class ScreenshotFiles {
     }
 
     private static func writeScreenshot(
-        copied: URL?, encodedData: Data?, directory: URL, name: String, fileExtension: String, selection: SaveSelection?
-    ) throws -> URL {
+        _ request: ScreenshotWrite, data: Data?, directory: URL, name: String
+    ) throws -> (url: URL, receipt: HistoryItem.SavedCopy?) {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let staging = directory.appending(path: ".ohmyshot-save-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staging) }
-        if let copied {
+        if let copied = request.copied {
             try FileManager.default.copyItem(at: copied, to: staging)
-        } else if let encodedData {
-            try ImageExporter.write(encodedData, to: staging)
+        } else if let data {
+            try ImageExporter.write(data, to: staging)
         }
-        let destination = ImageExporter.availableURL(in: directory, name: name, fileExtension: fileExtension)
+        let destination = ImageExporter.availableURL(in: directory, name: name, fileExtension: request.fileExtension)
+        let receipt = HistoryItem.SavedCopy(destination: destination, stagedAt: staging)
         try Task.checkCancellation()
-        try selection?.validate()
+        try request.selection?.validate()
         try FileManager.default.moveItem(at: staging, to: destination)
-        return destination
+        return (destination, receipt)
     }
 
     private func encoded(_ source: Source, scale: Double?, output: ScreenshotOutput) async throws -> PictureExport.Encoded {
@@ -757,6 +836,33 @@ final class ScreenshotFiles {
         return await copy(
             Picture(loaded.image), png: png, name: url.deletingPathExtension().lastPathComponent,
             scale: entry?.pixelsPerPoint, source: entry, profile: profile, ifUnchangedSince: changeCount
+        )
+    }
+
+    /// Snapshot these at the key press, before rendering, asking for a name or encoding.
+    struct EditorCopyIntent {
+        let profile: OutputProfile
+        let changeCount: Int
+    }
+
+    func editorCopyIntent(for entry: HistoryItem?) -> EditorCopyIntent {
+        EditorCopyIntent(profile: entry.flatMap(captureProfile) ?? defaultProfile, changeCount: pasteboard.changeCount)
+    }
+
+    /// A protected render may carry redactions absent from History. Validate the exact
+    /// input on both sides of the read and never fall back to the working picture.
+    func copyEditorRender(
+        fileAt url: URL, entry: HistoryItem, stamp: RegularFileStamp?, intent: EditorCopyIntent
+    ) async -> Bool {
+        guard let stamp, RegularFileStamp(url) == stamp, pasteboard.changeCount == intent.changeCount,
+              let loaded = await Self.load(url), RegularFileStamp(url) == stamp else {
+            copyFailed?()
+            return false
+        }
+        return await copy(
+            Picture(loaded.image), png: url.pathExtension.lowercased() == "png" ? loaded.data : nil,
+            name: (entry.fileName as NSString).deletingPathExtension, scale: entry.pixelsPerPoint, source: entry,
+            profile: intent.profile, ifUnchangedSince: intent.changeCount
         )
     }
 

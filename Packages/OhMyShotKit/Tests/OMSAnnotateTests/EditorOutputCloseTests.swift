@@ -34,6 +34,7 @@ struct EditorOutputCloseTests {
             save: { file in deliver(.save) ? file : nil }
         )
         actions.copy = { _, _, _ in deliver(.copy) }
+        actions.prepareSaveAndCopy = { { file in deliver(.save) ? file : nil } }
         actions.saveAs = { file in deliver(.saveAs) ? file : nil }
         actions.tell = { _ in }
         let editor = try makeIsolatedEditor(defaults: scratch.make(), actions: actions)
@@ -54,6 +55,49 @@ struct EditorOutputCloseTests {
         #expect(controller.didClose == closes)
         let key = EditorView.keyCopyingWithoutClosing(controller.session.toolPreferences)
         #expect(key == (closes ? nil : EditorShortcuts.shared.key(for: .copy)))
+    }
+
+    /// Copy and Save replace the saved copy: ⌘C goes the way Save does, which also copies.
+    @Test(arguments: [Output.copy, .save], [false, true])
+    func copyAndSaveAreOneActionWhereSettingsSaySo(_ output: Output, succeeds: Bool) async throws {
+        var delivered: [Output] = []
+        let controller = try editor { delivered.append($0); return succeeds }
+        defer { controller.close() }
+        controller.session.toolPreferences.replacesSavedCopy = true
+        edit(controller)
+        output.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(delivered == [.save])
+        #expect(controller.didClose == succeeds)
+    }
+
+    @Test func theCombinedActionIsChosenBeforeRenderingAndExplicitCopiesStayIndependent() async throws {
+        var prepared = 0
+        var outputs: [Output] = []
+        var actions = AnnotationEditorWindowController.Actions(
+            keep: { [kept] _, _, _ in kept }, save: { url in outputs.append(.save); return url }
+        )
+        actions.prepareSaveAndCopy = {
+            prepared += 1
+            return { url in outputs.append(.save); return url }
+        }
+        actions.copy = { _, _, _ in outputs.append(.copy); return true }
+        actions.saveAs = { url in outputs.append(.saveAs); return url }
+        let controller = try makeIsolatedEditor(defaults: scratch.make(), actions: actions)
+        defer { controller.close() }
+        controller.session.toolPreferences.replacesSavedCopy = true
+        #expect(EditorView.keyCopyingWithoutClosing(controller.session.toolPreferences) == nil)
+        edit(controller)
+        Output.copy.perform(in: controller)
+        #expect(prepared == 1)
+        controller.session.toolPreferences.replacesSavedCopy = false
+        await controller.waitForPendingWork()
+        controller.session.toolPreferences.replacesSavedCopy = true
+        await controller.copy(thenClose: false).value
+        Output.saveAs.perform(in: controller)
+        await controller.waitForPendingWork()
+        #expect(outputs == [.save, .copy, .saveAs])
+        #expect(prepared == 1)
     }
 
     @Test(arguments: Output.allCases)

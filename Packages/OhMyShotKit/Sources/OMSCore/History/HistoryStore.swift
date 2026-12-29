@@ -103,6 +103,9 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
     /// even when the transform leaves the dimensions unchanged.
     package fileprivate(set) var usesOrientedOriginal: Bool?
 
+    /// The last ordinary export, constrained to the configured export folder.
+    public internal(set) var savedCopy: SavedCopy?
+
     /// Whether the capture is in Favorites.
     public var isFavorite: Bool { favorite == true }
 
@@ -153,6 +156,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         )
         item.usesOrientedOriginal = usesOrientedOriginal
         item.ordinaryRecording = ordinaryRecording
+        item.savedCopy = savedCopy
         return item
     }
 
@@ -469,6 +473,7 @@ public final class HistoryStore: Sendable {
             sourcePath: item.sourcePath, contentRevision: UUID()
         )
         updated.usesOrientedOriginal = usesOrientedOriginal ?? item.usesOrientedOriginal
+        updated.savedCopy = item.savedCopy
         try writeRecord(updated)
         return updated
     }
@@ -1113,6 +1118,17 @@ public final class HistoryStore: Sendable {
         let updated = current.withOutputProfile(output, clipboardFormat: clipboardFormat)
         if updated != current { try writeRecord(updated) }
         return updated
+    }
+
+    /// Record only the identity captured before publication. A late export cannot authorize
+    /// replacement for a newer edit or for an unrelated file now occupying that name.
+    public func setSavedCopy(_ copy: HistoryItem.SavedCopy?, of item: HistoryItem) throws {
+        beginWrite()
+        defer { endWrite() }
+        var current = try currentItem(matching: item)
+        guard current.effectiveContentRevision == item.effectiveContentRevision else { throw HistoryImageBatch.Failure.changed }
+        current.savedCopy = copy
+        try writeRecord(current)
     }
 
     /// The items older than the retention allows, except those in `keeping` (captures still on screen as
