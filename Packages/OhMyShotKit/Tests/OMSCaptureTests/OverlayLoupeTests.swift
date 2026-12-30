@@ -383,6 +383,24 @@ struct OverlayLoupeTests {
         #expect(view.debugPointerLayers.loupe == before && view.debugLoupeRoom == nil)
     }
 
+    @Test func pendingSelectionPutsAwayGuideLinesAndTheHeldMagnifier() throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false,
+                   captureLoupeStyle: .off, guideLines: .always)
+        view.show(fixture.frame, frozen: true)
+        view.magnifierKey = 6
+        view.holdMagnifier(true)
+        #expect(view.debugGuideLines != nil && view.debugPointerLayers.loupe != nil)
+        view.awaitAnnotation()
+        #expect(view.magnifierKey == nil && !view.magnifierHeld)
+        #expect(view.debugGuideLines == nil && view.debugPointerLayers.loupe == nil)
+        view.show(fixture.frame, frozen: true)
+        #expect(view.debugGuideLines == nil)
+        expectLensHidden(view, crosshair: false)
+    }
+
     /// Whatever the magnifier the rest of the time, Command brings its own, or none.
     @Test func commandBringsTheMagnifierChosenForIt() throws {
         let fixture = try fixture()

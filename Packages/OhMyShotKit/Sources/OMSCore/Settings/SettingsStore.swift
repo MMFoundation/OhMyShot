@@ -1168,11 +1168,7 @@ public final class SettingsStore {
             ?? URL.desktopDirectory
         freezeScreen = defaults.bool(forKey: Key.freezeScreen)
         screenshotShowsCursor = defaults.bool(forKey: Key.screenshotShowsCursor)
-        captureLoupeStyle = defaults.string(forKey: Key.captureLoupeStyle).flatMap(CaptureLoupeStyle.init(rawValue:)) ?? Default.captureLoupeStyle
-        captureLoupeSize = defaults.string(forKey: Key.captureLoupeSize).flatMap(CaptureLoupeSize.init(rawValue:)) ?? Default.captureLoupeSize
-        captureLoupeLook = defaults.data(forKey: Key.captureLoupeLook)
-            .flatMap { try? JSONDecoder().decode(CaptureLoupeLook.self, from: $0) } ?? CaptureLoupeLook()
-        captureGuideLines = defaults.string(forKey: Key.captureGuideLines).flatMap(CaptureGuideLines.init(rawValue:)) ?? Default.captureGuideLines
+        (captureLoupeStyle, captureLoupeSize, captureLoupeLook, captureGuideLines) = Self.magnifierSettings(in: defaults)
         shortcutHints = defaults.string(forKey: Key.shortcutHints).flatMap(ShortcutHints.init(rawValue:)) ?? Default.shortcutHints
         // Only a shape the picker lists is kept; anything else, a square included, is a square.
         let shape = defaults.string(forKey: Key.areaShape) ?? Default.areaShape
@@ -1502,6 +1498,15 @@ public final class SettingsStore {
         snapSelectionToElements = fresh.snapSelectionToElements
         showsCodesInSelection = fresh.showsCodesInSelection
         selfTimerDelay = fresh.selfTimerDelay
+    }
+
+    private static func magnifierSettings(in defaults: UserDefaults) -> (CaptureLoupeStyle, CaptureLoupeSize, CaptureLoupeLook, CaptureGuideLines) {
+        let style = defaults.string(forKey: Key.captureLoupeStyle).flatMap(CaptureLoupeStyle.init(rawValue:)) ?? Default.captureLoupeStyle
+        let size = defaults.string(forKey: Key.captureLoupeSize).flatMap(CaptureLoupeSize.init(rawValue:)) ?? Default.captureLoupeSize
+        let look = defaults.data(forKey: Key.captureLoupeLook)
+            .flatMap { try? JSONDecoder().decode(CaptureLoupeLook.self, from: $0) } ?? CaptureLoupeLook()
+        let guides = defaults.string(forKey: Key.captureGuideLines).flatMap(CaptureGuideLines.init(rawValue:)) ?? Default.captureGuideLines
+        return (style, size, look, guides)
     }
 
     /// A recording's choice: its own once it has one, else the choice for screenshots as it stands now, kept from then

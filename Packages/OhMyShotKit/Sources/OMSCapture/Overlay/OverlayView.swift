@@ -396,7 +396,7 @@ final class OverlayView: NSView {
         withoutAnimation {
             backdrop.contents = frozen ? frame.image : nil
             loupeImage.contents = frame.image
-            updatePointer(pointer)
+            if !isAnnotating { updatePointer(pointer) }
         }
         // C takes a color once there is a frame, and a frame set up here fits its area to it with B.
         refreshShortcuts()
@@ -774,6 +774,8 @@ final class OverlayView: NSView {
     /// Holds the display for pending window snapshots or a frozen area. Keep the selection
     /// visible, block further edits and let Escape cancel while the requested pixels arrive.
     func awaitAnnotation() {
+        magnifierKey = nil
+        holdMagnifier(false)
         isAnnotating = true
         awaitsAnnotation = true
         if showsSystemCrosshair { window?.invalidateCursorRects(for: self) }
@@ -781,8 +783,13 @@ final class OverlayView: NSView {
         refreshShortcuts()
         toolbar.isHidden = true
         selfTimerBar.isHidden = true
-        // A window taken with Return has its edge from here on, as one clicked does.
-        withoutAnimation { updateSelectionLayers() }
+        // Keep only the confirmed edges. The input aids would otherwise stay over the frozen area.
+        withoutAnimation {
+            for layer in [guideLines, crosshair, crosshairOutline, loupeShadow, loupe, loupeRim, loupePill.layer] {
+                layer.isHidden = true
+            }
+            updateSelectionLayers()
+        }
     }
 
     /// A secondary display shows only the portion of the confirmed window within its panel.
@@ -1590,6 +1597,32 @@ final class OverlayView: NSView {
             line.lineCap = .round
         }
 
+        buildLoupeLayers()
+        layOutGuideLines()
+        sizePill.setScale(display.backingScale)
+        hintPill.setScale(display.backingScale)
+        loupePill.setScale(display.backingScale)
+        keyList.setScale(display.backingScale)
+        // Over what a frame set up for its next step draws on this view (its views lie over this view's own layers),
+        // and over the lens raised there.
+        keyList.layer.zPosition = 2
+        shortcutPanel.setScale(display.backingScale)
+        // Over a frame set up for its next step too, but under the lens raised over it while an edge is dragged.
+        shortcutPanel.layer.zPosition = 0.5
+        windowPreviewLayer.frame = bounds
+        windowPreviewLayer.masksToBounds = true
+        occludedWindowOutline.frame = bounds
+        occludedWindowShade.frame = bounds
+        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, windowTint, outline, border, occludedWindowShade, occludedWindowOutline, snapEdges, lockedOutline, lockedBorder, guideLines, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, shortcutPanel.layer, keyList.layer] {
+            root.addSublayer(sublayer)
+        }
+        withoutAnimation {
+            applyAppearance()
+            updateSelectionLayers()
+        }
+    }
+
+    private func buildLoupeLayers() {
         layoutLoupe()
         loupe.masksToBounds = true
         loupe.backgroundColor = .white
@@ -1619,29 +1652,6 @@ final class OverlayView: NSView {
         loupeShadow.shadowOffset = CGSize(width: 0, height: -4)
         loupeRim.strokeColor = .white
         loupeRim.fillColor = nil
-
-        layOutGuideLines()
-        sizePill.setScale(display.backingScale)
-        hintPill.setScale(display.backingScale)
-        loupePill.setScale(display.backingScale)
-        keyList.setScale(display.backingScale)
-        // Over what a frame set up for its next step draws on this view (its views lie over this view's own layers),
-        // and over the lens raised there.
-        keyList.layer.zPosition = 2
-        shortcutPanel.setScale(display.backingScale)
-        // Over a frame set up for its next step too, but under the lens raised over it while an edge is dragged.
-        shortcutPanel.layer.zPosition = 0.5
-        windowPreviewLayer.frame = bounds
-        windowPreviewLayer.masksToBounds = true
-        occludedWindowOutline.frame = bounds
-        occludedWindowShade.frame = bounds
-        for sublayer in [backdrop, transientContent, room, windowPreviewLayer, windowTint, outline, border, occludedWindowShade, occludedWindowOutline, snapEdges, lockedOutline, lockedBorder, guideLines, crosshairOutline, crosshair, loupeShadow, loupe, loupeRim, hintPill.layer, sizePill.layer, loupePill.layer, shortcutPanel.layer, keyList.layer] {
-            root.addSublayer(sublayer)
-        }
-        withoutAnimation {
-            applyAppearance()
-            updateSelectionLayers()
-        }
     }
 
     private var usesSquareLens: Bool { captureLoupeStyle == .square && purpose != .color }
@@ -1858,9 +1868,15 @@ final class OverlayView: NSView {
         updateSelectionLoupe(at: point)
     }
 
+    private var hidesSelectionLoupe: Bool {
+        if isAnnotating { return true }
+        if magnifierHeld { return false }
+        if usesCenteredPicker { return hasStartedAreaSelection }
+        return purpose.showsSystemCrosshair(with: captureLoupeStyle)
+    }
+
     private func updateSelectionLoupe(at point: CGPoint) {
-        // Once an area is begun, the lens and its reading go; the crosshair, drawn above, marks the pointer.
-        if usesCenteredPicker && hasStartedAreaSelection || !magnifierHeld && purpose.showsSystemCrosshair(with: captureLoupeStyle) {
+        if hidesSelectionLoupe {
             for layer in [loupeShadow, loupe, loupeRim, loupePill.layer] { layer.isHidden = true }
             return
         }

@@ -572,14 +572,7 @@ final class CompositionRoot {
         })
     }
 
-    private func observeOverlaySettings(_ settings: SettingsStore) {
-        observeTextReaderSettings(settings)
-        observations.append(Task { [weak self] in
-            for await format in observeValues({ settings.colorFormat }) {
-                // Every overlay's magnifier reads in it, not only Pick Color's: C copies it while capturing.
-                self?.overlay.colorFormat = format
-            }
-        })
+    private func observeMagnifierSettings(_ settings: SettingsStore) {
         observations.append(Task { [weak self] in
             for await size in observeValues({ settings.captureLoupeSize }) {
                 self?.overlay.captureLoupeSize = size
@@ -600,6 +593,17 @@ final class CompositionRoot {
                 self?.overlay.captureLoupeStyle = style
             }
         })
+    }
+
+    private func observeOverlaySettings(_ settings: SettingsStore) {
+        observeTextReaderSettings(settings)
+        observations.append(Task { [weak self] in
+            for await format in observeValues({ settings.colorFormat }) {
+                // Every overlay's magnifier reads in it, not only Pick Color's: C copies it while capturing.
+                self?.overlay.colorFormat = format
+            }
+        })
+        observeMagnifierSettings(settings)
         observations.append(Task { [weak self] in
             // Every overlay lists its keys as Settings say, Pick Color's and Measure's as much as a capture's.
             for await hints in observeValues({ settings.shortcutHints }) {
