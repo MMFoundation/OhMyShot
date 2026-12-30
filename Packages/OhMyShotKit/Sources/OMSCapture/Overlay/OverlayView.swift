@@ -1881,46 +1881,48 @@ final class OverlayView: NSView {
             return
         }
 
-        // A lens on the pointer stays centered on the target, including at screen edges. Moving the lens
-        // away to keep it on screen would make its center cell point at the wrong location.
-        let diameter = loupeDiameter
         let isCentered = usesCenteredPicker || magnifierHeld || loupeLook.position == .centered
         let center = isCentered ? point : magnifiedLensCenter(for: point)
         for layer in [loupe, loupeRim, loupeShadow] { layer.position = center }
 
         let pixel = pixelCoordinate(at: point)
         if let frame = capturedFrame {
-            if usesCenteredPicker {
-                // Match the backdrop's coordinates exactly: this is a clear target, not a zoomed image.
-                loupeImage.contentsRect = CGRect(
-                    x: (point.x - diameter / 2) / bounds.width, y: (point.y - diameter / 2) / bounds.height,
-                    width: diameter / bounds.width, height: diameter / bounds.height
-                )
-            } else if magnifierHeld {
-                magnifyEdge(at: point)
-            } else {
-                loupeImage.contentsRect = contentsRect(around: pixel, in: frame.image)
-            }
-            let color = frame.color(atPixel: pixel.x, pixel.y)
-            updateLoupeCenter(for: color)
-            loupePill.swatch = color?.cgColor
-            // The reading is what a click (or C) copies, in Settings' notation.
-            let value = color.map { $0.string(in: colorFormat) }
-            loupePill.text = value.map { "\(pixel.x), \(pixel.y)   \($0)" } ?? "\(pixel.x), \(pixel.y)"
-            // VoiceOver hears the color under the crosshair while picking.
-            if purpose == .color { setAccessibilityValue(value) }
-            for layer in [loupe, loupeRim, loupeShadow] { layer.isHidden = false }
+            positionLensImage(in: frame, at: point, pixel: pixel)
             if isCentered {
                 crosshair.isHidden = true
                 crosshairOutline.isHidden = true
             }
-        } else {
-            loupePill.swatch = nil
-            if purpose == .color { setAccessibilityValue(nil) }
-            loupePill.text = "\(pixel.x), \(pixel.y)"
-            for layer in [loupe, loupeRim, loupeShadow] { layer.isHidden = true }
         }
+        for layer in [loupe, loupeRim, loupeShadow] { layer.isHidden = capturedFrame == nil }
+        updateLoupeReading(at: point, pixel: pixel, center: center)
+    }
+
+    private func positionLensImage(in frame: CapturedFrame, at point: CGPoint, pixel: (x: Int, y: Int)) {
+        if usesCenteredPicker {
+            // The actual-size lens matches the backdrop even when clipped by the display edge.
+            let diameter = loupeDiameter
+            loupeImage.contentsRect = CGRect(
+                x: (point.x - diameter / 2) / bounds.width, y: (point.y - diameter / 2) / bounds.height,
+                width: diameter / bounds.width, height: diameter / bounds.height
+            )
+        } else if magnifierHeld {
+            magnifyEdge(at: point)
+        } else {
+            loupeImage.contentsRect = contentsRect(around: pixel, in: frame.image)
+        }
+    }
+
+    private func updateLoupeReading(at point: CGPoint, pixel: (x: Int, y: Int), center: CGPoint) {
         loupePill.layer.isHidden = !loupeLook.showsReading || magnifierHeld
+        // The centered reticle adapts to the sampled color even when its label is off.
+        guard !loupePill.layer.isHidden || usesCenteredPicker else { return }
+        let color = capturedFrame?.color(atPixel: pixel.x, pixel.y)
+        updateLoupeCenter(for: color)
+        guard !loupePill.layer.isHidden else { return }
+        loupePill.swatch = color?.cgColor
+        let value = color.map { $0.string(in: colorFormat) }
+        loupePill.text = value.map { "\(pixel.x), \(pixel.y)   \($0)" } ?? "\(pixel.x), \(pixel.y)"
+        if purpose == .color { setAccessibilityValue(value) }
         positionLoupeReading(at: point, lensCenter: loupe.isHidden ? nil : center)
     }
 

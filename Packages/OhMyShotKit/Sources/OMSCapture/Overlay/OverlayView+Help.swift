@@ -268,6 +268,13 @@ extension OverlayView {
         ShortcutPanel.Row(key: KeyCap.arrows, label: String(localized: "Move the corner", bundle: .module))
     }
 
+    private var highlightHelp: String {
+        if guideLinesShow == .whileCommandHeld {
+            return String(localized: "Click to use the highlight. Hold Shift, Option or Control and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
+        }
+        return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
+    }
+
     private var selectionHelp: String {
         if mode == .window {
             if !selectedWindows.isEmpty {
@@ -275,12 +282,7 @@ extension OverlayView {
             }
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
-        if adjustsHighlight {
-            if guideLinesShow == .whileCommandHeld {
-                return String(localized: "Click to use the highlight. Hold Shift, Option or Control and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
-            }
-            return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
-        }
+        if adjustsHighlight { return highlightHelp }
         var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
             ? String(localized: "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over.", bundle: .module)
             : areaSelectionHelp

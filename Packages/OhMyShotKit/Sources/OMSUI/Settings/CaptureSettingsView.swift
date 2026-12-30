@@ -13,28 +13,6 @@ struct CaptureSettingsView: View {
     @Bindable var toolPreferences: EditorToolPreferences = .shared
     @State private var customizesToolbar = false
 
-    /// A pop-up menu with its name before it.
-    private func choice<Value: Hashable>(
-        _ name: Text, _ selection: Binding<Value>, _ values: [Value], _ title: KeyPath<Value, String>
-    ) -> some View {
-        Picker(selection: selection) {
-            ForEach(values, id: \.self) { Text(verbatim: $0[keyPath: title]).tag($0) }
-        } label: {
-            name
-        }
-        .fixedSize()
-    }
-
-    /// The same on a line of a grid, so that menus one under another line up.
-    private func choiceRow<Value: Hashable>(
-        _ name: Text, _ selection: Binding<Value>, _ values: [Value], _ title: KeyPath<Value, String>
-    ) -> some View {
-        GridRow {
-            name
-            choice(name, selection, values, title).labelsHidden()
-        }
-    }
-
     var body: some View {
         SettingsPane {
             SettingsHeading(title: SettingsSections.selection, first: true)
@@ -127,68 +105,7 @@ struct CaptureSettingsView: View {
                     }
                 }
             }
-            SettingsRow(String(localized: "Magnifier", bundle: .module), help: [
-                HelpTopic(String(localized: "Magnifier", bundle: .module), Text("What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Round and Square enlarge the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays. Off shows the crosshair alone.", bundle: .module)),
-                HelpTopic(String(localized: "Shortcut Hints", bundle: .module), Text("A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone.", bundle: .module)),
-            ]) {
-                HStack(spacing: 6) {
-                    Picker(selection: $settings.captureLoupeStyle) {
-                        ForEach(CaptureLoupeStyle.allCases, id: \.self) { style in
-                            Text(verbatim: style.title).tag(style)
-                        }
-                    } label: {
-                        Text("Magnifier", bundle: .module)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    if settings.captureLoupeStyle.hasSize {
-                        Picker(selection: $settings.captureLoupeSize) {
-                            ForEach(CaptureLoupeSize.allCases, id: \.self) { size in
-                                Text(verbatim: size.title).tag(size)
-                            }
-                        } label: {
-                            Text("Size", bundle: .module)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                }
-            }
-            SettingsRow(String(localized: "Magnifier Style", bundle: .module)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                        choiceRow(Text("Position", bundle: .module), $settings.captureLoupeLook.position, CaptureLoupeLook.Position.allCases, \.title)
-                        choiceRow(Text("Zoom", bundle: .module), $settings.captureLoupeLook.zoom, CaptureLoupeLook.Zoom.allCases, \.title)
-                        // The Magnifier row has it where the magnifier there has a size.
-                        if !settings.captureLoupeStyle.hasSize {
-                            choiceRow(Text("Size", bundle: .module), $settings.captureLoupeSize, CaptureLoupeSize.allCases, \.title)
-                        }
-                        choiceRow(Text("Border", bundle: .module), $settings.captureLoupeLook.border, CaptureLoupeLook.Border.allCases, \.title)
-                    }
-                    Toggle(isOn: $settings.captureLoupeLook.showsLines) {
-                        Text("Cross or grid", bundle: .module)
-                    }
-                    Toggle(isOn: $settings.captureLoupeLook.showsReading) {
-                        Text("Position and color", bundle: .module)
-                    }
-                }
-            }
-            SettingsRow(String(localized: "Guide Lines", bundle: .module)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker(selection: $settings.captureGuideLines) {
-                        ForEach(CaptureGuideLines.allCases, id: \.self) { lines in
-                            Text(verbatim: lines.title).tag(lines)
-                        }
-                    } label: {
-                        Text("Guide Lines", bundle: .module)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    if settings.captureGuideLines == .whileCommandHeld {
-                        choice(Text("Magnifier with ⌘", bundle: .module), $settings.captureLoupeLook.withCommand, CaptureLoupeStyle.allCases, \.title)
-                    }
-                }
-            }
+            MagnifierSettings(settings: settings)
             SettingsRow(String(localized: "Shortcut Hints", bundle: .module)) {
                 Picker(selection: $settings.shortcutHints) {
                     ForEach(ShortcutHints.allCases, id: \.self) { hints in
@@ -272,6 +189,98 @@ struct CaptureSettingsView: View {
                     Toggle(isOn: $toolPreferences.replacesSavedCopy) {
                         Text("Copy and Save replace the saved copy", bundle: .module)
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The selection lens, its appearance and the optional full-display guides share the same size preference.
+private struct MagnifierSettings: View {
+    @Bindable var settings: SettingsStore
+
+    /// A pop-up menu with its name before it.
+    private func choice<Value: Hashable>(
+        _ name: Text, _ selection: Binding<Value>, _ values: [Value], _ title: KeyPath<Value, String>
+    ) -> some View {
+        Picker(selection: selection) {
+            ForEach(values, id: \.self) { Text(verbatim: $0[keyPath: title]).tag($0) }
+        } label: {
+            name
+        }
+        .fixedSize()
+    }
+
+    /// The same on a line of a grid, so that menus one under another line up.
+    private func choiceRow<Value: Hashable>(
+        _ name: Text, _ selection: Binding<Value>, _ values: [Value], _ title: KeyPath<Value, String>
+    ) -> some View {
+        GridRow {
+            name
+            choice(name, selection, values, title).labelsHidden()
+        }
+    }
+
+    var body: some View {
+        SettingsRow(String(localized: "Magnifier", bundle: .module), help: [
+            HelpTopic(String(localized: "Magnifier", bundle: .module), Text("What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Round and Square enlarge the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays. Off shows the crosshair alone.", bundle: .module)),
+            HelpTopic(String(localized: "Shortcut Hints", bundle: .module), Text("A small panel in a corner of the screen lists the keys that work at that moment, each with a few words: while you choose an area or a window, pick a color, measure, or adjust the area you chose. It steps out of the pointer’s way and is never in a capture. Always shows it as soon as the overlay opens. When ? Is Pressed shows it once you press ?, and ? again shows the keys in full sentences. With Off, ? shows the full sentences alone.", bundle: .module)),
+        ]) {
+            HStack(spacing: 6) {
+                Picker(selection: $settings.captureLoupeStyle) {
+                    ForEach(CaptureLoupeStyle.allCases, id: \.self) { style in
+                        Text(verbatim: style.title).tag(style)
+                    }
+                } label: {
+                    Text("Magnifier", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if settings.captureLoupeStyle.hasSize {
+                    Picker(selection: $settings.captureLoupeSize) {
+                        ForEach(CaptureLoupeSize.allCases, id: \.self) { size in
+                            Text(verbatim: size.title).tag(size)
+                        }
+                    } label: {
+                        Text("Size", bundle: .module)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
+        SettingsRow(String(localized: "Magnifier Style", bundle: .module)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                    choiceRow(Text("Position", bundle: .module), $settings.captureLoupeLook.position, CaptureLoupeLook.Position.allCases, \.title)
+                    choiceRow(Text("Zoom", bundle: .module), $settings.captureLoupeLook.zoom, CaptureLoupeLook.Zoom.allCases, \.title)
+                    // The Magnifier row has it where the magnifier there has a size.
+                    if !settings.captureLoupeStyle.hasSize {
+                        choiceRow(Text("Size", bundle: .module), $settings.captureLoupeSize, CaptureLoupeSize.allCases, \.title)
+                    }
+                    choiceRow(Text("Border", bundle: .module), $settings.captureLoupeLook.border, CaptureLoupeLook.Border.allCases, \.title)
+                }
+                Toggle(isOn: $settings.captureLoupeLook.showsLines) {
+                    Text("Cross or grid", bundle: .module)
+                }
+                Toggle(isOn: $settings.captureLoupeLook.showsReading) {
+                    Text("Position and color", bundle: .module)
+                }
+            }
+        }
+        SettingsRow(String(localized: "Guide Lines", bundle: .module)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(selection: $settings.captureGuideLines) {
+                    ForEach(CaptureGuideLines.allCases, id: \.self) { lines in
+                        Text(verbatim: lines.title).tag(lines)
+                    }
+                } label: {
+                    Text("Guide Lines", bundle: .module)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if settings.captureGuideLines == .whileCommandHeld {
+                    choice(Text("Magnifier with ⌘", bundle: .module), $settings.captureLoupeLook.withCommand, CaptureLoupeStyle.allCases, \.title)
                 }
             }
         }
