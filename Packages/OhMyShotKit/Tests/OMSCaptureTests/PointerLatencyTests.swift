@@ -19,11 +19,11 @@ struct PointerLatencyTests {
         return String(format: "n %d, median %.3f p95 %.3f max %.3f (>8.33ms %d)", samples.count, at(0.5), at(0.95), at(1), samples.filter { $0 > 8.33 }.count)
     }
 
-    /// Optional CPU replay of the picker. No actual screen, cursor or recorded content is read.
+    /// Optional CPU replay of the picker. Uses generated frames and leaves the physical cursor alone.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_POINTER_BENCHMARK"] == "1"), .timeLimit(.minutes(3)))
     func dualRetinaPointerLatency() async throws {
         let displays = (0..<2).map { i in
-            DisplayInfo(id: CGDirectDisplayID(101 + i), name: "Fixture", frame: CGRect(x: 100_000 + 1920*i, y: 0, width: 1920, height: 1080),
+            DisplayInfo(id: CGDirectDisplayID(101 + i), name: "Fixture", frame: CGRect(x: 100_000 + 1920 * i, y: 0, width: 1920, height: 1080),
                         pixelSize: CGSize(width: 3840, height: 2160), backingScale: 2, maximumPotentialEDR: 1)
         }
         let layout = DisplayLayout(displays: displays)
@@ -45,28 +45,13 @@ struct PointerLatencyTests {
         var drawn = 0
         var begins = [Double](), ready = [Double](), moves = [Double](), crossings = [Double]()
         for round in 0..<10 {
-            controller.injectedFrames = frames
-            let start = ContinuousClock.now
-            var visible = Set<CGDirectDisplayID>()
-            controller.injectedFramePresented = { visible.insert($0) }
-            controller.begin(mode: .area, purpose: .screenshot) { _ in }
-            begins.append(Self.ms(.now - start))
-            while controller.isActive, visible.count < 2, .now - start < .seconds(3) { await Task.yield() }
-            try #require(visible.count == 2)
-            ready.append(Self.ms(.now - start))
-            let left = try #require(controller.overlayView(for: displays[0].id))
-            for i in 0..<120 {
-                let x = (i * 31 + round * 17) % 3840
-                let point = CGPoint(x: 100_000 + x, y: 200 + (i * 9) % 580)
-                let tick = ContinuousClock.now
-                controller.overlayView(left, didMovePointerTo: point)
-                CATransaction.flush()
-                let duration = Self.ms(.now - tick)
-                if left.debugPointerLayers.crosshair { drawn += 1 }
-                moves.append(duration)
-                if x < 31 || (1920..<1951).contains(x) { crossings.append(duration) }
-                if i % 15 == 0 { await Task.yield() }
-            }
+            let timing = try await begin(controller, frames: frames)
+            begins.append(timing.synchronous)
+            ready.append(timing.frames)
+            let run = try await move(controller, displayID: displays[0].id, round: round)
+            moves += run.moves
+            crossings += run.crossings
+            drawn += run.drawn
             controller.cancel()
             try await Task.sleep(for: .milliseconds(30))
         }
@@ -76,6 +61,40 @@ struct PointerLatencyTests {
         print("POINTER crossings", Self.summary(crossings))
         #expect(drawn == 0, "WindowServer should own the default crosshair")
         print("POINTER startSamples", ready)
+    }
+
+    private func begin(
+        _ controller: OverlayController, frames: [CGDirectDisplayID: CapturedFrame]
+    ) async throws -> (synchronous: Double, frames: Double) {
+        controller.injectedFrames = frames
+        let start = ContinuousClock.now
+        var visible = Set<CGDirectDisplayID>()
+        controller.injectedFramePresented = { visible.insert($0) }
+        controller.begin(mode: .area, purpose: .screenshot) { _ in }
+        let synchronous = Self.ms(.now - start)
+        while controller.isActive, visible.count < 2, .now - start < .seconds(3) { await Task.yield() }
+        try #require(visible.count == 2)
+        return (synchronous, Self.ms(.now - start))
+    }
+
+    private func move(
+        _ controller: OverlayController, displayID: CGDirectDisplayID, round: Int
+    ) async throws -> (moves: [Double], crossings: [Double], drawn: Int) {
+        var moves = [Double](), crossings = [Double](), drawn = 0
+        let left = try #require(controller.overlayView(for: displayID))
+        for i in 0..<120 {
+            let x = (i * 31 + round * 17) % 3840
+            let point = CGPoint(x: 100_000 + x, y: 200 + (i * 9) % 580)
+            let tick = ContinuousClock.now
+            controller.overlayView(left, didMovePointerTo: point)
+            CATransaction.flush()
+            let duration = Self.ms(.now - tick)
+            if left.debugPointerLayers.crosshair { drawn += 1 }
+            moves.append(duration)
+            if x < 31 || (1920..<1951).contains(x) { crossings.append(duration) }
+            if i % 15 == 0 { await Task.yield() }
+        }
+        return (moves, crossings, drawn)
     }
 }
 #endif

@@ -199,21 +199,26 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         for point in [onButton, end, onButton] {
             controller.overlayView(left, didMovePointerTo: point)
             #expect(!cursor.isHidden)
-            #expect(!left.debugPointerLayers.crosshair && !right.debugPointerLayers.crosshair)
+            #expect(!left.debugPointerLayers.crosshair)
+            #expect(!right.debugPointerLayers.crosshair)
         }
         controller.overlayView(left, didPressAt: onButton)
         controller.overlayView(left, didDragTo: end, modifiers: [])
-        #expect(!cursor.isHidden && !right.debugPointerLayers.crosshair)
+        #expect(!cursor.isHidden)
+        #expect(!right.debugPointerLayers.crosshair)
         controller.overlayView(left, didNudge: CGVector(dx: 1, dy: 0))
-        #expect(cursor.isHidden && right.debugPointerLayers.crosshair)
+        #expect(cursor.isHidden)
+        #expect(right.debugPointerLayers.crosshair)
         #expect(controller.debugPointer == CGPoint(x: end.x + 0.5, y: end.y))
         right.show(try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1), frozen: true)
         left.keyDown(with: try key("z", code: 6))
-        #expect(cursor.isHidden && right.debugPointerLayers.crosshair)
+        #expect(cursor.isHidden)
+        #expect(right.debugPointerLayers.crosshair)
         right.keyUp(with: try key("z", code: 6, type: .keyUp))
         controller.overlayViewDidResetDrag(left)
         controller.overlayView(left, didMovePointerTo: onButton)
-        #expect(!cursor.isHidden && !left.debugPointerLayers.crosshair)
+        #expect(!cursor.isHidden)
+        #expect(!left.debugPointerLayers.crosshair)
     }
 
     /// The system's crosshair stays in the middle of the guide lines unless Command brings a lens over it, and is back after.
