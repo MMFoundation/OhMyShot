@@ -24,6 +24,9 @@ struct RecordingCaptionOptionsRow: View {
 }
 
 struct RecordingCaptionOptionsView: View {
+    // Fit the appearance controls above the fixed buttons. The form can still scroll on
+    // smaller screens or when a language needs download or permission controls.
+    static let preferredSize = CGSize(width: 544, height: 740)
     @Binding var options: RecordingCaptionSettings
     @Environment(\.dismiss) private var dismiss
     @State private var preview: RecordingCaptionsPanel?
@@ -36,7 +39,8 @@ struct RecordingCaptionOptionsView: View {
                 Toggle(isOn: $options.enabled) { Text("Caption recorded audio", bundle: .module) }
                     .toggleStyle(.switch)
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
             CaptionSample(style: options)
                 .padding(.horizontal, 20)
             Form {
@@ -67,7 +71,8 @@ struct RecordingCaptionOptionsView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(minWidth: 520, idealWidth: 544, maxWidth: 600, minHeight: 480, idealHeight: 676, maxHeight: 742)
+        .frame(minWidth: 520, idealWidth: Self.preferredSize.width, maxWidth: 600,
+               minHeight: 480, idealHeight: Self.preferredSize.height, maxHeight: 760)
         .onChange(of: options) { _, next in preview?.apply(next) }
         .onDisappear { closePreview() }
     }
@@ -106,7 +111,7 @@ private struct CaptionSample: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(height: 78)
+        .frame(height: 64)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 }

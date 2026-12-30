@@ -167,7 +167,7 @@ enum InterfaceChecks {
         preferences.recordingCaptions.translation = "zh-Hans"
         let binding = Binding(get: { preferences.recordingCaptions }, set: { preferences.recordingCaptions = $0 })
         let host = NSHostingView(rootView: RecordingCaptionOptionsView(options: binding))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 544, height: 676),
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: RecordingCaptionOptionsView.preferredSize),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = appearance
@@ -178,6 +178,14 @@ enum InterfaceChecks {
         defer { window.close() }
         let report = try await inspect(window, "caption-settings")
         precondition(report.controls > 8)
+        if let viewport = report.tree.first(where: { $0.role == "AXScrollArea" })?.frame,
+           !report.named.contains(where: { $0.role == "AXButton" && $0.path.contains("AXScrollArea") }) {
+            guard let slider = report.named.first(where: { $0.role == "AXSlider" })?.frame,
+                  viewport.count == 4, slider.count == 4, slider[1] >= viewport[1],
+                  slider[1] + slider[3] <= viewport[1] + viewport[3] else {
+                preconditionFailure("Caption opacity should fit above the footer at the default size")
+            }
+        }
         let region = NSScreen.screens.first?.visibleFrame ?? frameForCaptions
         let captions = RecordingCaptionsPanel(style: preferences.recordingCaptions, region: region)
         defer { captions.close() }
