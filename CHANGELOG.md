@@ -9,6 +9,22 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
+### Live captions and recording controls
+
+- **Read along as you record.** Turn on Live Captions in Settings › Recording & Replay. Choose microphone or computer audio and the spoken language. With the language packs installed, your Mac can translate as you speak.
+- **Choose what viewers see.** Drag or resize the captions and adjust the font, size, background and opacity. Keep them on your screen, include them in the video or save a separate SRT file.
+- **Continue a recording.** Right-click a MOV or MP4 thumbnail in Quick Access and choose “Continue Recording…” to start the next take. OhMyShot joins both takes in a new MP4, keeps the original and skips automatic upload for the combined video.
+- **Open the menu without stopping.** Option-click the recording timer for the OhMyShot menu. Right-click for recording controls. You can also set a regular click to open the menu.
+- **Zoom in on an edge.** Hold Z while selecting an area for a screenshot. Release it on either display to return to your usual view. Customize the magnifier and guide lines in Capture Setup.
+- **Switch to a window with Space.** In Capture Area, press Space before dragging to choose a window. Hold Shift-Space to move a highlighted area with the pointer.
+- **Keep the crosshair in sight.** When the magnifier sits beside the pointer, macOS moves the crosshair as the screenshot loads. If you hide desktop icons during capture, OhMyShot can reuse the prepared wallpaper for the next shot.
+
+Thanks to [@akaready] for the capture improvements ([#184], [#185], [#186]) and [@LISMSDXMT] for suggesting the recording features ([#181], [#182], [#183]).
+
+[Changes in this release][0.15.0 changes]
+
 ## [0.14.1] - 2026-12-30
 
 ### Custom cards and faster saving
@@ -887,7 +903,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.15.0
+[0.15.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.1
 [0.14.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.0
@@ -921,6 +939,13 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 [#178]: https://github.com/MMFoundation/OhMyShot/pull/178
 [#179]: https://github.com/MMFoundation/OhMyShot/pull/179
 [#180]: https://github.com/MMFoundation/OhMyShot/pull/180
+[#181]: https://github.com/MMFoundation/OhMyShot/issues/181
+[#182]: https://github.com/MMFoundation/OhMyShot/issues/182
+[#183]: https://github.com/MMFoundation/OhMyShot/issues/183
+[#184]: https://github.com/MMFoundation/OhMyShot/pull/184
+[#185]: https://github.com/MMFoundation/OhMyShot/pull/185
+[#186]: https://github.com/MMFoundation/OhMyShot/pull/186
+[@LISMSDXMT]: https://github.com/LISMSDXMT
 [@akaready]: https://github.com/akaready
 [#162]: https://github.com/MMFoundation/OhMyShot/issues/162
 [2e7a1cb]: https://github.com/MMFoundation/OhMyShot/commit/2e7a1cb1876bcee9342870a0c68b6099117a4d29

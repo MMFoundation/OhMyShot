@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
+### Sous-titres en direct et commandes d’enregistrement
+
+- **Suivez les sous-titres en direct.** Dans Réglages › Enregistrement et replay, activez « Sous-titres en direct ». Choisissez le micro ou l’audio de l’ordinateur et la langue parlée. Une fois les langues téléchargées, votre Mac peut aussi traduire en temps réel.
+- **Choisissez l’apparence et le format de sortie.** Faites glisser les sous-titres pour les déplacer ou tirez sur un coin pour les redimensionner. Réglez la police, la taille du texte, le fond et l’opacité. Affichez-les uniquement à l’écran, incrustez-les dans la vidéo ou enregistrez un fichier SRT séparé.
+- **Poursuivez un enregistrement.** Dans Accès rapide, faites un clic droit sur la vignette d’un fichier MOV ou MP4 et choisissez « Continuer l’enregistrement… ». OhMyShot réunit les deux prises dans un nouveau MP4, conserve l’original et désactive l’envoi automatique pour la vidéo assemblée.
+- **Ouvrez le menu sans interrompre l’enregistrement.** Cliquez sur le minuteur en maintenant la touche Option enfoncée pour ouvrir le menu OhMyShot. Un clic droit affiche les commandes d’enregistrement. Vous pouvez aussi choisir d’ouvrir le menu d’un simple clic.
+- **Agrandissez un bord avec la touche Z.** Maintenez Z enfoncée pendant la sélection d’une zone à capturer. Relâchez la touche, même sur un autre écran, pour revenir à la vue habituelle. Réglez la loupe et les lignes de repère dans « Mode de capture ».
+- **Sélectionnez une fenêtre avec la barre d’espace.** Dans « Capturer une zone », appuyez sur Espace avant de faire glisser le pointeur pour choisir une fenêtre. Maintenez Maj et Espace enfoncées pour déplacer la zone en surbrillance avec le pointeur.
+- **Gardez le réticule en vue.** Lorsque la loupe est à côté du pointeur, macOS déplace le réticule pendant le chargement de la capture. Si vous masquez les icônes du bureau, OhMyShot peut réutiliser le fond d’écran déjà préparé pour la capture suivante.
+
 ## [0.14.1] - 2026-12-30
 
 ### Cartes sur mesure et enregistrement simplifié

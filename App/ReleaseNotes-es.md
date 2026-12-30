@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
+### Subtítulos en directo y controles de grabación
+
+- **Lee los subtítulos mientras grabas.** Activa «Subtítulos en directo» en Ajustes › Grabación y repetición. Elige el micrófono o el audio del ordenador y el idioma que se habla. Con los paquetes de idiomas instalados, el Mac también puede traducir en tiempo real.
+- **Decide cómo se ven y se guardan.** Arrastra los subtítulos para moverlos o tira de una esquina para cambiar su tamaño. Ajusta la fuente, el tamaño del texto, el fondo y la opacidad. Puedes verlos solo en pantalla, incluirlos en el vídeo o guardar un archivo SRT.
+- **Continúa una grabación.** Haz clic con el botón derecho en la miniatura de un MOV o MP4 en Acceso rápido y elige «Continuar grabación…». OhMyShot une las dos tomas en un nuevo MP4, conserva el original y no sube el vídeo combinado automáticamente.
+- **Abre el menú sin detener la grabación.** Mantén pulsada Opción y haz clic en el temporizador para abrir el menú de OhMyShot. El botón derecho muestra los controles de grabación. También puedes configurar el menú para abrirlo con un clic normal.
+- **Amplía los bordes con Z.** Mantén pulsada la tecla Z al seleccionar el área de una captura. Al soltarla, incluso en otra pantalla, vuelves a la vista habitual. Puedes ajustar la lupa y las líneas de guía en «Cómo capturar».
+- **Selecciona una ventana con la barra espaciadora.** En «Capturar área», pulsa la barra espaciadora antes de arrastrar para elegir una ventana. Mantén pulsadas Mayúsculas y la barra espaciadora para mover el área resaltada con el puntero.
+- **Mantén la cruz a la vista.** Si la lupa está junto al puntero, macOS mueve la cruz mientras se carga la captura. Si ocultas los iconos del escritorio, OhMyShot puede reutilizar el fondo preparado en la siguiente captura.
+
 ## [0.14.1] - 2026-12-30
 
 ### Tarjetas a tu gusto y guardado más rápido
