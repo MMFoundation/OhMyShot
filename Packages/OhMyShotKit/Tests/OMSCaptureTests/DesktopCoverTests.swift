@@ -109,6 +109,8 @@ struct DesktopCoverTests {
             reads += 1
             return Dictionary(uniqueKeysWithValues: displays.map { ($0.id, picture) })
         }
+        var time = ContinuousClock.now
+        cover.now = { time }
         cover.canReadScreen = { true }
         defer {
             while cover.isTemporarilyHidden { cover.endTemporaryHide() }
@@ -135,9 +137,16 @@ struct DesktopCoverTests {
         #expect(changes == prepared, "Showing kept covers leaves the capturable content as it is")
         #expect(reads == 1, "Two captures should reuse the prepared pictures")
         cover.endTemporaryHide()
+        // The wallpaper can change while no capture is active, without a system notification.
+        time += .seconds(600)
+        cover.beginTemporaryHide()
+        await cover.waitForRefresh()
+        #expect(reads == 2, "Refresh expired pictures before the next capture")
+        #expect(cover.windowIDs == windows)
+        cover.endTemporaryHide()
         cover.refresh()
         await cover.waitForRefresh()
-        #expect(reads == 2)
+        #expect(reads == 3)
         cover.staysReady = false
         #expect(cover.debugSummary == "no covers")
     }
