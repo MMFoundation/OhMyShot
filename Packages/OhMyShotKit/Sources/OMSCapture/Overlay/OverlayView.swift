@@ -745,6 +745,8 @@ final class OverlayView: NSView {
         refreshShortcuts()
         toolbar.isHidden = true
         selfTimerBar.isHidden = true
+        // A window taken with Return has its edge from here on, as one clicked does.
+        withoutAnimation { updateSelectionLayers() }
     }
 
     /// A secondary display shows only the portion of the confirmed window within its panel.

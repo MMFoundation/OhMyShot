@@ -97,6 +97,16 @@ struct AllInOneWindowHoverTests {
         #expect(view.border.path?.contains(inside) == true && view.border.path?.contains(corner) == false && view.windowTint.path == nil)
     }
 
+    /// Return takes the window without a press: waiting for its picture, it shows as taken.
+    @Test func aWindowWaitingForAnnotationHasItsEdge() {
+        let view = OverlayView(display: Self.left)
+        defer { view.clear() }
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: [Self.front], showsToolbar: false, purpose: .annotate)
+        #expect(view.windowTint.path != nil && view.border.path == nil)
+        view.awaitAnnotation()
+        #expect(view.windowTint.path == nil && view.border.path != nil)
+    }
+
     /// A press keeps the window under it while it stays within the drag threshold (under 4 pixels either way), and lets
     /// it go for good once it is a drag, even when the drag comes back to where it began.
     @Test func aPressIsAClickUntilItIsDragged() throws {
