@@ -4,20 +4,25 @@ import OMSDesign
 import QuartzCore
 
 extension OverlayView {
-    /// The shape of a window at `frame` as `display` shows it: rounded, and cut square where the display ends, in the
-    /// display's own points, y up unless `flipped`. Nil when none of it is there.
-    static func windowPath(_ frame: CGRect, on display: DisplayInfo, flipped: Bool = false) -> CGPath? {
+    /// The shape of a window at `frame` as `display` shows it: the corners it is drawn with, cut square where the
+    /// display ends, in the display's own points, y up unless `flipped`. Nil when none of it is there.
+    static func windowPath(
+        _ frame: CGRect, radius: CGFloat = WindowCorners.usualRadius, on display: DisplayInfo, flipped: Bool = false
+    ) -> CGPath? {
         let part = frame.intersection(display.frame)
         guard !part.isNull, !part.isEmpty else { return nil }
         func local(_ rect: CGRect) -> CGRect {
             flipped ? AreaFrame.local(rect, on: display) : rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
         }
-        let shape = CGPath.continuousRoundedRect(local(frame), radius: 12)
+        let shape = CGPath.continuousRoundedRect(local(frame), radius: radius)
         return part == frame ? shape : shape.intersection(CGPath(rect: local(part), transform: nil))
     }
 
-    static func windowPaths(_ frames: [CGRect], on display: DisplayInfo, flipped: Bool = false) -> [CGPath] {
-        frames.compactMap { windowPath($0, on: display, flipped: flipped) }
+    /// `radii` go with `frames` in order; a window without one has the usual corners.
+    static func windowPaths(_ frames: [CGRect], radii: [CGFloat] = [], on display: DisplayInfo, flipped: Bool = false) -> [CGPath] {
+        frames.enumerated().compactMap { index, frame in
+            windowPath(frame, radius: index < radii.count ? radii[index] : WindowCorners.usualRadius, on: display, flipped: flipped)
+        }
     }
 
     static func combinedPath(_ paths: [CGPath]) -> CGPath {
@@ -134,9 +139,9 @@ extension OverlayView {
 
     private func drawSelectionEdges(in rect: CGRect, windowPreview: WindowPreview, roomPath: CGMutablePath) {
         let windowRects = windowPreview.rects.map(local)
-        var paths = windowPreview.windows.compactMap { Self.windowPath($0.frame, on: display) }
+        var paths = windowPreview.windows.compactMap { Self.windowPath($0.frame, radius: $0.cornerRadius, on: display) }
         if mode == .window, pickedElement == nil, let hoveredWindow {
-            paths = Self.windowPaths([hoveredWindow.frame], on: display)
+            paths = Self.windowPaths([hoveredWindow.frame], radii: [hoveredWindow.cornerRadius], on: display)
         }
         if paths.isEmpty { paths.append(CGPath(rect: rect, transform: nil)) }
         roomPath.addPath(SelectionChromeView.unionPath(paths) ?? Self.combinedPath(paths))
@@ -228,7 +233,7 @@ extension OverlayView {
     private func updateMultiWindowSelectionLayers() {
         let lockedOnDisplay = selectedWindows.enumerated().compactMap { index, win in
             visiblePart(of: win).flatMap { part in
-                Self.windowPath(win.frame, on: display).map {
+                Self.windowPath(win.frame, radius: win.cornerRadius, on: display).map {
                     LockedWindow(index: index, rect: local(part), path: $0)
                 }
             }
@@ -236,7 +241,7 @@ extension OverlayView {
         // Return confirms the locked set, never an additional window under the pointer.
         let candidate = awaitsAnnotation ? nil : hoveredWindow.flatMap { selectedWindows.contains($0) ? nil : $0 }
         let hoveredRect = candidate.flatMap(visiblePart).map(local)
-        let hoveredPath = candidate.flatMap { Self.windowPath($0.frame, on: display) }
+        let hoveredPath = candidate.flatMap { Self.windowPath($0.frame, radius: $0.cornerRadius, on: display) }
         cutOutWindows(lockedOnDisplay.map(\.path) + [hoveredPath].compactMap { $0 })
         outlineLockedWindows(lockedOnDisplay)
         showOrderBadges(lockedOnDisplay)

@@ -21,6 +21,8 @@ nonisolated public struct WindowTarget: Equatable, Sendable {
     var hasPaddedPopupBounds = false
     var isFocusSensitive = false
     var globalAlpha: CGFloat = 1
+    /// The radius of the corners it is drawn with, in points.
+    var cornerRadius = WindowCorners.usualRadius
 
     public var isOnScreenPopup: Bool { isPopupMenu }
     public var isFocusSensitiveWindow: Bool { isFocusSensitive }
@@ -228,8 +230,17 @@ public enum WindowCatalog {
     }
 
     nonisolated struct CaptureScene: Sendable {
-        let targets: [WindowTarget]
+        private(set) var targets: [WindowTarget]
         let unobscured: [WindowTarget]
+
+        func readingCorners() -> Self {
+            let radii = WindowCorners.radii(of: targets.map(\.id))
+            var scene = self
+            for index in targets.indices {
+                scene.targets[index].cornerRadius = radii[targets[index].id] ?? WindowCorners.usualRadius
+            }
+            return scene
+        }
 
         /// Our own windows change appearance when the overlay takes the keyboard too.
         /// Keep their native pictures before focus changes, in the existing bounded queue.
@@ -412,7 +423,7 @@ public enum WindowCatalog {
             excludingOccluders: excludingOccluders, collectsFallback: collectsFallback,
             bundleIdentifier: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
             activationPolicy: { NSRunningApplication(processIdentifier: $0)?.activationPolicy }
-        )
+        ).readingCorners()
     }
 
     nonisolated static func captureScene(

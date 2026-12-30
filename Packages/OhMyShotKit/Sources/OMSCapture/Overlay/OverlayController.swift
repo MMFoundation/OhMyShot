@@ -2323,7 +2323,7 @@ public final class OverlayController {
     /// is the system's again (for the frame's resize cursors; marks need the arrow, the I-beam, and the resize
     /// cursors), only this display stays (the others would start selections of their own), and the overlay's own
     /// selection, readings, crosshair, and bar step aside, since what is set up draws its own.
-    func keepOnly(_ entry: Entry, windowFrames: [CGRect] = []) {
+    func keepOnly(_ entry: Entry, windowFrames: [CGRect] = [], windowRadii: [CGFloat] = []) {
         stopStartupPress()
         endAdjustment()
         cursorVisibility?.end()
@@ -2334,7 +2334,7 @@ public final class OverlayController {
                 frameLeases[id] = nil
             }
         } else {
-            updateSecondaryWindowOutlines(windowFrames, excluding: entry.view.display.id)
+            updateSecondaryWindowOutlines(windowFrames, radii: windowRadii, excluding: entry.view.display.id)
         }
         entry.view.enterAnnotation()
         entry.panel.configureInput(acceptingInput: true, suppressingInputUntilComparison: false)
@@ -2343,7 +2343,7 @@ public final class OverlayController {
         if presentsPanels { entry.panel.makeKey() }
     }
 
-    func updateSecondaryWindowOutlines(_ frames: [CGRect], excluding setupDisplay: CGDirectDisplayID) {
+    func updateSecondaryWindowOutlines(_ frames: [CGRect], radii: [CGFloat] = [], excluding setupDisplay: CGDirectDisplayID) {
         for (id, entry) in entries where id != setupDisplay {
             guard frames.contains(where: { $0.intersects(entry.view.display.frame) }) else {
                 entry.panel.orderOut(nil)
@@ -2351,7 +2351,7 @@ public final class OverlayController {
             }
             entry.panel.configureInput(acceptingInput: false, suppressingInputUntilComparison: false)
             entry.view.enterAnnotation()
-            entry.view.showConfirmedWindowOutlines(frames)
+            entry.view.showConfirmedWindowOutlines(frames, radii: radii)
             if presentsPanels, !entry.panel.isVisible { entry.panel.orderFrontRegardless() }
         }
     }
@@ -2795,7 +2795,7 @@ extension OverlayController {
     func updateSetupWindowPreviews(in setup: AllInOneSetupView) {
         if setup.isAdjustingWindows { deferredCapture = nil }
         let snapshots = setup.isAdjustingWindows ? [] : setupSnapshots ?? []
-        updateSecondaryWindowOutlines(snapshots.isEmpty ? [] : setup.displayedWindowFrames, excluding: setup.display.id)
+        updateSecondaryWindowOutlines(snapshots.isEmpty ? [] : setup.displayedWindowFrames, radii: setup.windowRadii, excluding: setup.display.id)
         for entry in entries.values { entry.view.showWindowPreviews(snapshots) }
     }
 
@@ -2998,7 +2998,7 @@ extension OverlayController {
                 throw CaptureError.emptyResult
             }
             setup.removeFromSuperview()
-            keepOnly(entry, windowFrames: frames)
+            keepOnly(entry, windowFrames: frames, windowRadii: snapshots.map(\.target.cornerRadius))
             if presentsPanels {
                 entry.panel.orderFrontRegardless()
                 entry.panel.makeKey()

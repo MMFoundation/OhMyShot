@@ -22,6 +22,7 @@ extension OverlayController {
             display: display, area: area, offersUpload: (options.allInOne?.offersUpload ?? false) && !sizing,
             showsCopy: options.allInOne?.showsCopy ?? true, kind: sizing ? .sizing : .allInOne,
             ratio: (sizing ? ratio : nil) ?? options.overrides.lockedAspectRatio, windowFrames: targets.map(\.frame),
+            windowRadii: targets.map(\.cornerRadius),
             annotates: sizing && purpose == .annotate,
             defaultSelfTimerDelay: options.allInOneTimerPreset ?? options.allInOne?.selfTimerDelay ?? 5,
             toolbar: options.allInOne?.toolbar ?? ItemLayout()

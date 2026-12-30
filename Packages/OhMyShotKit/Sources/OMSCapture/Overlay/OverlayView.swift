@@ -793,8 +793,8 @@ final class OverlayView: NSView {
     }
 
     /// A secondary display shows only the portion of the confirmed window within its panel.
-    func showConfirmedWindowOutlines(_ frames: [CGRect]) {
-        let path = Self.combinedPath(Self.windowPaths(frames, on: display))
+    func showConfirmedWindowOutlines(_ frames: [CGRect], radii: [CGFloat] = []) {
+        let path = Self.combinedPath(Self.windowPaths(frames, radii: radii, on: display))
         withoutAnimation {
             outline.path = path
             outline.isHidden = false
