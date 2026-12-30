@@ -183,6 +183,11 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
         let native = Self.nativePixelSize(for: target, display: display)
         bar.update(choices, recordsWindow: isWindow, showsResolution: showsResolution, sourcePixelSize: native)
         chrome.selection = frameRect
+        chrome.selectionPath = if case .window(let window) = target {
+            OverlayView.windowPath(window.frame, on: display, flipped: true)
+        } else {
+            nil
+        }
         chrome.showsHandles = adjustableArea != nil
         chrome.reading = {
             if case .window(let window) = target, !window.ownerName.isEmpty { return "\(window.ownerName)  ·  \(pixelReading)" }
