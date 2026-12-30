@@ -574,6 +574,8 @@ struct AreaSetupSharedBehaviorTests {
         let winTarget = WindowTarget(id: 9, frame: CGRect(x: 100, y: 100, width: 200, height: 200), ownerName: "Safari", title: "Docs")
         let windowSetup = RecordingSetupView(display: Self.display, target: .window(winTarget), choices: RecordingChoices())
         #expect(windowSetup.bar.recordsWindow)
+        // Its frame is rounded as the window is.
+        #expect(windowSetup.chrome.selectionPath?.contains(windowSetup.frameRect.origin) == false)
         let displaySetup = RecordingSetupView(display: Self.display, target: .display, choices: RecordingChoices())
         let fixedHelp = try #require(displaySetup.accessibilityHelp())
         #expect(fixedHelp == windowSetup.accessibilityHelp())
@@ -584,6 +586,7 @@ struct AreaSetupSharedBehaviorTests {
         windowSetup.mouseDragged(with: try mouseEvent(.leftMouseDragged, in: windowSetup, atFlipped: CGPoint(x: 650, y: 300)))
         windowSetup.mouseUp(with: try mouseEvent(.leftMouseUp, in: windowSetup, atFlipped: CGPoint(x: 650, y: 300)))
         #expect(!windowSetup.bar.recordsWindow)
+        #expect(windowSetup.chrome.selectionPath == nil)
         #expect(windowSetup.accessibilityHelp() == areaHelp)
         if case .area = windowSetup.target {} else {
             Issue.record("Expected target to switch from .window to .area after dragging outside")

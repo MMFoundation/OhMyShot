@@ -90,7 +90,8 @@ extension OverlayView {
             ShortcutPanel.Row(key: KeyCap.shift, label: String(localized: "Resize all edges", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.option, label: String(localized: "Resize opposite edges", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.command, label: String(localized: "Resize one edge", bundle: .module)),
-            ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Hold to move, tap for window", bundle: .module)),
+            ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Choose a window", bundle: .module)),
+            ShortcutPanel.Row(key: KeyCap.shift + KeyCap.space, label: String(localized: "Hold to move", bundle: .module)),
         ]
         if adjustmentState == .kept {
             rows.append(ShortcutPanel.Row(key: KeyCap.returnKey, label: String(localized: "Confirm selection", bundle: .module)))
@@ -266,7 +267,7 @@ extension OverlayView {
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
         if adjustsHighlight {
-            return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Hold Space to move it or tap Space to choose a window. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
+            return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
         }
         var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
             ? String(localized: "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over.", bundle: .module)

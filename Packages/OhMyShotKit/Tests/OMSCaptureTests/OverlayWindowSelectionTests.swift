@@ -97,18 +97,10 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
     }
 
     @Test func clickingAtTheInitialPointerKeepsTheKeyboardHighlight() throws {
-        let point = NSEvent.mouseLocation
-        let origin = CGPoint(x: point.x - 400, y: point.y - 300)
-        let display = DisplayInfo(
-            id: Self.displayA.id, name: "Test", frame: CGRect(origin: origin, size: Self.displayA.frame.size),
-            pixelSize: Self.displayA.pixelSize, backingScale: 2, maximumPotentialEDR: 1
-        )
-        let controller = OverlayController(
-            layoutProvider: { DisplayLayout(displays: [display]) },
-            capturer: ScreenCapturer(content: ShareableContentCache()), spaceNotifications: NotificationCenter()
-        )
+        let display = Self.displayA
+        let controller = try makeController()
         defer { controller.cancel() }
-        controller.presentsPanels = false
+        controller.mouseLocation = { CGPoint(x: display.frame.midX, y: display.frame.midY) }
         controller.freezesScreen = false
         controller.begin(options: .init(allInOne: .init())) { _ in }
         let view = try #require(controller.overlayView(for: display.id))
@@ -120,6 +112,7 @@ struct OverlayWindowSelectionTests: OverlayControllerTestSupport {
         #expect(view.highlightedWindow?.window == back)
 
         let initialPointer = try #require(controller.debugPointer)
+        #expect(initialPointer == controller.mouseLocation())
         controller.overlayView(view, didPressAt: initialPointer)
         controller.overlayView(view, didReleaseWith: [])
         #expect(controller.allInOneSetup?.area == back.frame)

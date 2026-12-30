@@ -79,10 +79,10 @@ struct HighlightAdjustment {
     }
 
     /// Carries the whole of it with the pointer, no further than the display's edges. What is highlighted still is
-    /// picked up once the pointer has set off, so a tap of Space moves nothing.
-    mutating func carry(to point: CGPoint) -> Bool {
-        guard point != start || rect != startRect else { return false }
-        guard isKept || hypot(point.x - start.x, point.y - start.y) > Self.slop else { return false }
+    /// picked up once the pointer has set off, so a tap moves nothing.
+    mutating func carry(to point: CGPoint) {
+        guard point != start || rect != startRect else { return }
+        guard isKept || hypot(point.x - start.x, point.y - start.y) > Self.slop else { return }
         let bounds = window.display.frame
         let next = CGRect(
             x: min(max(startRect.minX + (point.x - start.x).rounded(), bounds.minX), bounds.maxX - startRect.width),
@@ -90,7 +90,6 @@ struct HighlightAdjustment {
             width: startRect.width, height: startRect.height
         )
         update(next)
-        return true
     }
 
     private mutating func update(_ next: CGRect) {

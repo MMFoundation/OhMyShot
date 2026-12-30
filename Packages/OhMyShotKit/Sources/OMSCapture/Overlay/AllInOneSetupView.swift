@@ -305,16 +305,10 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     private func update() {
         chrome.selection = frameRect
-        let localWindowFrames = displayedWindowFrames.compactMap { frame -> CGRect? in
-            let clipped = frame.intersection(display.frame)
-            guard !clipped.isNull, !clipped.isEmpty else { return nil }
-            return AreaFrame.local(clipped, on: display)
-        }
-        chrome.selectionPath = localWindowFrames.isEmpty ? nil : OverlayView.roundedWindowPath(localWindowFrames)
-        chrome.selectionMaskPath = localWindowFrames.isEmpty
-            ? nil
-            : SelectionChromeView.unionPath(OverlayView.roundedWindowPaths(localWindowFrames))
-        chrome.showsHandles = localWindowFrames.isEmpty
+        let windowPaths = OverlayView.windowPaths(displayedWindowFrames, on: display, flipped: true)
+        chrome.selectionPath = windowPaths.isEmpty ? nil : OverlayView.combinedPath(windowPaths)
+        chrome.selectionMaskPath = SelectionChromeView.unionPath(windowPaths)
+        chrome.showsHandles = windowPaths.isEmpty
         bar.show(pixelSize: pixelSize, ratio: ratio)
         placeBar()
         setAccessibilityValue(displayedSnapshotStatus ?? pixelReading)
