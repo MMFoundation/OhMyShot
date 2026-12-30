@@ -66,6 +66,14 @@ program to keep its last frame between updates. An earlier sender's callbacks ca
 
 ## Signed-device acceptance checks
 
+If you already installed and approved the signed extension, run this read-only check to verify that the
+host and its embedded extension share a signing team and that the registered camera exposes a 1280 × 720
+BGRA output endpoint. It does not install, start, capture from or send frames to a camera.
+
+```sh
+OMS_LIVE_CAMERA_HOST="/Applications/OhMyShot.app" swift test --package-path Packages/OhMyShotLive --filter installedCameraHasTheSignedHostsOutputEndpoint
+```
+
 The standalone build and synthetic tests cannot verify installation, a real app's camera permission,
 the system's client identity under the extension sandbox, or interoperability with a call app.
 Before distributing a signed variant, test these on a Mac using a non-sensitive test pattern.

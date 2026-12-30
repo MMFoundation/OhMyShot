@@ -1,4 +1,5 @@
 import CoreMedia
+import CoreMediaIO
 import CoreVideo
 import Foundation
 import Testing
@@ -27,6 +28,31 @@ struct LiveCameraTests {
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         let address = CVPixelBufferGetBaseAddress(image)
         return address?.load(fromByteOffset: y * CVPixelBufferGetBytesPerRow(image) + 4 * x, as: UInt32.self)
+    }
+
+    /// Read-only acceptance on a Mac where the user has already activated a signed camera.
+    /// Resolve only the camera belonging to this host. Never open a stream or submit a picture.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_LIVE_CAMERA_HOST"] != nil))
+    func installedCameraHasTheSignedHostsOutputEndpoint() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["OMS_LIVE_CAMERA_HOST"])
+        let app = URL(filePath: path, directoryHint: .isDirectory)
+        let host = try #require(CameraIdentity.bundled(at: app))
+        let bundle = app.appending(path: "Contents/Library/SystemExtensions/\(host.cameraIdentifier).systemextension")
+        let camera = try #require(CameraIdentity.bundled(at: bundle))
+        try #require(camera.identifier == host.cameraIdentifier && camera.team == host.team)
+        let endpoint = try #require(CameraEndpoint.find(uid: host.deviceUID))
+        var address = CMIOObjectPropertyAddress(mSelector: UInt32(kCMIOStreamPropertyFormatDescription),
+                                                 mScope: UInt32(kCMIOObjectPropertyScopeGlobal),
+                                                 mElement: UInt32(kCMIOObjectPropertyElementMain))
+        var value: Unmanaged<CMFormatDescription>?
+        let size = UInt32(MemoryLayout.size(ofValue: value))
+        var used: UInt32 = 0
+        let code = CMIOObjectGetPropertyData(endpoint.stream, &address, 0, nil, size, &used, &value)
+        try #require(code == 0 && used == size)
+        let format = try #require(value?.takeRetainedValue())
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+        #expect(Int(dimensions.width) == CameraMedia.width && Int(dimensions.height) == CameraMedia.height)
+        #expect(CMFormatDescriptionGetMediaSubType(format) == CameraMedia.pixelFormat)
     }
 
     @Test func dedicatedSurfacesPreserveAspectRatioAndClearEveryBar() throws {

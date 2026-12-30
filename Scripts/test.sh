@@ -11,9 +11,9 @@ cd "$(dirname "$0")/.."
 
 # The repository can live in a file-provider folder (iCloud Desktop & Documents), which tags existing
 # bundles with Finder info that codesign then rejects; clear it from earlier builds first.
-for PRODUCTS in Packages/OhMyShotKit/.build/out/Products Packages/OhMyShotVLM/.build/out/Products; do
+for PRODUCTS in Packages/OhMyShotKit/.build/out/Products Packages/OhMyShotLive/.build/out/Products Packages/OhMyShotVLM/.build/out/Products; do
   if [ -d "$PRODUCTS" ]; then
-    find "$PRODUCTS" -maxdepth 2 \( -name '*.xctest' -o -name '*.bundle' \) -exec xattr -cr {} +
+    find "$PRODUCTS" -maxdepth 2 -type d \( -name '*.xctest' -o -name '*.bundle' \) -exec /usr/bin/xattr -crs {} +
   fi
 done
 
