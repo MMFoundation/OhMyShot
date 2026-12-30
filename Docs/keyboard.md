@@ -309,6 +309,8 @@ without audio stays silent. GIF and audio-only thumbnails do not offer this acti
 The combined video stays local even when automatic upload is enabled. Choose Upload on the new card to share it.
 If the first movie changes or combining fails, the next take is kept separately. Canceling the picker or countdown
 leaves the first movie untouched. Continue uses Video for this take without changing the default recording format.
+If you save subtitles, the SRT contains the new take's speech at its position in the combined video.
+When the take is kept separately, its subtitles start on its own timeline.
 
 ## Instant Replay
 

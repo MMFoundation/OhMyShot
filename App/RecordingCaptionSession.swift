@@ -80,11 +80,12 @@ final class RecordingCaptionSession {
     }
 
     func receive(_ phrase: CaptionPhrase) async {
-        guard !closed, !phrase.text.isEmpty, phrase.start.isFinite, phrase.end.isFinite else { return }
+        guard !closed, !phrase.text.isEmpty, phrase.start.isFinite, phrase.end.isFinite,
+              phrase.updatesPreview || retainsText else { return }
         revision &+= 1
         let current = revision
         partialTranslation?.cancel()
-        show(phrase.text)
+        if phrase.updatesPreview { show(phrase.text) }
         let cue = RecordingCaption(start: phrase.start, end: phrase.end, text: phrase.text, box: options.placement)
         if retainsText { pending = cue }
         guard phrase.isFinal else {
@@ -101,7 +102,7 @@ final class RecordingCaptionSession {
         }
         let text = await translated(phrase.text)
         guard !closed else { return }
-        if revision == current { show(text) }
+        if phrase.updatesPreview, revision == current { show(text) }
         if pending == cue { pending = nil }
         if retainsText {
             phrases.append(.init(start: cue.start, end: cue.end, text: text, box: options.placement))

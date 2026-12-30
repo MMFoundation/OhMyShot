@@ -10,6 +10,7 @@ public final class LegacyCaptionSpeech {
     private var tasks: [UUID: SFSpeechRecognitionTask] = [:]
     private var current: (id: UUID, start: TimeInterval, request: SFSpeechAudioBufferRecognitionRequest)?
     private var failed = false
+    private var pauses = CaptionPauses()
     private let results: AsyncStream<CaptionPhrase>.Continuation
 
     private init(locale: Locale, results: AsyncStream<CaptionPhrase>.Continuation) throws {
@@ -53,6 +54,7 @@ public final class LegacyCaptionSpeech {
             self.current = nil
         }
         if current == nil { try begin(at: packet.time) }
+        pauses.append(packet)
         current?.request.append(buffer)
     }
 
@@ -70,14 +72,22 @@ public final class LegacyCaptionSpeech {
             let first = segments.first?.timestamp ?? 0
             let end = segments.last.map { $0.timestamp + $0.duration } ?? first
             let final = result?.isFinal == true
+            let words: [CaptionPauses.Word] = final ? segments.compactMap { segment in
+                guard let range = Range(segment.substringRange, in: text) else { return nil }
+                return .init(index: range.lowerBound, time: start + segment.timestamp)
+            } : []
             let finished = final || error != nil
             // A request that ends in silence can start again on the next buffer.
             let noSpeech = (error as NSError?)?.domain == "kAFAssistantErrorDomain" && (error as NSError?)?.code == 1110
             let failed = error != nil && !noSpeech
             Task { @MainActor in
                 guard let self, self.tasks[id] != nil else { return }
-                if !text.isEmpty {
-                    self.results.yield(CaptionPhrase(text: text, start: start + first, end: start + end, isFinal: final))
+                if final {
+                    for phrase in self.pauses.split(text, start: start + first, end: start + end, words: words) {
+                        self.results.yield(phrase)
+                    }
+                } else if !text.isEmpty {
+                    self.results.yield(CaptionPhrase(text: text, start: start + first, end: start + end, isFinal: false))
                 }
                 if finished {
                     self.tasks[id] = nil

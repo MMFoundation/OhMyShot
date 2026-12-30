@@ -148,11 +148,11 @@ extension RecordingCoordinator {
             let statistics = try await session.recorder.stop()
             let telemetry = await finalizeTelemetry(session, snapshot: snapshot, statistics: statistics)
             let transcript = await session.captions?.finish(duration: statistics.duration.seconds)
-            await keep(
+            let outcome = await keep(
                 session.draft, plan: session.plan, displayID: session.plan.display.id, writer: statistics,
                 telemetry: telemetry, interruption: interruption, clipboard: snapshot.clipboard, transcript: transcript
             )
-            offerSubtitles(transcript)
+            offerSubtitles(transcript, offset: outcome.subtitleOffset)
         } catch RecordingWriter.WriterError.noFrames {
             session.captions?.cancel()
             await discardEmptyRecording(session, interruption: interruption)
@@ -258,11 +258,17 @@ extension RecordingCoordinator {
     // MARK: Keeping
 
     /// How `keep(_:...)` finished a draft, for launch recovery notices.
-    enum KeepOutcome {
+    enum KeepOutcome: Equatable {
         case studio
         case studioWithoutTelemetry
         case plain
+        case continued(start: TimeInterval)
         case failed
+
+        var subtitleOffset: TimeInterval {
+            if case .continued(let start) = self { return start }
+            return 0
+        }
     }
 
     /// Finishes a draft into an MP4, or makes it into a GIF, and keeps it: history, clipboard, card. A draft
@@ -316,20 +322,19 @@ extension RecordingCoordinator {
                     )
                     return .studio
                 }
-                try await keepCursorCameraVideoRecording(
+                return try await keepCursorCameraVideoRecording(
                     draft, file: file, plan: plan, delivery: delivery, displayID: displayID, resolvedTelemetry: resolvedTelemetry,
                     recoveredDraftTelemetry: recoveredDraftTelemetry,
                     interruption: interruption, targetBytes: targetBytes, isRecovery: isRecovery, probe: probe, clipboard: clipboard
                 )
-                return .plain
             }
             let sizeReport = RecordingSizeReport.measuring(file.url, targetBytes: targetBytes)
             if let source = plan?.continuation, output == .video, !salvaged, complete, interruption == nil,
-               await deliverContinuation(source, appending: file.url, displayID: displayID, clipboard: clipboard) {
+               let start = await deliverContinuation(source, appending: file.url, displayID: displayID, clipboard: clipboard) {
                 drafts.remove(draft)
                 try? FileManager.default.removeItem(at: file.url)
                 probe.end()
-                return .plain
+                return .continued(start: start)
             }
             let entry = try await deliver(
                 file, startedAt: draft.info?.startedAt ?? .now, appName: draft.info?.appName ?? plan?.appName,
@@ -439,7 +444,7 @@ extension RecordingCoordinator {
         _ draft: RecordingDrafts.Draft, file: KeptFile, plan: Plan?, delivery: Delivery, displayID: CGDirectDisplayID,
         resolvedTelemetry: StudioTelemetry, recoveredDraftTelemetry: StudioDraftTelemetry?, interruption: Interruption?, targetBytes: Int,
         isRecovery: Bool, probe: LatencyProbe, clipboard: Int
-    ) async throws {
+    ) async throws -> KeepOutcome {
         let clickZoom = plan?.choices.clickToZoom ?? settings.recordingClickToZoom
         let clickScale = plan?.choices.clickZoomScale ?? settings.recordingClickZoomScale
         let followMouse = plan?.choices.followMouse ?? settings.recordingFollowMouse
@@ -519,14 +524,14 @@ extension RecordingCoordinator {
 
         // Join the rendered take, never a raw fallback or a movie edited during the render.
         if let source = plan?.continuation, fallbackOriginal == nil, soundsKept, interruption == nil,
-           await deliverContinuation(source, appending: history.fileURL(for: entry), displayID: displayID, clipboard: clipboard, validTail: {
+           let start = await deliverContinuation(source, appending: history.fileURL(for: entry), displayID: displayID, clipboard: clipboard, validTail: {
                self.history.item(id: entry.id)?.effectiveContentRevision == entry.effectiveContentRevision
                    && self.canDeliverRecording(id: entry.id, at: self.history.fileURL(for: entry), notify: false)
            }) {
             pendingRecoveries[entry.id] = keptDraft
             recoveryFinished(entry.id)
             probe.end()
-            return
+            return .continued(start: start)
         }
         // Only now do we know which file survived: the rendered MP4 or the original after a failed render.
         let sizeReport = RecordingSizeReport.measuring(history.fileURL(for: entry), targetBytes: targetBytes)
@@ -539,6 +544,7 @@ extension RecordingCoordinator {
         onKept?(entry)
         probe.end()
         reportKept(.video, duration: file.duration, sizeReport: sizeReport, interruption: interruption, isRecovery: isRecovery)
+        return .plain
     }
 
     private func reportKept(
@@ -955,7 +961,7 @@ extension RecordingCoordinator {
         switch outcome {
         case .studio: counts.studio += 1
         case .studioWithoutTelemetry: counts.withoutTelemetry += 1
-        case .plain: counts.plain += 1
+        case .plain, .continued: counts.plain += 1
         case .failed: break
         }
     }

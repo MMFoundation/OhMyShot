@@ -110,14 +110,14 @@ public struct RecordingCaption: Sendable, Equatable {
         }
     }
 
-    public static func subtitles(_ cues: [Self]) -> String {
+    public static func subtitles(_ cues: [Self], offset: TimeInterval = 0) -> String {
         func timestamp(_ time: TimeInterval) -> String {
             let ms = Int((max(0, min(359_999, time)) * 1000).rounded())
             return String(format: "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
         }
         return cues.enumerated().map { index, cue in
             let text = cue.text.split(whereSeparator: \.isNewline).joined(separator: " ")
-            return "\(index + 1)\n\(timestamp(cue.start)) --> \(timestamp(cue.end))\n\(text)\n"
+            return "\(index + 1)\n\(timestamp(cue.start + offset)) --> \(timestamp(cue.end + offset))\n\(text)\n"
         }.joined(separator: "\n")
     }
 }

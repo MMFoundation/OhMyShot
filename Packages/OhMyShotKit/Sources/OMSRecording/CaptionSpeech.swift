@@ -9,12 +9,15 @@ public struct CaptionPhrase: Equatable, Sendable {
     public let start: TimeInterval
     public let end: TimeInterval
     public let isFinal: Bool
+    /// Finalizing a long utterance must not replay earlier sentences over the live preview.
+    public let updatesPreview: Bool
 
-    public init(text: String, start: TimeInterval, end: TimeInterval, isFinal: Bool) {
+    public init(text: String, start: TimeInterval, end: TimeInterval, isFinal: Bool, updatesPreview: Bool = true) {
         self.text = text
         self.start = start
         self.end = end
         self.isFinal = isFinal
+        self.updatesPreview = updatesPreview
     }
 }
 
@@ -37,14 +40,28 @@ public enum CaptionSpeech {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [recognizer]) else { throw Failure.audioFormat }
         let analyzer = SpeechAnalyzer(modules: [recognizer])
         let (inputs, writer) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(150))
+        let pauses = OSAllocatedUnfairLock(initialState: CaptionPauses())
         let results = recognizer.results
         let delivery = Task {
             for try await result in results {
                 try Task.checkCancellation()
-                let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                await receive(CaptionPhrase(text: text, start: result.range.start.seconds,
-                                            end: result.range.end.seconds, isFinal: result.isFinal))
+                let text = String(result.text.characters)
+                let start = result.range.start.seconds, end = result.range.end.seconds
+                if result.isFinal {
+                    let words = result.text.runs.compactMap { run -> CaptionPauses.Word? in
+                        guard let time = run.audioTimeRange?.start, let range = Range(run.range, in: text),
+                              let index = text[range].firstIndex(where: { !$0.isWhitespace }) else { return nil }
+                        return .init(index: index, time: time.seconds)
+                    }
+                    let snapshot = pauses.withLock { $0 }
+                    for phrase in snapshot.split(text, start: start, end: end, words: words) {
+                        try Task.checkCancellation()
+                        await receive(phrase)
+                    }
+                } else {
+                    let partial = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !partial.isEmpty { await receive(.init(text: partial, start: start, end: end, isFinal: false)) }
+                }
             }
         }
         do {
@@ -54,6 +71,7 @@ public enum CaptionSpeech {
                 try Task.checkCancellation()
                 let samples = try conversion.convert(packet, to: format)
                 guard samples.frameLength > 0 else { continue }
+                pauses.withLock { $0.append(packet) }
                 let offset = CMTime(seconds: packet.time, preferredTimescale: CMTimeScale(format.sampleRate))
                 if case .terminated = writer.yield(AnalyzerInput(buffer: samples, bufferStartTime: offset)) { break }
             }

@@ -291,6 +291,13 @@ enum RecordingCoordinatorChecks {
         options.background = .light
         options.backgroundOpacity = 1
         options.box = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.35)
+        let split = RecordingCaptionSession(options: options, panel: nil) { _ in preconditionFailure("Unexpected warning") }
+        await split.receive(.init(text: "Current", start: 2, end: 3, isFinal: false))
+        await split.receive(.init(text: "Earlier", start: 0, end: 1, isFinal: true, updatesPreview: false))
+        precondition(split.displayedText == "Current", "Finalizing a previous sentence must not replay it")
+        await split.receive(.init(text: "Current.", start: 2, end: 3, isFinal: true))
+        let finalized = await split.finish(duration: 3)
+        precondition(finalized.cues.map(\.text) == ["Earlier", "Current."] && !finalized.incomplete)
         let session = RecordingCaptionSession(options: options, panel: nil) { _ in preconditionFailure("Unexpected warning") }
         await session.receive(.init(text: "Preliminary", start: 0.02, end: 0.1, isFinal: false))
         precondition(session.displayedText == "Preliminary")
@@ -374,6 +381,9 @@ enum RecordingCoordinatorChecks {
         print("Offline speech produced \(transcript.cues.count) caption(s), warnings \(warnings.count), incomplete \(transcript.incomplete).")
         precondition(session.displayedText.isEmpty, "Stop must clear the panel")
         precondition(!transcript.incomplete && translated(result), "Missing the train in the synthetic translation")
+        if Double(file.length) / format.sampleRate > 6 {
+            precondition(transcript.cues.count > 1, "The multi-sentence fixture should follow the speaker's pauses")
+        }
         precondition(toEnglish ? (result.lowercased().contains("bicycle") || result.lowercased().contains("bike")) :
                          (result.contains("自行车") || result.contains("单车")), "Missing the bicycle in the synthetic translation")
     }
@@ -399,10 +409,10 @@ enum RecordingCoordinatorChecks {
             leases += 1
             return { leases -= 1 }
         }
-        func finish(_ changed: Bool) async throws {
+        func finish(_ changed: Bool, followMouse: Bool = false) async throws {
             let source = recorder.continuationSource(for: item)!
             precondition(leases == 1 && recorder.sourceIsCurrent(source))
-            var choices = RecordingChoices(output: .studio)
+            var choices = RecordingChoices(output: .studio, followMouse: followMouse)
             choices.continueMovie()
             precondition(choices.output == .video && choices.continuesMovie)
             var plan = RecordingCoordinator.Plan(target: .display, display: display, choices: choices, appName: "Tail", showsCursor: false)
@@ -419,8 +429,13 @@ enum RecordingCoordinatorChecks {
             board.clearContents()
             precondition(board.setString("owned by another app", forType: .string))
             let before = cards.count
-            let kept = await recorder.keep(next, plan: plan, displayID: display.id, writer: nil, clipboard: clipboard)
-            precondition(kept == .plain && cards.count == before + 1)
+            let kept = await recorder.keep(next, plan: plan, displayID: display.id, writer: nil,
+                                           telemetry: followMouse ? syntheticTelemetry() : nil, clipboard: clipboard)
+            precondition(cards.count == before + 1)
+            precondition(changed ? kept == .plain : abs(kept.subtitleOffset - 0.5) < 0.001)
+            let cue = RecordingCaption(start: 0.125, end: 0.25, text: "Tail", box: .zero)
+            let subtitles = RecordingCaption.subtitles([cue], offset: kept.subtitleOffset)
+            precondition(subtitles.contains(changed ? "00:00:00,125 --> 00:00:00,250" : "00:00:00,625 --> 00:00:00,750"))
             let card = cards.last!
             precondition(card.id != item.id && card.fileURL != file && board.string(forType: .string) == "owned by another app")
             let length = try await AVURLAsset(url: card.fileURL).load(.duration).seconds
@@ -430,9 +445,11 @@ enum RecordingCoordinatorChecks {
         }
         try await finish(false)
         precondition(RegularFileStamp(file) == stamp && leases == 0)
+        try await finish(false, followMouse: true)
+        precondition(RegularFileStamp(file) == stamp && leases == 0)
         try await finish(true)
         precondition(leases == 0)
-        print("Continue Recording preserved the original, joined two halves and kept a stale-source take separately.")
+        print("Continue Recording timed subtitles for plain and Follow Mouse joins and kept a stale-source take separately.")
     }
 
     private static func checkPlainMovieDelivery(

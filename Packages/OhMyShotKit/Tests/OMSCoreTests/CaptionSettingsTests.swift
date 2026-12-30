@@ -52,5 +52,6 @@ struct CaptionSettingsTests {
         let cues = RecordingCaption.timed([line(1.5, "次の電車"), line(0, "old"), line(0, "Hello"), line(4, "late")], duration: 3)
         #expect(cues.count == 2)
         #expect(RecordingCaption.subtitles(cues) == "1\n00:00:00,000 --> 00:00:01,500\nHello\n\n2\n00:00:01,500 --> 00:00:03,000\n次の電車\n")
+        #expect(RecordingCaption.subtitles(cues, offset: 59.875).contains("00:00:59,875 --> 00:01:01,375"))
     }
 }

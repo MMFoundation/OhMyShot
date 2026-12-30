@@ -54,7 +54,7 @@ extension RecordingCoordinator {
     }
 
     /// SRT is a separate and explicit export, including for audio-only recordings.
-    func offerSubtitles(_ transcript: RecordingCaptionSession.Transcript?) {
+    func offerSubtitles(_ transcript: RecordingCaptionSession.Transcript?, offset: TimeInterval) {
         guard let transcript, transcript.options.offersSubtitles, !transcript.cues.isEmpty else { return }
         let panel = NSSavePanel()
         panel.title = String(localized: "Save Subtitles")
@@ -64,7 +64,7 @@ extension RecordingCoordinator {
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                try RecordingCaption.subtitles(transcript.cues).write(to: url, atomically: true, encoding: .utf8)
+                try RecordingCaption.subtitles(transcript.cues, offset: offset).write(to: url, atomically: true, encoding: .utf8)
             } catch {
                 self?.notice.show(String(localized: "Couldn’t save the subtitles."), near: NSEvent.mouseLocation)
             }

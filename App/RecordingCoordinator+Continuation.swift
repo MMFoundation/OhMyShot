@@ -44,12 +44,12 @@ extension RecordingCoordinator {
     func deliverContinuation(
         _ source: MovieSource, appending tail: URL, displayID: CGDirectDisplayID, clipboard: Int,
         validTail: () -> Bool = { true }
-    ) async -> Bool {
+    ) async -> TimeInterval? {
         let joined = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: joined) }
         do {
             guard sourceIsCurrent(source), validTail(), let stamp = RegularFileStamp(tail) else { throw CocoaError(.fileReadUnknown) }
-            let movie = try await RecordingFinisher.join(source.url, with: tail, to: joined)
+            let (movie, start) = try await RecordingFinisher.join(source.url, with: tail, to: joined)
             let thumbnail = await HistoryStore.thumbnail(of: joined, maxPixels: QuickAccessItem.thumbnailPixels) ?? Self.blankThumbnail
             try Task.checkCancellation()
             guard sourceIsCurrent(source), validTail(), RegularFileStamp(tail) == stamp else { throw CocoaError(.fileReadUnknown) }
@@ -59,12 +59,12 @@ extension RecordingCoordinator {
                 result, startedAt: .now, appName: source.entry.appName, pixelsPerPoint: source.entry.pixelsPerPoint,
                 displayID: displayID, countsAsRecording: true, delivery: .local, preparedThumbnail: thumbnail, clipboard: clipboard
             )
-            return true
+            return start
         } catch {
             Log.recording.error("Could not join the recording: \(Log.kind(of: error), privacy: .public)")
             notice.show(String(localized: "Couldn’t combine the videos. The new recording will be kept separately."),
                         near: NSEvent.mouseLocation, duration: .seconds(5))
-            return false
+            return nil
         }
     }
 }

@@ -9,7 +9,9 @@ extension RecordingFinisher {
     /// Make a new movie for Continue Recording. A new selection can have a different aspect ratio,
     /// orientation, codec or audio source. Keep the first canvas and fit the second take inside it.
     @concurrent
-    public static func join(_ first: URL, with second: URL, to destination: URL) async throws -> Movie {
+    public static func join(
+        _ first: URL, with second: URL, to destination: URL
+    ) async throws -> (movie: Movie, continuationStart: TimeInterval) {
         let files = FileManager.default
         guard destination.isFileURL, !files.fileExists(atPath: destination.path) else {
             throw CocoaError(.fileWriteFileExists)
@@ -33,7 +35,9 @@ extension RecordingFinisher {
         try Task.checkCancellation()
         guard RegularFileStamp(first) == original, RegularFileStamp(second) == next else { throw CocoaError(.fileReadUnknown) }
         try files.moveItem(at: temporary, to: destination)
-        return result
+        // The first video track can end before the asset's last audio packet. Subtitles for
+        // the new take must follow the actual edit point, even if History rounded the duration.
+        return (result, end.range.start.seconds)
     }
 
     private struct Take {

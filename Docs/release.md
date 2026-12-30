@@ -464,6 +464,19 @@ The two `capture-launcher-*.png` images show just the capture cards and tool row
 The other PNGs have matching JSON reports. Check the minimum widths in French and Spanish and the
 nonactivating Copy Again notice. Verify spoken feedback separately with VoiceOver.
 
+To check streaming recognition, translation before Stop and the timing of saved captions on macOS 26
+or later, use a Mac with these voices, speech models and translation languages installed. The optional
+fixtures use synthesized speech and never open a microphone. Omit either variable to test one direction.
+
+```sh
+mkdir -p build/captions
+say -v Samantha -r 145 -o build/captions/en.aiff "The blue bicycle is parked near the train station. The next train leaves at seven thirty. Thank you for listening."
+say -v Tingting -r 155 -o build/captions/zh.aiff "蓝色的自行车停在火车站旁边。下一班火车将在七点半出发。谢谢大家收听。"
+OMS_CAPTION_SPEECH_FIXTURE="$PWD/build/captions/en.aiff" \
+OMS_CAPTION_CHINESE_FIXTURE="$PWD/build/captions/zh.aiff" \
+Scripts/test-capture-delivery.sh --recording
+```
+
 To exercise the narrow toolbars and capture the Replay panel’s own test windows, run the following
 from the project root. The extended Replay cases use simulated permission states.
 

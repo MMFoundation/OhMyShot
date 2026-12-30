@@ -22,7 +22,8 @@ struct RecordingContinuationTests {
         let next = soundFirst ? silent : sounding
         let before = try #require(RegularFileStamp(original))
         let tail = try #require(RegularFileStamp(next))
-        let file = try await RecordingFinisher.join(original, with: next, to: result)
+        let (file, continuationStart) = try await RecordingFinisher.join(original, with: next, to: result)
+        #expect(abs(continuationStart - 1) < 0.04)
         #expect(RegularFileStamp(original) == before && RegularFileStamp(next) == tail)
         #expect(file.url == result && file.byteCount > 0 && file.hasAudio)
         #expect(file.pixelWidth == (soundFirst ? 320 : 240))
@@ -48,7 +49,7 @@ struct RecordingContinuationTests {
         let still = try await TestMedia.movie(of: TestMedia.frame(at: 0, gray: 190))
         let url = TestMedia.temporaryMP4()
         defer { for file in [still, url] { try? FileManager.default.removeItem(at: file) } }
-        let movie = try await RecordingFinisher.join(first, with: still, to: url)
+        let movie = try await RecordingFinisher.join(first, with: still, to: url).movie
         #expect(!movie.hasAudio && abs(movie.duration - 2) < 0.1)
         #expect(try await lightness(url, at: 1.9) > 170)
     }
@@ -59,7 +60,8 @@ struct RecordingContinuationTests {
         let second = try await TestMedia.recording(seconds: 2, audio: false)
         let url = TestMedia.temporaryMP4()
         defer { for file in [second, url] { try? FileManager.default.removeItem(at: file) } }
-        let movie = try await RecordingFinisher.join(first, with: second, to: url)
+        let (movie, continuationStart) = try await RecordingFinisher.join(first, with: second, to: url)
+        #expect(abs(continuationStart - 1) < 0.04)
         #expect(!movie.hasAudio && abs(movie.duration - 3) < 0.1)
         #expect(try await TestMedia.timing(of: url).audio.isEmpty)
     }
@@ -76,7 +78,7 @@ struct RecordingContinuationTests {
         }
         await #expect(throws: CancellationError.self) { _ = try await cancelled.value }
         #expect(!FileManager.default.fileExists(atPath: url.path))
-        let movie = try await RecordingFinisher.join(first, with: second, to: url)
+        let movie = try await RecordingFinisher.join(first, with: second, to: url).movie
         #expect(movie.hasAudio && abs(movie.duration - 2) < 0.1)
         #expect(try await TestMedia.timing(of: url).audio.count == 1)
         for second in [0.0, 1.0] {
