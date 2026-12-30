@@ -356,7 +356,7 @@ private struct CustomShortcutCaptureSection: View {
                     inherited: Text("Default (\(settings.captureLoupeStyle.title))", bundle: .module),
                     choices: CaptureLoupeStyle.allCases
                 ) { Text(verbatim: $0.title) }
-                if (draft.capture.loupeStyle ?? settings.captureLoupeStyle) == .actualSize {
+                if (draft.capture.loupeStyle ?? settings.captureLoupeStyle).hasSize {
                     OverridePicker(
                         selection: $draft.capture.loupeSize, label: Text("Size", bundle: .module),
                         inherited: Text("Default (\(settings.captureLoupeSize.title))", bundle: .module),

@@ -77,11 +77,22 @@ final class OverlayPanel: NSPanel {
             return
         }
         guard event.type == .keyDown else {
-            if Self.isMouseEvent(event.type) { deferredMouseEvents.append(event) }
+            if Self.isMouseEvent(event.type) { bufferMouseEvent(event) }
             return
         }
         guard Self.dispatches(event.type, keyCode: event.keyCode, whileComparisonPending: true) else { return }
         super.sendEvent(event)
+    }
+
+    /// A live capture can wait several frames for a closing popup. Replay the last hover position,
+    /// preserving every button, drag, wheel and modifier transition in its original order.
+    private func bufferMouseEvent(_ event: NSEvent) {
+        if event.type == .mouseMoved, let last = deferredMouseEvents.last,
+           last.type == .mouseMoved, last.modifierFlags == event.modifierFlags {
+            deferredMouseEvents[deferredMouseEvents.count - 1] = event
+        } else {
+            deferredMouseEvents.append(event)
+        }
     }
 
     static func isMouseEvent(_ type: NSEvent.EventType) -> Bool {

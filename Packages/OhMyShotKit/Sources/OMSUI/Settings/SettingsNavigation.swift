@@ -21,6 +21,71 @@ extension SettingsTab {
         }
     }
 
+    private var captureSearchRows: [SettingsSearchRow] {
+        [
+            SettingsSearchRow(String(localized: "On Screen", bundle: .module), terms: [
+                String(localized: "Freeze the screen", bundle: .module),
+                String(localized: "Show the pointer in screenshots", bundle: .module),
+                String(localized: "Hide desktop icons while capturing", bundle: .module),
+            ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTURE_DISPLAY", defaultValue: "cursor, mouse, desktop icons", bundle: .module)),
+            SettingsSearchRow(String(localized: "Selecting", bundle: .module), terms: [
+                String(localized: "Shift keeps", bundle: .module),
+                String(localized: "A square", bundle: .module),
+                String(localized: "Snap to windows and panels", bundle: .module),
+                String(localized: "Snap the selection to text", bundle: .module),
+                String(localized: "Find QR codes and barcodes", bundle: .module),
+            ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "aspect ratio, ratio, scan code", bundle: .module)),
+            SettingsSearchRow(String(localized: "Previous Selection", bundle: .module), terms: [
+                String(localized: "All-In-One remembers the last area", bundle: .module),
+                String(localized: "Capture Area remembers Area or Window", bundle: .module),
+            ]),
+            SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
+                String(localized: "Go straight to Mark Up", bundle: .module),
+                String(localized: "Customize Toolbar…", bundle: .module),
+                String(localized: "All-In-One Toolbar", bundle: .module),
+            ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close", bundle: .module)),
+            SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
+                String(localized: "Size", bundle: .module),
+            ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
+            SettingsSearchRow(String(localized: "Magnifier Style", bundle: .module), terms: [
+                String(localized: "Size", bundle: .module),
+                String(localized: "Position", bundle: .module),
+                String(localized: "Zoom", bundle: .module),
+                String(localized: "Border", bundle: .module),
+                String(localized: "Cross or grid", bundle: .module),
+                String(localized: "Position and color", bundle: .module),
+            ]),
+            SettingsSearchRow(String(localized: "Guide Lines", bundle: .module), terms: [
+                String(localized: "Magnifier with ⌘", bundle: .module),
+            ]),
+            SettingsSearchRow(String(localized: "Shortcut Hints", bundle: .module), keywords: String(
+                localized: "SEARCH_KEYWORDS_SHORTCUT_HINTS",
+                defaultValue: "keys, keyboard, cheat sheet, key list, question mark, tips, overlay hints",
+                bundle: .module
+            )),
+            SettingsSearchRow(String(localized: "Self-Timer", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_SELF_TIMER", defaultValue: "timer, delay, delayed capture, countdown, wait", bundle: .module)),
+            SettingsSearchRow(String(localized: "Windows", bundle: .module), terms: [
+                String(localized: "Include window shadow", bundle: .module),
+                String(localized: "Background around windows", bundle: .module),
+                String(localized: "Screenshot background", bundle: .module),
+                String(localized: "Transparent background", bundle: .module),
+                String(localized: "Desktop wallpaper", bundle: .module),
+                String(localized: "All-In-One captures a window in one click", bundle: .module),
+            ], keywords: String(localized: "SEARCH_KEYWORDS_WINDOWS", defaultValue: "window screenshot, drop shadow, padding, no background", bundle: .module)),
+            SettingsSearchRow(String(localized: "Mark Up", bundle: .module), terms: [
+                String(localized: "Start with", bundle: .module),
+                String(localized: "Last tool used", bundle: .module),
+                String(localized: "Keep tools in hand", bundle: .module),
+                String(localized: "Close after Copy or Save", bundle: .module),
+                String(localized: "Copy and Save replace the saved copy", bundle: .module),
+            ], keywords: String(
+                localized: "SEARCH_KEYWORDS_MARK_UP",
+                defaultValue: "annotate, annotation, default tool, first tool, starting tool, continuous, sticky tool, keep tool selected, lock tool, repeat",
+                bundle: .module
+            )),
+        ]
+    }
+
     /// The rows of the pane as a search finds them: each row's title, where a search for it lands, the names of its
     /// controls and choices, and the words people type for it that the pane doesn't show.
     var searchRows: [SettingsSearchRow] {
@@ -70,58 +135,7 @@ extension SettingsTab {
                     String(localized: "Reset to Default Settings…", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_RESET", defaultValue: "defaults, factory settings, restore", bundle: .module)),
             ]
-        case .capture:
-            [
-                SettingsSearchRow(String(localized: "On Screen", bundle: .module), terms: [
-                    String(localized: "Freeze the screen", bundle: .module),
-                    String(localized: "Show the pointer in screenshots", bundle: .module),
-                    String(localized: "Hide desktop icons while capturing", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTURE_DISPLAY", defaultValue: "cursor, mouse, desktop icons", bundle: .module)),
-                SettingsSearchRow(String(localized: "Selecting", bundle: .module), terms: [
-                    String(localized: "Shift keeps", bundle: .module),
-                    String(localized: "A square", bundle: .module),
-                    String(localized: "Snap to windows and panels", bundle: .module),
-                    String(localized: "Snap the selection to text", bundle: .module),
-                    String(localized: "Find QR codes and barcodes", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_SELECTING", defaultValue: "aspect ratio, ratio, scan code", bundle: .module)),
-                SettingsSearchRow(String(localized: "Previous Selection", bundle: .module), terms: [
-                    String(localized: "All-In-One remembers the last area", bundle: .module),
-                    String(localized: "Capture Area remembers Area or Window", bundle: .module),
-                ]),
-                SettingsSearchRow(String(localized: "All-In-One", bundle: .module), terms: [
-                    String(localized: "Go straight to Mark Up", bundle: .module),
-                    String(localized: "Customize Toolbar…", bundle: .module),
-                    String(localized: "All-In-One Toolbar", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_ALL_IN_ONE", defaultValue: "toolbar, buttons, modes, reorder, rearrange, copy and close, copy & close", bundle: .module)),
-                SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
-                    String(localized: "Size", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
-                SettingsSearchRow(String(localized: "Shortcut Hints", bundle: .module), keywords: String(
-                    localized: "SEARCH_KEYWORDS_SHORTCUT_HINTS",
-                    defaultValue: "keys, keyboard, cheat sheet, key list, question mark, tips, overlay hints",
-                    bundle: .module
-                )),
-                SettingsSearchRow(String(localized: "Self-Timer", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_SELF_TIMER", defaultValue: "timer, delay, delayed capture, countdown, wait", bundle: .module)),
-                SettingsSearchRow(String(localized: "Windows", bundle: .module), terms: [
-                    String(localized: "Include window shadow", bundle: .module),
-                    String(localized: "Background around windows", bundle: .module),
-                    String(localized: "Screenshot background", bundle: .module),
-                    String(localized: "Transparent background", bundle: .module),
-                    String(localized: "Desktop wallpaper", bundle: .module),
-                    String(localized: "All-In-One captures a window in one click", bundle: .module),
-                ], keywords: String(localized: "SEARCH_KEYWORDS_WINDOWS", defaultValue: "window screenshot, drop shadow, padding, no background", bundle: .module)),
-                SettingsSearchRow(String(localized: "Mark Up", bundle: .module), terms: [
-                    String(localized: "Start with", bundle: .module),
-                    String(localized: "Last tool used", bundle: .module),
-                    String(localized: "Keep tools in hand", bundle: .module),
-                    String(localized: "Close after Copy or Save", bundle: .module),
-                    String(localized: "Copy and Save replace the saved copy", bundle: .module),
-                ], keywords: String(
-                    localized: "SEARCH_KEYWORDS_MARK_UP",
-                    defaultValue: "annotate, annotation, default tool, first tool, starting tool, continuous, sticky tool, keep tool selected, lock tool, repeat",
-                    bundle: .module
-                )),
-            ]
+        case .capture: captureSearchRows
         case .screenshots:
             [
                 SettingsSearchRow(String(localized: "After screenshot", bundle: .module), terms: [

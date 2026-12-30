@@ -89,7 +89,7 @@ extension OverlayView {
         var rows = [
             ShortcutPanel.Row(key: KeyCap.shift, label: String(localized: "Resize all edges", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.option, label: String(localized: "Resize opposite edges", bundle: .module)),
-            ShortcutPanel.Row(key: KeyCap.command, label: String(localized: "Resize one edge", bundle: .module)),
+            ShortcutPanel.Row(key: freeKeyCap, label: String(localized: "Resize one edge", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Choose a window", bundle: .module)),
             ShortcutPanel.Row(key: KeyCap.shift + KeyCap.space, label: String(localized: "Hold to move", bundle: .module)),
         ]
@@ -100,6 +100,7 @@ extension OverlayView {
         if selectsLiveTranslation {
             rows.append(ShortcutPanel.Row(key: "F", label: String(localized: "Translate the whole screen", bundle: .module)))
         }
+        if magnifiesWithZ { rows.append(Self.magnifyRow) }
         return rows + [Self.movePixelRow]
     }
 
@@ -159,11 +160,12 @@ extension OverlayView {
     private var choosingRows: [ShortcutPanel.Row] {
         var rows: [ShortcutPanel.Row] = []
         if purpose != .text { rows.append(Self.keepShapeRow) }
-        if snapsToText { rows.append(Self.placeFreelyRow) }
+        if snapsToText { rows.append(placeFreelyRow) }
         if let adjustAreaRow { rows.append(adjustAreaRow) }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: isAllInOne ? String(localized: "Back to Auto", bundle: .module) : Self.chooseAWindow))
         if opensWindowChooser, !isAllInOne { rows.append(Self.allWindowsRow) }
         if purpose.recallsLastArea { rows.append(Self.lastAreaRow) }
+        if magnifiesWithZ { rows.append(Self.magnifyRow) }
         if takesColorWithC { rows.append(ShortcutPanel.Row(key: "C", label: Self.copyColor)) }
         rows.append(Self.movePixelRow)
         return isAllInOne ? rows + modesLeftOutRows : rows
@@ -184,6 +186,7 @@ extension OverlayView {
         ]
         if canAddWindows { rows.append(Self.addWindowsRow) }
         if purpose.recallsLastArea { rows.append(Self.lastAreaRow) }
+        if magnifiesWithZ { rows.append(Self.magnifyRow) }
         if takesColorWithC { rows.append(ShortcutPanel.Row(key: "C", label: Self.copyColor)) }
         rows.append(Self.movePixelRow)
         return rows + modesLeftOutRows
@@ -211,7 +214,8 @@ extension OverlayView {
         }
         rows.append(ShortcutPanel.Row(key: KeyCap.space, label: String(localized: "Hold to move", bundle: .module)))
         if let adjustAreaRow { rows.append(adjustAreaRow) }
-        if snapsToText { rows.append(Self.placeFreelyRow) }
+        if snapsToText { rows.append(placeFreelyRow) }
+        if magnifiesWithZ { rows.append(Self.magnifyRow) }
         return rows + [
             Self.moveCornerRow,
             ShortcutPanel.Row(key: KeyCap.delete, label: String(localized: "Start over", bundle: .module)),
@@ -240,8 +244,10 @@ extension OverlayView {
     private static var keepShapeRow: ShortcutPanel.Row {
         ShortcutPanel.Row(key: KeyCap.shift, label: String(localized: "Hold to keep shape", bundle: .module))
     }
-    private static var placeFreelyRow: ShortcutPanel.Row {
-        ShortcutPanel.Row(key: KeyCap.command, label: String(localized: "Hold to place freely", bundle: .module))
+    /// The key that resizes one edge and places edges freely: Control where Command shows the guide lines.
+    private var freeKeyCap: String { guideLinesShow == .whileCommandHeld ? KeyCap.control : KeyCap.command }
+    private var placeFreelyRow: ShortcutPanel.Row {
+        ShortcutPanel.Row(key: freeKeyCap, label: String(localized: "Hold to place freely", bundle: .module))
     }
     private static var addWindowsRow: ShortcutPanel.Row {
         ShortcutPanel.Row(key: KeyCap.shift, label: String(localized: "Click to add windows", bundle: .module))
@@ -252,11 +258,21 @@ extension OverlayView {
     private static var lastAreaRow: ShortcutPanel.Row {
         ShortcutPanel.Row(key: "L", label: String(localized: "Last area", bundle: .module))
     }
+    private static var magnifyRow: ShortcutPanel.Row {
+        ShortcutPanel.Row(key: "Z", label: String(localized: "Hold to magnify", bundle: .module))
+    }
     private static var movePixelRow: ShortcutPanel.Row {
         ShortcutPanel.Row(key: KeyCap.arrows, label: String(localized: "Move a pixel", bundle: .module))
     }
     private static var moveCornerRow: ShortcutPanel.Row {
         ShortcutPanel.Row(key: KeyCap.arrows, label: String(localized: "Move the corner", bundle: .module))
+    }
+
+    private var highlightHelp: String {
+        if guideLinesShow == .whileCommandHeld {
+            return String(localized: "Click to use the highlight. Hold Shift, Option or Control and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
+        }
+        return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
     }
 
     private var selectionHelp: String {
@@ -266,15 +282,15 @@ extension OverlayView {
             }
             return String(localized: "Click a window to choose it, or press Tab to go through the windows and Return to choose one. Press Space to drag over an area instead. Press Escape to cancel.", bundle: .module)
         }
-        if adjustsHighlight {
-            return String(localized: "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over.", bundle: .module)
-        }
+        if adjustsHighlight { return highlightHelp }
         var help = isDraggingSelection && purpose.takesPicture && !isKeyboardFraming
             ? String(localized: "Hold Space to move the selection. Use the arrow keys to move the corner. Press Delete to start over.", bundle: .module)
             : areaSelectionHelp
         if purpose.opensSizeControl(allInOne: isAllInOne) { help = Sentences.joined(help, Self.adjustAreaHelp) }
         guard snapsToText else { return help }
-        return Sentences.joined(help, String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module))
+        return Sentences.joined(help, guideLinesShow == .whileCommandHeld
+            ? String(localized: "The selection’s edges snap to text; hold Control to place them freely.", bundle: .module)
+            : String(localized: "The selection’s edges snap to text; hold Command to place them freely.", bundle: .module))
     }
 
     private func keyboardFramingHelp(after help: String) -> String {

@@ -47,6 +47,8 @@ struct OverlaySelectionTransitionTests: OverlayControllerTestSupport {
         let controller = try makeController()
         defer { controller.cancel() }
         controller.injectHoverWindows([])
+        // Start with a centered lens so the overlay owns a cursor hide before changing tools.
+        controller.captureLoupeLook.position = .centered
         var balance = 0
         controller.injectedCursorVisibility = OverlayCursorVisibility(
             hide: { balance += 1 }, unhide: { balance -= 1 }, keepHidden: {}

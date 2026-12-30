@@ -31,12 +31,14 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
 
     private func begin(
         purpose: OverlayController.Purpose = .screenshot, snaps: Bool = true, allowed: Bool = true,
-        allInOne: Bool = false, parts: [WindowElement]? = nil
+        allInOne: Bool = false, parts: [WindowElement]? = nil,
+        guideLines: CaptureGuideLines = .off
     ) throws -> Session {
         let controller = try makeController()
         controller.freezesScreen = false
         controller.snapsToElements = snaps
         controller.shortcutHints = .always
+        controller.captureGuideLines = guideLines
         var made: Session?
         controller.begin(purpose: purpose, options: allInOne ? .init(allInOne: .init()) : .init()) { made?.outcome = $0 }
         let view = try #require(controller.overlayView(for: Self.displayA.id))
@@ -136,7 +138,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
             (3, -10, grown(button.frame, bottom: 10, top: 10), grown(button.frame, bottom: 10)),
         ]
         for (dx, dy, pair, one) in ways {
-            for (keys, expected) in [(NSEvent.ModifierFlags.option, pair), (.command, one)] {
+            for (keys, expected) in [(NSEvent.ModifierFlags.option, pair), (.command, one), (.control, one)] {
                 let session = try await beginAdjusting(keys)
                 move(session, by: dx, dy)
                 #expect(session.view.adjusted == expected)
@@ -149,6 +151,154 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
                 session.controller.cancel()
             }
         }
+    }
+
+    /// With the guide lines on Command, it puts the highlight away while held, and a click then takes nothing; Control
+    /// resizes one side, and what it resized stays.
+    @Test func commandPutsTheHighlightAwayWhereItShowsTheGuideLines() async throws {
+        let session = try begin(guideLines: .whileCommandHeld)
+        defer { session.controller.cancel() }
+        func command(_ held: Bool) {
+            session.controller.overlayView(session.view, didSeeCommandHeld: held)
+            press(session, held ? .command : [])
+        }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        #expect(session.view.keyHelp.contains("Control") && !session.view.keyHelp.contains("Command"))
+        command(false)
+        command(true)
+        #expect(session.view.highlightedWindow == nil && session.view.adjusted == nil)
+        move(session, by: 1, 0)
+        #expect(session.view.highlightedWindow == nil)
+        click(session)
+        #expect(session.outcome == nil)
+        command(false)
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        press(session, .control)
+        move(session, by: 10, 3)
+        #expect(session.view.adjusted == grown(button.frame, right: 10))
+        press(session, [])
+        command(true)
+        #expect(session.view.adjusted == grown(button.frame, right: 10))
+    }
+
+    /// The pointer is independent of magnifier painting as long as its target is the physical mouse.
+    @Test(arguments: [CaptureLoupeStyle.magnified, .square, .off])
+    func nativeCrosshairTracksThePointerAcrossDisplaysUntilTheCornerIsNudged(style: CaptureLoupeStyle) throws {
+        let controller = try makeController()
+        let cursor = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
+        controller.injectedCursorVisibility = cursor
+        controller.freezesScreen = false
+        controller.captureLoupeStyle = style
+        controller.begin(purpose: .screenshot) { _ in }
+        defer { controller.cancel() }
+        let left = try #require(controller.overlayView(for: Self.displayA.id))
+        let right = try #require(controller.overlayView(for: Self.displayB.id))
+        let end = CGPoint(x: 101_100, y: 100)
+        for point in [onButton, end, onButton] {
+            controller.overlayView(left, didMovePointerTo: point)
+            #expect(!cursor.isHidden)
+            #expect(!left.debugPointerLayers.crosshair)
+            #expect(!right.debugPointerLayers.crosshair)
+        }
+        controller.overlayView(left, didPressAt: onButton)
+        controller.overlayView(left, didDragTo: end, modifiers: [])
+        #expect(!cursor.isHidden)
+        #expect(!right.debugPointerLayers.crosshair)
+        controller.overlayView(left, didNudge: CGVector(dx: 1, dy: 0))
+        #expect(cursor.isHidden)
+        #expect(right.debugPointerLayers.crosshair)
+        #expect(controller.debugPointer == CGPoint(x: end.x + 0.5, y: end.y))
+        right.show(try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1), frozen: true)
+        left.keyDown(with: try key("z", code: 6))
+        #expect(cursor.isHidden)
+        #expect(right.debugPointerLayers.crosshair)
+        right.keyUp(with: try key("z", code: 6, type: .keyUp))
+        controller.overlayViewDidResetDrag(left)
+        controller.overlayView(left, didMovePointerTo: onButton)
+        #expect(!cursor.isHidden)
+        #expect(!left.debugPointerLayers.crosshair)
+    }
+
+    /// The system's crosshair stays in the middle of the guide lines unless Command brings a lens over it, and is back after.
+    @Test(arguments: [CaptureLoupeStyle.off, .square])
+    func theSystemCrosshairStaysWhereCommandBringsNoLens(withCommand: CaptureLoupeStyle) throws {
+        let controller = try makeController()
+        let cursor = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
+        controller.injectedCursorVisibility = cursor
+        controller.freezesScreen = false
+        controller.captureLoupeStyle = .off
+        controller.captureLoupeLook.position = .centered
+        controller.captureLoupeLook.withCommand = withCommand
+        controller.captureGuideLines = .whileCommandHeld
+        controller.begin(purpose: .screenshot) { _ in }
+        defer { controller.cancel() }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        #expect(!cursor.isHidden)
+        for _ in 0..<2 {
+            controller.overlayView(view, didSeeCommandHeld: true)
+            controller.overlayView(view, didMovePointerTo: onButton)
+            #expect(cursor.isHidden == (withCommand == .square))
+            controller.overlayView(view, didSeeCommandHeld: false)
+            controller.overlayView(view, didMovePointerTo: onButton)
+            #expect(!cursor.isHidden)
+        }
+    }
+
+    /// Z puts the highlight away while its lens is up, and brings it back.
+    @Test func zPutsTheHighlightAway() async throws {
+        let session = try begin()
+        defer { session.controller.cancel() }
+        hover(session)
+        try await waitUntil(2000, interval: .milliseconds(5)) { session.view.snappedElement == button }
+        session.controller.overlayView(session.view, didHoldMagnifier: true)
+        move(session, by: 1, 0)
+        #expect(session.view.highlightedWindow == nil && session.view.snappedElement == nil)
+        session.controller.overlayView(session.view, didHoldMagnifier: false)
+        #expect(session.view.highlightedWindow != nil)
+    }
+
+    /// Z down brings the lens with the system's crosshair over it, repeats and a drag changing nothing; Z up puts both back.
+    @Test(arguments: [CaptureLoupeStyle.off, .square])
+    func zHoldsTheMagnifier(style: CaptureLoupeStyle) throws {
+        let controller = try makeController()
+        let cursor = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
+        controller.injectedCursorVisibility = cursor
+        controller.freezesScreen = false
+        controller.captureLoupeLook.position = .centered
+        controller.captureLoupeStyle = style
+        controller.begin(purpose: .screenshot) { _ in }
+        defer { controller.cancel() }
+        let view = try #require(controller.overlayView(for: Self.displayA.id))
+        #expect(cursor.isHidden == (style == .square))
+        func key(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+            ))
+        }
+        for _ in 0..<2 { view.keyDown(with: try key(.keyDown)) }
+        controller.overlayView(view, didMovePointerTo: onButton)
+        #expect(view.magnifierHeld && !cursor.isHidden)
+        view.keyUp(with: try key(.keyUp))
+        #expect(!view.magnifierHeld && cursor.isHidden == (style == .square))
+    }
+
+    /// A Control-click AppKit hands over as a right-click takes the highlight instead of closing the overlay.
+    @Test func aControlClickIsAClick() async throws {
+        let session = try await beginAdjusting(.control)
+        move(session, by: 10, 3)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 190, y: 303), modifierFlags: .control, timestamp: 0, windowNumber: 0,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        session.view.rightMouseDown(with: try mouse(.leftMouseDown))
+        #expect(session.outcome == nil)
+        session.view.rightMouseUp(with: try mouse(.leftMouseUp))
+        #expect(region(session.outcome) == grown(button.frame, right: 10))
     }
 
     @Test func sidesAreSetOneAfterAnotherAndOneBeyondThePointerComesIn() async throws {

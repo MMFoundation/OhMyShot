@@ -38,7 +38,7 @@ public enum Theme {
         /// Captured pixels across the lens (8 points per pixel).
         public static let pixelsAcross = 15
         public static let offset: CGFloat = 22
-        public static let rimWidth: CGFloat = 3
+        public static let squareRadius: CGFloat = 12
     }
 
     /// The checkerboard that shows transparent room on screen, never in an export: under a clear background in the

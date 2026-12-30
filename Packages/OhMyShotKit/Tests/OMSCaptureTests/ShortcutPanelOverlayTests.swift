@@ -49,8 +49,8 @@ struct ShortcutPanelOverlayTests {
     /// chooses a window, Tab where it does something, W, L, and the letters only where they work; ? and Escape last.
     @Test func eachPurposeListsItsOwnKeys() {
         let expected: [OverlayController.Purpose: [String]] = [
-            .screenshot: ["⇧", "Tab", "Space", "W", "L", "←↑↓→", "?", "Esc"],
-            .annotate: ["⇧", "Tab", "Space", "L", "←↑↓→", "?", "Esc"],
+            .screenshot: ["⇧", "Tab", "Space", "W", "L", "Z", "←↑↓→", "?", "Esc"],
+            .annotate: ["⇧", "Tab", "Space", "L", "Z", "←↑↓→", "?", "Esc"],
             .text: ["Space", "←↑↓→", "⇧↩", "?", "Esc"],
             .color: ["↩", "⌥", "Tab", "←↑↓→", "?", "Esc"],
             .measure: ["⌘C", "↩", "F", "Tab", "T", "←↑↓→", "⇧↩", "?", "Esc"],
@@ -70,7 +70,7 @@ struct ShortcutPanelOverlayTests {
     @Test func thePanelListsAKeyExactlyWhenItWorks() throws {
         let candidates: [(cap: String, code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags)] = [
             ("Tab", 48, "\t", []), ("Space", 49, " ", []), ("↩", 36, "\r", []), ("⇧↩", 36, "\r", .shift), ("←↑↓→", 123, "", []),
-            ("W", 13, "w", []), ("L", 37, "l", []), ("F", 3, "f", []), ("T", 17, "t", []), ("P", 35, "p", []), ("C", 8, "c", []),
+            ("W", 13, "w", []), ("L", 37, "l", []), ("F", 3, "f", []), ("T", 17, "t", []), ("P", 35, "p", []), ("C", 8, "c", []), ("Z", 6, "z", []),
             ("?", 44, "?", .shift), ("Esc", 53, "\u{1b}", []),
         ]
         for purpose in Self.purposes {
@@ -93,7 +93,7 @@ struct ShortcutPanelOverlayTests {
         selection.begin(at: CGPoint(x: 300, y: 250))
         selection.drag(to: CGPoint(x: 420, y: 340))
         dragging.view.show(selection: selection, showsReading: true, isDragging: true)
-        #expect(keys(dragging.view) == ["⇧", "⌥", "Space", "Tab", "←↑↓→", "⌫", "Esc"])
+        #expect(keys(dragging.view) == ["⇧", "⌥", "Space", "Tab", "Z", "←↑↓→", "⌫", "Esc"])
         let empty = SelectionModel(bounds: Self.display.frame, pixelsPerPoint: Self.display.pixelsPerPoint)
         dragging.view.show(selection: empty, showsReading: false, isDragging: false)
         #expect(keys(dragging.view).first == "⇧" && keys(dragging.view).contains("W"))

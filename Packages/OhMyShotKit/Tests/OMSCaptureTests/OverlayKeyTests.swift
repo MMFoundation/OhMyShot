@@ -24,6 +24,8 @@ final class OverlayEventRecorder: OverlayViewDelegate {
     func overlayView(_ view: OverlayView, didDragTo point: CGPoint, modifiers: NSEvent.ModifierFlags) { heard.append("drag") }
     func overlayView(_ view: OverlayView, didReleaseWith modifiers: NSEvent.ModifierFlags) { heard.append("release") }
     func overlayView(_ view: OverlayView, didSeeShiftHeld held: Bool) {}
+    func overlayView(_ view: OverlayView, didSeeCommandHeld held: Bool) {}
+    func overlayView(_ view: OverlayView, didHoldMagnifier held: Bool) { heard.append(held ? "magnify" : "unmagnify") }
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) { heard.append("modifiers") }
     func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint) { heard.append("move") }
     func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) { heard.append("space") }

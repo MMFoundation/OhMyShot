@@ -237,6 +237,238 @@ struct OverlayLoupeTests {
         }
     }
 
+    /// Settings can put the round and the square lens on the pointer; Pick Color's, and any other by default, stand beside it.
+    @Test func theLensStandsOnThePointerOnlyWhenChosen() throws {
+        let fixture = try fixture()
+        for style in [CaptureLoupeStyle.magnified, .square] {
+            for position in CaptureLoupeLook.Position.allCases {
+                for purpose in [OverlayController.Purpose.screenshot, .color] {
+                    var look = CaptureLoupeLook()
+                    look.position = position
+                    let view = OverlayView(display: fixture.display)
+                    defer { view.clear() }
+                    view.reset(
+                        pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose,
+                        captureLoupeStyle: style, captureLoupeLook: look
+                    )
+                    view.show(fixture.frame, frozen: true)
+                    let lens = try #require(view.debugPointerLayers.loupe)
+                    let isCentered = position == .centered && purpose == .screenshot
+                    #expect(lens.contains(fixture.global) == isCentered && view.debugPointerLayers.crosshair == !isCentered)
+                    if isCentered { #expect(lens.midX == fixture.global.x && lens.midY == fixture.global.y) }
+                }
+            }
+        }
+    }
+
+    @Test func offLeavesTheSystemCrosshairAloneExceptWhenPickingAColor() throws {
+        let fixture = try fixture(scale: 2, point: CGPoint(x: 250.25, y: 300.25))
+        for purpose in [OverlayController.Purpose.screenshot, .annotate, .record, .scroll, .color] {
+            let view = OverlayView(display: fixture.display)
+            defer { view.clear() }
+            view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose, captureLoupeStyle: .off)
+            view.show(fixture.frame, frozen: true)
+            #expect(view.debugPointerLayers.crosshair == (purpose == .color), "The system's crosshair marks the pointer")
+            #expect((view.debugPointerLayers.loupe != nil) == (purpose == .color))
+            #expect((view.debugPointerLayers.colorReading != nil) == (purpose == .color))
+        }
+    }
+
+    @Test func theSquareLensKeepsAnOddPixelInItsMiddleAtEverySize() throws {
+        let fixture = try fixture(scale: 2, point: CGPoint(x: 250.25, y: 300.25))
+        for (size, across) in [(CaptureLoupeSize.small, 11), (.medium, 15), (.large, 21)] {
+            let view = OverlayView(display: fixture.display)
+            defer { view.clear() }
+            var look = CaptureLoupeLook()
+            look.position = .centered
+            view.reset(
+                pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, captureLoupeStyle: .square, captureLoupeSize: size,
+                captureLoupeLook: look
+            )
+            view.show(fixture.frame, frozen: true)
+            let lens = try #require(view.debugPointerLayers.loupe)
+            #expect(lens.size == CGSize(width: across * 8, height: across * 8))
+            #expect(lens.midX == 250.25 && lens.midY == 300.25 && !view.debugPointerLayers.crosshair)
+            let rect = view.debugLoupeImageGeometry.contentsRect
+            let image = fixture.frame.image
+            #expect(abs(rect.width * CGFloat(image.width) - CGFloat(across)) < 0.001)
+            #expect(abs(rect.midX * CGFloat(image.width) - 500.5) < 0.001, "The target pixel is the middle one")
+        }
+    }
+
+    @Test func guideLinesFollowTheirSettingAndTheCommandKey() throws {
+        let fixture = try fixture(scale: 2, point: CGPoint(x: 250.25, y: 300.25))
+        for (setting, plain, held) in [(CaptureGuideLines.off, false, false), (.whileCommandHeld, false, true), (.always, true, true)] {
+            for purpose in [OverlayController.Purpose.screenshot, .record, .color] {
+                let view = OverlayView(display: fixture.display)
+                defer { view.clear() }
+                view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose, guideLines: setting)
+                #expect((view.debugGuideLines != nil) == (plain && purpose != .color))
+                view.holdCommand(true)
+                #expect((view.debugGuideLines != nil) == (held && purpose != .color))
+                if let center = view.debugGuideLines { #expect(center == CGPoint(x: 250.25, y: 300.25)) }
+                view.holdCommand(false)
+                #expect((view.debugGuideLines != nil) == (plain && purpose != .color))
+            }
+        }
+    }
+
+    /// Settings' look of the magnifier, at every zoom, with and without its border, lines, and reading.
+    @Test func theLensTakesTheLookChosen() throws {
+        let fixture = try fixture()
+        for zoom in CaptureLoupeLook.Zoom.allCases {
+            for (style, size) in [(CaptureLoupeStyle.square, CaptureLoupeSize.small), (.square, .large), (.magnified, .small)] {
+                var look = CaptureLoupeLook()
+                look.zoom = zoom
+                look.border = .none
+                look.showsReading = false
+                look.showsLines = false
+                let view = OverlayView(display: fixture.display)
+                defer { view.clear() }
+                view.reset(
+                    pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: .screenshot,
+                    captureLoupeStyle: style, captureLoupeSize: size, captureLoupeLook: look
+                )
+                view.show(fixture.frame, frozen: true)
+                let across = zoom.pixelsAcross(style == .square ? size : .medium)
+                #expect(!across.isMultiple(of: 2))
+                #expect(view.debugPointerLayers.loupe?.width == CGFloat(across) * zoom.cell)
+                #expect(view.debugPointerLayers.colorReading == nil)
+                let contents = view.debugLoupeImageGeometry.contentsRect
+                #expect(abs(contents.width * CGFloat(fixture.frame.image.width) - CGFloat(across)) < 0.001)
+            }
+        }
+    }
+
+    /// On a live screen the square lens gives way to the system's crosshair, even once a picture of the screen is in.
+    @Test(arguments: [OverlayController.Purpose.record, .scroll])
+    func noSquareLensOnTheLiveScreen(purpose: OverlayController.Purpose) throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(
+            pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose, captureLoupeStyle: .square
+        )
+        view.show(fixture.frame, frozen: false)
+        #expect(view.debugPointerLayers.loupe == nil && view.debugPointerLayers.colorReading == nil)
+    }
+
+    /// Z brings the square lens whatever the magnifier is, the dimming in it meeting the selection's edge in its middle.
+    @Test(arguments: [CaptureLoupeStyle.off, .square, .magnified, .actualSize])
+    func holdingZMagnifiesTheSelectionsEdge(style: CaptureLoupeStyle) throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(
+            pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: .screenshot, captureLoupeStyle: style
+        )
+        view.show(fixture.frame, frozen: true)
+        let before = view.debugPointerLayers.loupe
+        #expect(view.debugLoupeRoom == nil)
+        view.holdMagnifier(true)
+        #expect(view.debugPointerLayers.loupe?.width == 88)
+        #expect(!view.debugPointerLayers.crosshair && view.debugPointerLayers.colorReading == nil)
+
+        var selection = SelectionModel(bounds: fixture.display.frame, pixelsPerPoint: fixture.display.pixelsPerPoint)
+        selection.begin(at: CGPoint(x: fixture.global.x - 60, y: fixture.global.y + 50))
+        selection.drag(to: fixture.global)
+        view.show(selection: selection, showsReading: true, isDragging: true)
+        let room = try #require(view.debugLoupeRoom)
+        // Up and to the left of the pointer is the selection; the rest is dimmed.
+        for (x, y, dimmed) in [(43.0, 45.0, false), (45, 45, true), (43, 43, true), (45, 43, true)] {
+            #expect(room.contains(CGPoint(x: x, y: y), using: .evenOdd) == dimmed, "\(x), \(y)")
+        }
+        view.show(selection: SelectionModel(bounds: fixture.display.frame, pixelsPerPoint: 1), showsReading: false, isDragging: false)
+        view.holdMagnifier(false)
+        #expect(view.debugPointerLayers.loupe == before && view.debugLoupeRoom == nil)
+    }
+
+    @Test func switchingToActualSizeRespectsACornerAlreadySet() throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        var look = CaptureLoupeLook()
+        look.withCommand = .actualSize
+        view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false,
+                   captureLoupeLook: look, guideLines: .whileCommandHeld)
+        view.show(fixture.frame, frozen: true)
+        var selection = SelectionModel(bounds: fixture.display.frame, pixelsPerPoint: 2)
+        selection.begin(at: fixture.global, usingKeyboard: true)
+        view.show(selection: selection, showsReading: true, isDragging: true)
+        view.holdCommand(true)
+        expectLensHidden(view)
+        view.holdCommand(false)
+        #expect(view.debugPointerLayers.loupe != nil)
+        selection.reset()
+        view.show(selection: selection, showsReading: false, isDragging: false)
+        view.holdCommand(true)
+        #expect(view.debugPointerLayers.loupe != nil)
+    }
+
+    @Test func pendingSelectionPutsAwayGuideLinesAndTheHeldMagnifier() throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false,
+                   captureLoupeStyle: .off, guideLines: .always)
+        view.show(fixture.frame, frozen: true)
+        view.magnifierKey = 6
+        view.holdMagnifier(true)
+        #expect(view.debugGuideLines != nil && view.debugPointerLayers.loupe != nil)
+        view.awaitAnnotation()
+        #expect(view.magnifierKey == nil && !view.magnifierHeld)
+        #expect(view.debugGuideLines == nil && view.debugPointerLayers.loupe == nil)
+        view.show(fixture.frame, frozen: true)
+        #expect(view.debugGuideLines == nil)
+        expectLensHidden(view, crosshair: false)
+    }
+
+    /// Whatever the magnifier the rest of the time, Command brings its own, or none.
+    @Test func commandBringsTheMagnifierChosenForIt() throws {
+        let fixture = try fixture()
+        var look = CaptureLoupeLook()
+        for (style, shows) in [(CaptureLoupeStyle.off, false), (.magnified, true), (.actualSize, true)] {
+            look.withCommand = style
+            let view = OverlayView(display: fixture.display)
+            defer { view.clear() }
+            view.reset(
+                pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: .screenshot,
+                captureLoupeStyle: .square, captureLoupeLook: look, guideLines: .whileCommandHeld
+            )
+            view.show(fixture.frame, frozen: true)
+            #expect(view.debugPointerLayers.loupe != nil)
+            view.holdCommand(true)
+            #expect((view.debugPointerLayers.loupe != nil) == shows)
+            // Only a lens beside the pointer leaves the pointer's place to the crosshair.
+            #expect(view.debugPointerLayers.crosshair == (style == .magnified))
+            view.holdCommand(false)
+            #expect(view.debugPointerLayers.loupe?.width == 88)
+        }
+    }
+
+    /// With no magnifier chosen, Command brings up the square one beside its guide lines, and puts it away again.
+    @Test func commandBringsUpTheSquareLensWithItsGuideLines() throws {
+        let fixture = try fixture()
+        for (lines, purpose, shows) in [
+            (CaptureGuideLines.whileCommandHeld, OverlayController.Purpose.screenshot, true),
+            (.always, .screenshot, false), (.whileCommandHeld, .record, false),
+        ] {
+            let view = OverlayView(display: fixture.display)
+            defer { view.clear() }
+            view.reset(
+                pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose,
+                captureLoupeStyle: .off, captureLoupeSize: .medium, guideLines: lines
+            )
+            view.show(fixture.frame, frozen: true)
+            #expect(view.debugPointerLayers.loupe == nil)
+            view.holdCommand(true)
+            #expect(view.debugPointerLayers.loupe?.width == (shows ? 120 : nil))
+            #expect(view.debugPointerLayers.crosshair == shows)
+            view.holdCommand(false)
+            #expect(view.debugPointerLayers.loupe == nil && !view.debugPointerLayers.crosshair)
+        }
+    }
+
     @Test func standaloneColorPickingKeepsItsOffsetLensAndCrosshair() throws {
         let fixture = try fixture()
         let view = OverlayView(display: fixture.display)

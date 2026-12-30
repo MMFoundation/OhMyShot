@@ -517,6 +517,8 @@ final class CompositionRoot {
         })
         overlay.captureLoupeStyle = settings.captureLoupeStyle
         overlay.captureLoupeSize = settings.captureLoupeSize
+        overlay.captureLoupeLook = settings.captureLoupeLook
+        overlay.captureGuideLines = settings.captureGuideLines
         overlay.shortcutHints = settings.shortcutHints
         overlay.snapsToElements = settings.snapSelectionToElements
         overlay.onDidEnd = { [weak self] in self?.activeOverlayShortcut = nil }
@@ -575,6 +577,29 @@ final class CompositionRoot {
         })
     }
 
+    private func observeMagnifierSettings(_ settings: SettingsStore) {
+        observations.append(Task { [weak self] in
+            for await size in observeValues({ settings.captureLoupeSize }) {
+                self?.overlay.captureLoupeSize = size
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await look in observeValues({ settings.captureLoupeLook }) {
+                self?.overlay.captureLoupeLook = look
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await lines in observeValues({ settings.captureGuideLines }) {
+                self?.overlay.captureGuideLines = lines
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await style in observeValues({ settings.captureLoupeStyle }) {
+                self?.overlay.captureLoupeStyle = style
+            }
+        })
+    }
+
     private func observeOverlaySettings(_ settings: SettingsStore) {
         observeTextReaderSettings(settings)
         observations.append(Task { [weak self] in
@@ -583,16 +608,7 @@ final class CompositionRoot {
                 self?.overlay.colorFormat = format
             }
         })
-        observations.append(Task { [weak self] in
-            for await size in observeValues({ settings.captureLoupeSize }) {
-                self?.overlay.captureLoupeSize = size
-            }
-        })
-        observations.append(Task { [weak self] in
-            for await style in observeValues({ settings.captureLoupeStyle }) {
-                self?.overlay.captureLoupeStyle = style
-            }
-        })
+        observeMagnifierSettings(settings)
         observations.append(Task { [weak self] in
             // Every overlay lists its keys as Settings say, Pick Color's and Measure's as much as a capture's.
             for await hints in observeValues({ settings.shortcutHints }) {

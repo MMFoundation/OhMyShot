@@ -298,7 +298,7 @@ public struct CustomCaptureShortcut: Identifiable, Codable, Equatable, Hashable,
         if !mode.supportsLoupe {
             capture.loupeStyle = nil
             capture.loupeSize = nil
-        } else if capture.loupeStyle == .magnified {
+        } else if capture.loupeStyle?.hasSize == false {
             capture.loupeSize = nil
         }
     }

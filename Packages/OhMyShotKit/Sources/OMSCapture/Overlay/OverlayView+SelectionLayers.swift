@@ -38,7 +38,7 @@ extension OverlayView {
         var origin = CGPoint(x: rect.midX - pillSize.width / 2, y: rect.minY - pillSize.height - 10)
         if origin.y < 6 { origin.y = rect.minY + 10 }
         origin.x = max(6, min(origin.x, max(6, bounds.maxX - pillSize.width - 6)))
-        let obstacles = visibleOverlayControls
+        let obstacles = visibleOverlayControls + [magnifierFrame].compactMap { $0 }
         for _ in 0..<obstacles.count {
             var shifted = false
             for obstacle in obstacles where CGRect(origin: origin, size: pillSize).intersects(obstacle.insetBy(dx: -8, dy: -8)) {
@@ -86,6 +86,7 @@ extension OverlayView {
     }
 
     func updateSelectionLayers() {
+        defer { updateLoupeRoom() }
         if mode == .window, !selectedWindows.isEmpty {
             updateMultiWindowSelectionLayers()
             return

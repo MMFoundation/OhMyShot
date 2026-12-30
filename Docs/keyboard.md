@@ -59,7 +59,7 @@ in System Settings › Keyboard or assign different keys in OhMyShot › Setting
 | Arrows | Move the crosshair one captured pixel, ten with Shift. During a drag, they move the corner being dragged. |
 | Shift *held* | Keeps the area to a square, or to the shape set in Settings › Capture Setup › Selecting › Shift keeps. |
 | Option *held* | Grows the area from its center. In Capture Text, held as the drag ends, opens the OCR panel instead. |
-| Command *held* | With Snap the selection to text on, places the edges freely until the mouse button goes up. |
+| Control or Command *held* | With Snap the selection to text on, places the edges freely until the mouse button goes up. |
 | Space | Before a drag, switches between choosing an area and choosing a window. During a drag, moves the area. |
 | W | Opens the window chooser (Capture Area and Record Screen). |
 | Tab | Before or during an area drag, opens the [adjustable frame](#the-size-control-tab) in Capture Area, Annotate Area, and the Self-Timer. |
@@ -78,7 +78,7 @@ With something highlighted, outside All-In-One:
 
 | Key | What it does |
 | --- | --- |
-| Shift, Option, Command *held* | Change its size as the pointer moves: every side, two opposite sides, or one side. |
+| Shift, Option or Control *held* | Change its size as the pointer moves: every side, two opposite sides, or one side. Command does as Control does, unless it brings up the guide lines. |
 | Space | Switches to choosing a window. |
 | Shift-Space *held* | Moves it with the pointer. |
 | Click, Return | Takes it. Return only once its size or place has changed. |

@@ -15,10 +15,11 @@ final class StartupPress {
     /// Where the pointer was last, and the keys held then.
     private(set) var end = CGPoint.zero
     private(set) var modifiers: NSEvent.ModifierFlags = []
-    /// Command was held at some point of the drag, which places the selection's edges freely for the rest of it.
+    /// One of `freePlacementKeys` was held at some point of the drag, which places the selection's edges freely for the rest of it.
     private(set) var isPlacedFreely = false
     private(set) var isReleased = false
     var removeMonitors: (@MainActor () -> Void)?
+    static let freePlacementKeys: NSEvent.ModifierFlags = [.control, .command]
 
     func stop() {
         let remove = removeMonitors
@@ -28,7 +29,7 @@ final class StartupPress {
 
     isolated deinit { stop() }
 
-    /// The last sample is replayed once the frame arrives. Command remains sticky for that entire drag.
+    /// The last sample is replayed once the frame arrives. A key that places it freely remains sticky for that entire drag.
     func record(_ type: NSEvent.EventType, at point: CGPoint, modifiers flags: NSEvent.ModifierFlags) -> Bool {
         switch type {
         case .leftMouseDown:
@@ -38,7 +39,7 @@ final class StartupPress {
         case .leftMouseDragged, .leftMouseUp:
             guard start != nil, !isReleased else { return false }
             isReleased = type == .leftMouseUp
-            if type == .leftMouseDragged, flags.contains(.command) { isPlacedFreely = true }
+            if type == .leftMouseDragged, !flags.isDisjoint(with: Self.freePlacementKeys) { isPlacedFreely = true }
         default:
             start = nil
             return false

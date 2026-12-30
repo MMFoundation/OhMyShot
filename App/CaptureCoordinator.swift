@@ -274,6 +274,8 @@ final class CaptureCoordinator {
     private func configureCaptureOverlay() {
         overlay.captureLoupeStyle = settings.captureLoupeStyle
         overlay.captureLoupeSize = settings.captureLoupeSize
+        overlay.captureLoupeLook = settings.captureLoupeLook
+        overlay.captureGuideLines = settings.captureGuideLines
         overlay.shortcutHints = settings.shortcutHints
         overlay.measureTolerance = settings.measureTolerance
         overlay.lastArea = lastRecalledArea
