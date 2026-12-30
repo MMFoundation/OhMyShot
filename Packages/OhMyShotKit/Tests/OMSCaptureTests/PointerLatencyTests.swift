@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import OMSCore
 import QuartzCore
+import ScreenCaptureKit
 import Testing
 @testable import OMSCapture
 
@@ -19,26 +20,35 @@ struct PointerLatencyTests {
         return String(format: "n %d, median %.3f p95 %.3f max %.3f (>8.33ms %d)", samples.count, at(0.5), at(0.95), at(1), samples.filter { $0 > 8.33 }.count)
     }
 
-    /// Optional CPU replay of the picker. Uses generated frames and leaves the physical cursor alone.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_POINTER_BENCHMARK"] == "1"), .timeLimit(.minutes(3)))
-    func dualRetinaPointerLatency() async throws {
-        let displays = (0..<2).map { i in
+    private static var displays: [DisplayInfo] {
+        (0..<2).map { i in
             DisplayInfo(id: CGDirectDisplayID(101 + i), name: "Fixture", frame: CGRect(x: 100_000 + 1920 * i, y: 0, width: 1920, height: 1080),
                         pixelSize: CGSize(width: 3840, height: 2160), backingScale: 2, maximumPotentialEDR: 1)
         }
+    }
+
+    private func picker(_ displays: [DisplayInfo]) -> OverlayController {
         let layout = DisplayLayout(displays: displays)
-        let frames = try Dictionary(uniqueKeysWithValues: displays.map { display in
-            let frame = try OverlayPanelTestFixtures.solidFrame(on: display, color: CGColor(srgbRed: 0.12, green: 0.32, blue: 0.64, alpha: 1))
-            return (display.id, frame)
-        })
         let controller = OverlayController(layoutProvider: { layout }, capturer: ScreenCapturer(content: ShareableContentCache()), spaceNotifications: NotificationCenter())
         controller.presentsPanels = false
-        defer { controller.cancel() }
         controller.injectedCursorVisibility = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
         controller.injectedDisplayCapture = { _ in throw CancellationError() }
         controller.injectHoverWindows([])
         controller.shortcutHints = .always
         controller.freezesScreen = true
+        return controller
+    }
+
+    /// Optional CPU replay of the picker. Uses generated frames and leaves the physical cursor alone.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_POINTER_BENCHMARK"] == "1"), .timeLimit(.minutes(3)))
+    func dualRetinaPointerLatency() async throws {
+        let displays = Self.displays
+        let frames = try Dictionary(uniqueKeysWithValues: displays.map { display in
+            let frame = try OverlayPanelTestFixtures.solidFrame(on: display, color: CGColor(srgbRed: 0.12, green: 0.32, blue: 0.64, alpha: 1))
+            return (display.id, frame)
+        })
+        let controller = picker(displays)
+        defer { controller.cancel() }
         let preparation = ContinuousClock.now
         controller.prepare()
         print("POINTER prepare", Self.ms(.now - preparation))
@@ -61,6 +71,81 @@ struct PointerLatencyTests {
         print("POINTER crossings", Self.summary(crossings))
         #expect(drawn == 0, "WindowServer should own the default crosshair")
         print("POINTER startSamples", ready)
+    }
+
+    /// Exercise ScreenCaptureKit's real image backing without targeting the desktop. Begin moving
+    /// as soon as the first frame arrives so the second capture competes with the live pointer.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OMS_POINTER_WINDOW_BENCHMARK"] == "1"), .timeLimit(.minutes(1)))
+    func pointerWhileCapturingTwoOwnWindows() async throws {
+        _ = NSApplication.shared
+        let displays = Self.displays
+        let screen = try #require(NSScreen.screens.first).frame
+        let windows = displays.map { display in
+            // ScreenCaptureKit needs a display intersection even for an independent window.
+            let rect = CGRect(x: screen.maxX - 40, y: screen.minY + 40, width: 1920, height: 1080)
+            let window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.ignoresMouseEvents = true
+            window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+            window.backgroundColor = display.id == displays[0].id ? .red : .blue
+            window.orderBack(nil)
+            window.display()
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        try await Task.sleep(for: .milliseconds(180))
+        let content = try await SCShareableContent.currentProcess
+        let controller = picker(displays)
+        defer { controller.cancel() }
+        let filters = try Dictionary(uniqueKeysWithValues: zip(displays, windows).map { display, window in
+            let own = try #require(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+            return (display.id, SCContentFilter(desktopIndependentWindow: own))
+        })
+        controller.injectedDisplayCapture = { display in
+            let filter = try #require(filters[display.id])
+            let config = SCStreamConfiguration()
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            config.ignoreGlobalClipSingleWindow = true
+            config.width = Int(display.pixelSize.width)
+            config.height = Int(display.pixelSize.height)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            return CapturedFrame(image: image, hdrImage: nil, displayID: display.id, frame: display.frame)
+        }
+        controller.prepare()
+        for _ in 0..<5 {
+            try await moveDuringCapture(controller, displays: displays)
+            controller.cancel()
+        }
+    }
+
+    private func moveDuringCapture(_ controller: OverlayController, displays: [DisplayInfo]) async throws {
+        let start = ContinuousClock.now
+        var ready: [Double] = []
+        controller.injectedFramePresented = { _ in ready.append(Self.ms(.now - start)) }
+        controller.begin(mode: .area, purpose: .screenshot) { _ in }
+        while controller.isActive, ready.isEmpty, .now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(1)) }
+        try #require(!ready.isEmpty)
+        let view = try #require(controller.overlayView(for: displays[0].id))
+        var times: [Double] = [], lateness: [Double] = []
+        let first = ContinuousClock.now
+        for i in 0..<120 {
+            let due = first + .seconds(Double(i) / 120)
+            try await Task.sleep(until: due, tolerance: .zero)
+            let tick = ContinuousClock.now
+            lateness.append(Self.ms(tick - due))
+            controller.overlayView(view, didMovePointerTo: CGPoint(x: displays[0].frame.minX + CGFloat(i * 29), y: 520))
+            CATransaction.flush()
+            times.append(Self.ms(.now - tick))
+        }
+        try #require(ready.count == 2)
+        print("POINTER SCK frames", ready, "moves", Self.summary(times), "main actor lateness", Self.summary(lateness))
+        for display in displays {
+            let frame = try #require(controller.overlayView(for: display.id)?.frame())
+            #expect(frame.image.width == 3840 && frame.image.height == 2160)
+            let pixel = try #require(frame.color(atPixel: 1920, 1080))
+            #expect(display.id == displays[0].id ? pixel.red > 0.9 : pixel.blue > 0.9)
+        }
     }
 
     private func begin(

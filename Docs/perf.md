@@ -35,6 +35,22 @@ the reporter’s particular two-monitor setup. Run it alone to avoid other suite
 OMS_POINTER_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter dualRetinaPointerLatency
 ```
 
+To exercise ScreenCaptureKit, the second replay creates two solid-color windows behind the desktop.
+The filter admits only those windows from the test process. Each supplies a 3840 × 2160 frame.
+The picker starts receiving 120 moves per second once its first frame arrives, including while it
+waits for the second. The test records both frame arrival times, the duration of each update through
+the Core Animation flush, and how late the main actor started each scheduled move. It checks each
+window's color in memory. It leaves the physical cursor in place and writes no screen images.
+
+```sh
+OMS_POINTER_WINDOW_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --no-parallel --filter pointerWhileCapturingTwoOwnWindows
+```
+
+On the same M3 Max, the first frame in three fresh processes took 249–295 ms. Across 15 openings
+the median was 36.7 ms for the first frame and 68.8 ms for both. Of 1,800 scheduled moves, one
+started more than 8.33 ms late (8.62 ms) and the longest update took 3.77 ms. A scheduled move
+does not measure hardware event delivery or when the physical displays presented the new pixels.
+
 ## Live Production, launcher and history after 0.13.2
 
 Measured against `3a796594` on an M3 Max, macOS 27.4, Xcode 27.2 and Swift 6.4. These are Release
