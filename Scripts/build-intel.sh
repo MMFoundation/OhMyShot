@@ -14,6 +14,11 @@ xcodegen generate --quiet --spec build/Intel/project.json --project-root . --pro
 pins=OhMyShotIntel.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 mkdir -p "$pins"
 cp Config/Package.resolved "$pins/Package.resolved"
+# Clear Finder metadata from incremental Intel products before Xcode signs the app and Share extension.
+products="build/Intel/Build/Products/$configuration"
+if [ -d "$products" ]; then
+  find "$products" -maxdepth 1 -type d \( -name '*.app' -o -name '*.appex' -o -name '*.bundle' \) -exec /usr/bin/xattr -crs {} +
+fi
 xcodebuild -project OhMyShotIntel.xcodeproj -scheme OhMyShot \
   -configuration "$configuration" -destination 'generic/platform=macOS' \
   -derivedDataPath build/Intel ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
