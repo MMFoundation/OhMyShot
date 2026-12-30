@@ -87,18 +87,19 @@ struct AllInOneWindowHoverTests {
 
     /// Window mode fills the window under the pointer with the accent, in the shape it is drawn with, and gives it an
     /// edge only while it is clicked.
-    @Test(arguments: [OverlayController.Purpose.screenshot, .record, .text])
-    func windowModeTintsTheHoveredWindowUntilItIsClicked(purpose: OverlayController.Purpose) throws {
+    @Test(arguments: [OverlayController.Purpose.screenshot, .record, .text], [0, 16])
+    func windowModeTintsTheHoveredWindowUntilItIsClicked(purpose: OverlayController.Purpose, radius: CGFloat) throws {
         let view = OverlayView(display: Self.left)
         defer { view.clear() }
-        var square = Self.front
-        square.cornerRadius = 0
-        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: [square, Self.back], showsToolbar: false, purpose: purpose)
-        let corner = CGPoint(x: 100.5, y: 100.5)
-        #expect(view.windowTint.path?.contains(corner) == true)
+        var window = Self.front
+        window.cornerRadius = radius
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: [window, Self.back], showsToolbar: false, purpose: purpose)
+        // Just inside the corner of a 12 pt radius, so only the window's own tells.
+        let corner = CGPoint(x: 104, y: 104), inside = CGPoint(x: 150, y: 101)
+        #expect(view.windowTint.path?.contains(corner) == (radius == 0) && view.windowTint.path?.contains(inside) == true)
         #expect(view.border.path == nil && view.outline.path == nil)
         view.mouseDown(with: try overlayMouseEvent(.leftMouseDown, at: CGPoint(x: 150, y: 150)))
-        #expect(view.border.path?.contains(corner) == true && view.windowTint.path == nil)
+        #expect(view.border.path?.contains(corner) == (radius == 0) && view.border.path?.contains(inside) == true && view.windowTint.path == nil)
     }
 
     /// Return takes the window without a press: waiting for its picture, it shows as taken.
