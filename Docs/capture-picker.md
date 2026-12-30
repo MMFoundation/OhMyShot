@@ -7,6 +7,8 @@ Settings → Capture → Magnifier chooses what screenshots (All-In-One and the 
 - **Actual Size**: a lens centered on the pointer, Small (75 pt, the default), Medium (90 pt), or Large (120 pt), showing the screen at its own scale with no grid. The picture in it is 75% opaque over a clear backing, so the area under the pointer shows undimmed; Reduce Transparency makes it opaque. Its center cell is the target, in place of the crosshair, stroked white or black against the pixel under it over an outline of the other; the color reading under it is what C copies. Near a display's edge the lens runs off the edge rather than move off its target, and the reading stays on screen.
 - **Off**: no lens and no reading, the system's own crosshair alone, in recording and scrolling too.
 
+With **Beside Pointer**, macOS moves the crosshair independently of the lens, including while the other display is loading. If you nudge a dragged corner with the arrow keys, the crosshair follows the adjusted corner until you reset or finish the selection.
+
 Magnifier Style sets how the round and square lenses look: Position (Beside Pointer, the default, or On Pointer, where the lens is centered on the pointer and its middle is the target in place of the crosshair), Zoom (4, 8, or 12 pt to a captured pixel), Border (None, Thin, or Thick, its shadow going with it), the cross or grid inside, and the position and color reading. Pick Color keeps the standard look.
 
 Settings → Capture → Guide Lines draws lines through the pointer across its display while an area is chosen: Off (the default), While ⌘ Is Held (⌘ then also puts the window highlight away, and brings up the magnifier chosen under Magnifier with ⌘, Square to begin with, or none; ⌃ resizes one side of the highlight), or Always.

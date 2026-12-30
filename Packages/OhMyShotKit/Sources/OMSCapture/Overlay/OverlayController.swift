@@ -738,6 +738,7 @@ public final class OverlayController {
         let pointerDisplay = layout.display(at: pointer) ?? layout.primary
         for (id, entry) in entries {
             entry.panel.level = OverlayPanel.selectionLevel
+            entry.view.tracksSystemPointer = cursorVisibility != nil && !usesDemoFrames
             entry.view.reset(
                 pointer: pointer, mode: mode, windows: windows,
                 showsToolbar: id == pointerDisplay?.id && purpose.showsModeBar,
@@ -1151,17 +1152,12 @@ public final class OverlayController {
     /// Z holds the magnifier: nothing snaps under it, so what is in it holds still.
     private var magnifierHeld: Bool { entries.values.contains { $0.view.magnifierHeld } }
 
-    private var showsSystemCrosshair: Bool {
-        magnifierHeld || purpose.showsSystemCrosshair(with: purpose.loupeStyle(
-            options.overrides.captureLoupeStyle ?? captureLoupeStyle, withCommand: captureLoupeLook.withCommand,
-            guideLines: captureGuideLines, commandHeld: commandHeld
-        ))
-    }
+    // Views share the session's cursor policy, including a nudge that offsets a drag from the mouse.
+    private var showsSystemCrosshair: Bool { entries.values.first?.view.showsSystemCrosshair == true }
 
     private func configureCursorForInput(pointer: CGPoint, pointerDisplay: DisplayInfo?) {
         let pointerMode = pointerDisplay.flatMap { entries[$0.id]?.view.mode } ?? .area
-        // The overlay draws its own pointer except over controls; text, and an area with the magnifier off, keep the
-        // system crosshair from the start.
+        // Let WindowServer move the pointer independently of the magnifier and backdrop.
         if presentsPanels {
             BackgroundCursor.allow(true)
             let crosshair = showsSystemCrosshair && (purpose == .text || pointerMode == .area)
@@ -3270,6 +3266,7 @@ extension OverlayController {
     /// Draws the selection on every display, each its own part. The size reading goes on the display
     /// under the middle of the selection's bottom edge, or else the pointer's.
     private func showSelection() {
+        let wasNative = showsSystemCrosshair
         let layout = currentLayout
         let reading = selection.rect.flatMap { rect in
             layout.display(at: CGPoint(x: rect.midX, y: rect.minY)) ?? drag.flatMap { layout.display(at: $0.point) } ?? dragDisplay
@@ -3277,6 +3274,7 @@ extension OverlayController {
         for (id, entry) in entries {
             entry.view.show(selection: selection, showsReading: id == reading?.id, isDragging: drag != nil)
         }
+        if wasNative != showsSystemCrosshair { refreshCrosshairCursor() }
     }
 
     /// Shift keeps the selection's shape (a square, unless Settings keep another); Option grows it from the center,
@@ -3806,7 +3804,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     private func showCrosshairCursor() {
-        guard isActive, presentsPanels, showsSystemCrosshair, !isCarrying, entries.values.allSatisfy({ $0.view.mode == .area }),
+        guard isActive, presentsPanels, !isAnnotating, showsSystemCrosshair, !isCarrying, entries.values.allSatisfy({ $0.view.mode == .area }),
               !wantsSystemCursor(at: pointer ?? NSEvent.mouseLocation) else { return }
         NSCursor.crosshair.set()
     }
@@ -3838,7 +3836,7 @@ extension OverlayController: OverlayViewDelegate {
     /// Hands the pointer to the lens or the system's crosshair, whichever shows now; false outside choosing an area.
     @discardableResult
     private func refreshCrosshairCursor() -> Bool {
-        guard isActive, hasInput, entries.values.allSatisfy({ $0.view.mode == .area }) else { return false }
+        guard isActive, hasInput, !isAnnotating, entries.values.allSatisfy({ $0.view.mode == .area }) else { return false }
         cursorVisibility?.begin(drawsPointer: !showsSystemCrosshair, overControls: wantsSystemCursor(at: pointer ?? NSEvent.mouseLocation))
         showCrosshairCursor()
         // AppKit puts its own cursor back as the cursor rects change under a still pointer.

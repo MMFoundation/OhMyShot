@@ -863,7 +863,8 @@ final class OverlayView: NSView {
                 updateHintPill()
                 placeShortcuts()
             }
-        } else {
+        } else if pointer != nil {
+            // Once the pointer has left this display it has no controls or layers to update here.
             withoutAnimation { updatePointer(nil) }
         }
     }
@@ -1110,6 +1111,7 @@ final class OverlayView: NSView {
 
     func show(selection: SelectionModel, showsReading: Bool, isDragging: Bool) {
         let keysBefore = (isDraggingSelection, isKeyboardFraming)
+        let wasNative = showsSystemCrosshair
         self.selection = selection
         self.showsReading = showsReading
         self.isDraggingSelection = isDragging
@@ -1125,9 +1127,11 @@ final class OverlayView: NSView {
             || (!selfTimerBar.isHidden && selfTimerBar.alphaValue != selfTimerAlpha)
         if !toolbar.isHidden { toolbar.alphaValue = toolbarAlpha }
         if !selfTimerBar.isHidden { selfTimerBar.alphaValue = selfTimerAlpha }
+        let cursorChanged = wasNative != showsSystemCrosshair
+        if cursorChanged { window?.invalidateCursorRects(for: self) }
         withoutAnimation {
             updateSelectionLayers()
-            if hidesPicker || restoresPicker || toolbarFades { updatePointer(pointer) }
+            if hidesPicker || restoresPicker || toolbarFades || cursorChanged { updatePointer(pointer) }
             updateHintPill()
         }
         // A drag, and the keyboard's frame, have keys of their own; as the selection grows, the panel only keeps off it.
@@ -1191,12 +1195,18 @@ final class OverlayView: NSView {
         departingSubview = nil
     }
 
-    private var showsSystemCrosshair: Bool {
-        (magnifierHeld || purpose.showsSystemCrosshair(with: captureLoupeStyle)) && (purpose == .text || mode == .area)
+    /// The system cursor stays responsive during first-frame rendering. A centered lens marks its
+    /// own target. A mouse drag nudged with the keyboard needs a drawn crosshair at the offset corner.
+    var tracksSystemPointer = false
+    var showsSystemCrosshair: Bool {
+        if purpose == .text { return true }
+        guard mode == .area else { return false }
+        if isDraggingSelection, selection.isNudged, !selection.usesKeyboard { return false }
+        if magnifierHeld || purpose.showsSystemCrosshair(with: captureLoupeStyle) { return true }
+        guard tracksSystemPointer, purpose.takesPicture, loupeLook.position == .beside else { return false }
+        return captureLoupeStyle == .magnified || captureLoupeStyle == .square
     }
 
-    /// Copying text, or an area with the magnifier off, keeps the system crosshair; a screenshot otherwise draws its own
-    /// crosshair and magnifier.
     override func resetCursorRects() {
         super.resetCursorRects()
         if showsSystemCrosshair, !isAnnotating { addCursorRect(bounds, cursor: .crosshair) }
@@ -1225,7 +1235,7 @@ final class OverlayView: NSView {
     // Pointer moves go to the controller, which passes them to every display: the key panel hears moves
     // over other displays too, and drawing them here left a stray magnifier at this display's edge.
     override func mouseMoved(with event: NSEvent) {
-        if showsSystemCrosshair, !isAnnotating,
+        if showsSystemCrosshair, !isAnnotating, !showsHand,
            !wantsSystemCursor(at: global(convert(event.locationInWindow, from: nil))) { NSCursor.crosshair.set() }
         guard !isSimulated, !isAnnotating, !isKeyboardFraming else { return }
         delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
@@ -1851,11 +1861,14 @@ final class OverlayView: NSView {
             measure?.movePointer(to: nil)
             return
         }
-        let crosshairPath = Self.crosshairPath(at: point)
-        crosshair.path = crosshairPath
-        crosshairOutline.path = crosshairPath
-        crosshair.isHidden = showsSystemCrosshair
-        crosshairOutline.isHidden = showsSystemCrosshair
+        let native = showsSystemCrosshair
+        if !native {
+            let path = Self.crosshairPath(at: point)
+            crosshair.path = path
+            crosshairOutline.path = path
+        }
+        crosshair.isHidden = native
+        crosshairOutline.isHidden = native
         if purpose == .measure {
             // The ruler reads the screen itself; no magnifier. Its lines cross at the pointer, so the drawn
             // crosshair shows only while they do not: before the pixels are in, or while a box is up.
@@ -1888,7 +1901,7 @@ final class OverlayView: NSView {
         let pixel = pixelCoordinate(at: point)
         if let frame = capturedFrame {
             positionLensImage(in: frame, at: point, pixel: pixel)
-            if isCentered {
+            if isCentered && !magnifierHeld {
                 crosshair.isHidden = true
                 crosshairOutline.isHidden = true
             }

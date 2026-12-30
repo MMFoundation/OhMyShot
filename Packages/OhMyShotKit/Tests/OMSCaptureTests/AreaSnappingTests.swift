@@ -183,6 +183,39 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         #expect(session.view.adjusted == grown(button.frame, right: 10))
     }
 
+    /// The pointer is independent of magnifier painting as long as its target is the physical mouse.
+    @Test(arguments: [CaptureLoupeStyle.magnified, .square, .off])
+    func nativeCrosshairTracksThePointerAcrossDisplaysUntilTheCornerIsNudged(style: CaptureLoupeStyle) throws {
+        let controller = try makeController()
+        let cursor = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
+        controller.injectedCursorVisibility = cursor
+        controller.freezesScreen = false
+        controller.captureLoupeStyle = style
+        controller.begin(purpose: .screenshot) { _ in }
+        defer { controller.cancel() }
+        let left = try #require(controller.overlayView(for: Self.displayA.id))
+        let right = try #require(controller.overlayView(for: Self.displayB.id))
+        let end = CGPoint(x: 101_100, y: 100)
+        for point in [onButton, end, onButton] {
+            controller.overlayView(left, didMovePointerTo: point)
+            #expect(!cursor.isHidden)
+            #expect(!left.debugPointerLayers.crosshair && !right.debugPointerLayers.crosshair)
+        }
+        controller.overlayView(left, didPressAt: onButton)
+        controller.overlayView(left, didDragTo: end, modifiers: [])
+        #expect(!cursor.isHidden && !right.debugPointerLayers.crosshair)
+        controller.overlayView(left, didNudge: CGVector(dx: 1, dy: 0))
+        #expect(cursor.isHidden && right.debugPointerLayers.crosshair)
+        #expect(controller.debugPointer == CGPoint(x: end.x + 0.5, y: end.y))
+        right.show(try Self.solidFrame(on: Self.displayB, red: 0, green: 0, blue: 1), frozen: true)
+        left.keyDown(with: try key("z", code: 6))
+        #expect(cursor.isHidden && right.debugPointerLayers.crosshair)
+        right.keyUp(with: try key("z", code: 6, type: .keyUp))
+        controller.overlayViewDidResetDrag(left)
+        controller.overlayView(left, didMovePointerTo: onButton)
+        #expect(!cursor.isHidden && !left.debugPointerLayers.crosshair)
+    }
+
     /// The system's crosshair stays in the middle of the guide lines unless Command brings a lens over it, and is back after.
     @Test(arguments: [CaptureLoupeStyle.off, .square])
     func theSystemCrosshairStaysWhereCommandBringsNoLens(withCommand: CaptureLoupeStyle) throws {
@@ -191,6 +224,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         controller.injectedCursorVisibility = cursor
         controller.freezesScreen = false
         controller.captureLoupeStyle = .off
+        controller.captureLoupeLook.position = .centered
         controller.captureLoupeLook.withCommand = withCommand
         controller.captureGuideLines = .whileCommandHeld
         controller.begin(purpose: .screenshot) { _ in }
@@ -227,6 +261,7 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         let cursor = OverlayCursorVisibility(hide: {}, unhide: {}, keepHidden: {})
         controller.injectedCursorVisibility = cursor
         controller.freezesScreen = false
+        controller.captureLoupeLook.position = .centered
         controller.captureLoupeStyle = style
         controller.begin(purpose: .screenshot) { _ in }
         defer { controller.cancel() }
