@@ -20,7 +20,7 @@ public final class DesktopCover {
 
     /// Keeps the covers, with the wallpaper's picture in them, ready while they are down, so a capture that hides the
     /// icons starts without waiting for the picture. It is taken again when the Space, the appearance, or the
-    /// arrangement changes, and after a hide once it is `readyPictureLife` old, as a wallpaper may change on its own.
+    /// arrangement changes, and before reuse once it is `readyPictureLife` old, as a wallpaper may change on its own.
     public var staysReady = false {
         didSet {
             guard staysReady != oldValue, !isShown else { return }
@@ -28,6 +28,7 @@ public final class DesktopCover {
         }
     }
     private static let readyPictureLife: Duration = .seconds(600)
+    var now: () -> ContinuousClock.Instant = { .now }
     /// When every display's wallpaper was last captured; nil when any was drawn from its file, so the next hide tries again.
     private var pictureTaken: ContinuousClock.Instant?
 
@@ -124,7 +125,9 @@ public final class DesktopCover {
 
     /// Whether every display has a cover with a picture that still stands.
     private var isReady: Bool {
-        staysReady && pictureTaken != nil && pendingRefresh == nil && topology.layout.displays.allSatisfy { panels[$0.id] != nil }
+        guard staysReady, pendingRefresh == nil, !wallpaper.isRunning, let pictureTaken else { return false }
+        guard pictureTaken.duration(to: now()) < Self.readyPictureLife else { return false }
+        return topology.layout.displays.allSatisfy { panels[$0.id] != nil }
     }
 
     private func bringForward() {
@@ -137,7 +140,7 @@ public final class DesktopCover {
 
     private func keepReady() {
         for panel in panels.values { panel.orderOut(nil) }
-        if let pictureTaken, pictureTaken.duration(to: .now) > Self.readyPictureLife { refresh() }
+        if let pictureTaken, pictureTaken.duration(to: now()) >= Self.readyPictureLife { refresh() }
     }
 
     private func putAway() {
@@ -150,7 +153,10 @@ public final class DesktopCover {
         let hadPanels = !panels.isEmpty
         panels = [:]
         pictureTaken = nil
-        if hadPanels { onChange?(); MemoryRelief.returnFreedPages() }
+        if hadPanels {
+            onChange?()
+            MemoryRelief.returnFreedPages()
+        }
     }
 
     /// Takes the wallpaper's picture again on the displays there are now: the arrangement, the Space, or the
@@ -186,7 +192,7 @@ public final class DesktopCover {
     }
 
     private func updatePanels(on displays: [DisplayInfo], captured: [CGDirectDisplayID: CGImage], removed: Bool) {
-        pictureTaken = displays.allSatisfy { captured[$0.id] != nil } ? .now : nil
+        pictureTaken = displays.allSatisfy { captured[$0.id] != nil } ? now() : nil
         let added = displays.contains { panels[$0.id] == nil }
         for display in displays {
             show(captured[display.id].map(Picture.captured) ?? Self.drawnPicture(of: display), on: display)
