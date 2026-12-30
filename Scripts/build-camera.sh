@@ -32,6 +32,10 @@ if [ "$check" = yes ]; then
   set -- "$root/Build/Products/$configuration/"*.systemextension
   [ "$#" -eq 1 ] && [ -d "$1" ] || { echo "Expected one camera extension in $root" >&2; exit 1; }
   extension=$1
+  # Finder metadata on an incremental build can prevent even ad hoc signing.
+  # Only clean the generated standalone check bundle. Leave installed and signed builds alone.
+  [ ! -L "$extension" ] || { echo "Unexpected symlink at $extension" >&2; exit 1; }
+  /usr/bin/xattr -crs "$extension"
   # Sign only this standalone build product, with no identity or entitlements.
   codesign --force --sign - --timestamp=none "$extension"
   codesign --verify --strict "$extension"
