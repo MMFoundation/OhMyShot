@@ -303,10 +303,14 @@ final class CompositionRoot {
     lazy var scrolling = ScrollingCaptureCoordinator(
         displays: displays, capturer: capturer, overlay: overlay, permissions: permissions, captures: captures
     )
-    /// Hide Desktop Icons: nothing exists unless the icons are hidden.
+    /// Hide Desktop Icons: prepare covers only while hiding icons or when capture requests a warm cache.
     lazy var desktopIcons: DesktopCover = {
         let cover = DesktopCover(topology: displays, capturer: capturer)
-        cover.onChange = { [weak self] in self?.shareableContent.refresh() }
+        cover.onChange = { [weak self] in
+            // Covers kept ready are made without a capture asking for them, and this fetch can bring up the system's prompt.
+            guard let self, permissions.status(of: .screenRecording) == .granted else { return }
+            shareableContent.refresh()
+        }
         cover.canReadScreen = { [weak self] in self?.permissions.status(of: .screenRecording) == .granted }
         return cover
     }()
@@ -434,6 +438,7 @@ final class CompositionRoot {
 
         let settings = settings
         observeOverlaySettings(settings)
+        observeDesktopCoverSettings(settings)
         observeInterfaceSettings(settings, statusItem: statusItem)
         startHistoryMaintenance(settings)
         startTextModelWarmup()
@@ -612,6 +617,16 @@ final class CompositionRoot {
         // A shape chosen on Capture Area's size control is the one Shift keeps from now on; a square is the empty one.
         overlay.onKeptShapeChange = { shape in settings.areaShape = shape == .square ? "" : shape.label }
         overlay.onColorFormatChange = { settings.colorFormat = $0 }
+    }
+
+    private func observeDesktopCoverSettings(_ settings: SettingsStore) {
+        observations.append(Task { [weak self, permissions] in
+            for await ready in observeValues({
+                settings.hidesDesktopIconsWhileCapturing && permissions.status(of: .screenRecording) == .granted
+            }) {
+                self?.desktopIcons.staysReady = ready
+            }
+        })
     }
 
     private func observeInterfaceSettings(_ settings: SettingsStore, statusItem: StatusItemController) {
@@ -1027,7 +1042,7 @@ final class CompositionRoot {
     private func observeDisplayChanges() {
         displays.onChange = { [weak self] layout in
             guard let self else { return }
-            shareableContent.refresh()
+            if permissions.status(of: .screenRecording) == .granted { shareableContent.refresh() }
             liveTranslationStorage?.displaysChanged(to: layout)
             captures.displaysChanged(to: layout)
             overlay.prepare()
@@ -1035,7 +1050,7 @@ final class CompositionRoot {
             pins.displaysChanged()
             pinnedMeasurements.displaysChanged(to: layout.displays)
             replay?.displaysChanged(to: layout)
-            if desktopIcons.isShown { desktopIcons.refresh() }
+            desktopIcons.refresh()
         }
     }
 
