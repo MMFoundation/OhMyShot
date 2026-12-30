@@ -491,13 +491,13 @@ checks separately on a Mac with the required devices and permissions.
 ### The runners
 
 CI uses [GetMac](https://getmac.io/docs/github-runners/getting-started) for Swift and sampling checks on
-pushes to main and manual runs. All other macOS jobs use [Namespace runner profiles](https://namespace.so/docs/solutions/github-actions).
+main, including manual runs. All other macOS jobs use [Namespace runner profiles](https://namespace.so/docs/solutions/github-actions).
 The Linux preflight, publication and ClickUp jobs continue to use GitHub-hosted Ubuntu.
 
 | Job | Runner | Capabilities |
 | --- | --- | --- |
-| Swift and sampling checks on main pushes and manual runs | `getmac` | Fresh Mac for each job, no GitHub Actions cache access or signing secrets |
-| Swift and sampling checks on pull requests | `namespace-profile-ohmyshot-tests` | Restricted access, no persistent cache volumes, no GitHub Actions cache access or signing secrets |
+| Swift and sampling checks on main | `getmac` | Fresh Mac for each job, no GitHub Actions cache access or signing secrets |
+| Swift and sampling checks on pull requests and manual runs outside main | `namespace-profile-ohmyshot-tests` | Restricted access, no persistent cache volumes, no GitHub Actions cache access or signing secrets |
 | CI Build on main and manual runs | `namespace-profile-ohmyshot-build` | Restores and updates the package and compilation caches |
 | Build, sign, and notarize | `namespace-profile-ohmyshot-build` by default | Restores CI caches and uses a temporary signing keychain |
 | Verify release distribution | Same profile as the release, in a fresh job | Uses the public key, without signing secrets or repository writes |

@@ -25,11 +25,13 @@ defaults:
     shell: bash
 
 jobs:
-  # Keep pull requests on the restricted Namespace profile. Pushes and manual runs use GetMac.
+  # The GetMac runner group only accepts this workflow on main. Keep PRs and other refs on Namespace.
   # These suites need Xcode 27 but no Metal toolchain, signing credentials or release caches.
   swift-tests:
     name: Swift and sampling checks
-    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-ohmyshot-tests' || 'getmac' }}
+    runs-on: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          'getmac' || 'namespace-profile-ohmyshot-tests' }}
     cache-mode: none
     timeout-minutes: 30
     permissions:
