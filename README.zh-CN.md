@@ -29,8 +29,10 @@
   <img src="https://img.shields.io/badge/macOS_15%2B-Apple_%E8%8A%AF%E7%89%87-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 或更高版本，Apple 芯片">
   <img src="https://img.shields.io/badge/Swift_6-SwiftUI_%2B_AppKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6、SwiftUI 与 AppKit">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MMFoundation/OhMyShot?style=flat-square&color=37CDBE" alt="许可证：GPL-3.0"></a>
+  <br>
   <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-37CDBE?style=flat-square" alt="欢迎提交 PR"></a>
   <a href="https://mmfoundation.dev/discord"><img src="https://img.shields.io/badge/Discord-%E5%8A%A0%E5%85%A5%E6%88%91%E4%BB%AC-5865F2?style=flat-square&logo=discord&logoColor=white" alt="加入 MMFoundation 的 Discord"></a>
+  <a href="https://getmac.io"><img src="https://getmac.io/badge.svg" alt="GetMac 提供 macOS 测试环境"></a>
 </p>
 
 <p align="center">

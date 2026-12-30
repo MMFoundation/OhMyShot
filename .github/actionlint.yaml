@@ -1,6 +1,7 @@
 # actionlint 1.7.12 uses this list to extend its built-in runner labels.
 self-hosted-runner:
   labels:
+    - getmac
     - namespace-profile-ohmyshot-build
     - namespace-profile-ohmyshot-tests
 

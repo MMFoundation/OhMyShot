@@ -36,8 +36,10 @@
   <img src="https://img.shields.io/badge/macOS_15%2B-Apple_silicon-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 or later on Apple silicon">
   <img src="https://img.shields.io/badge/Swift_6-SwiftUI_%2B_AppKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6, SwiftUI and AppKit">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MMFoundation/OhMyShot?style=flat-square&color=37CDBE" alt="License: GPL-3.0"></a>
+  <br>
   <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-37CDBE?style=flat-square" alt="Pull requests welcome"></a>
   <a href="https://mmfoundation.dev/discord"><img src="https://img.shields.io/badge/Discord-join_us-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Join MMFoundation's Discord"></a>
+  <a href="https://getmac.io"><img src="https://getmac.io/badge.svg" alt="Builds Powered by GetMac"></a>
 </p>
 
 <p align="center">

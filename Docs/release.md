@@ -433,9 +433,9 @@ upload of 15 MB. A release with no cache at all would take about 8 minutes.
 
 ### The tests
 
-Pull requests to main and pushes that run CI use a dedicated Namespace Mac for the offline script checks and a
-permission-free set of Swift suites. `python3 -I Scripts/ci-swift-tests.py` checks the test report for
-missing suites, skips and failures. The main branch build still runs the distribution checks separately.
+CI runs the same offline script checks and permission-free Swift suites on pull requests, pushes to main
+and manual runs. `python3 -I Scripts/ci-swift-tests.py` checks the test report for missing suites, skips
+and failures. The main branch build runs the distribution checks separately.
 
 Run `Scripts/test.sh --no-parallel` on a physical Mac for all three packages. Keep the desktop unlocked
 through the window tests. Quick Look runs an AppKit event loop, so Swift Build hosts the native
@@ -490,23 +490,25 @@ checks separately on a Mac with the required devices and permissions.
 
 ### The runners
 
-Every macOS job in the current workflows uses a [Namespace runner profile](https://namespace.so/docs/solutions/github-actions).
+CI uses [GetMac](https://getmac.io/docs/github-runners/getting-started) for Swift and sampling checks on
+pushes to main and manual runs. All other macOS jobs use [Namespace runner profiles](https://namespace.so/docs/solutions/github-actions).
 The Linux preflight, publication and ClickUp jobs continue to use GitHub-hosted Ubuntu.
 
-| Job | Namespace profile | Capabilities |
+| Job | Runner | Capabilities |
 | --- | --- | --- |
-| Swift and sampling checks on pull requests, pushes and manual runs | `namespace-profile-ohmyshot-tests` | Restricted access, no persistent cache volumes, no GitHub Actions cache access or signing secrets |
+| Swift and sampling checks on main pushes and manual runs | `getmac` | Fresh Mac for each job, no GitHub Actions cache access or signing secrets |
+| Swift and sampling checks on pull requests | `namespace-profile-ohmyshot-tests` | Restricted access, no persistent cache volumes, no GitHub Actions cache access or signing secrets |
 | CI Build on main and manual runs | `namespace-profile-ohmyshot-build` | Restores and updates the package and compilation caches |
 | Build, sign, and notarize | `namespace-profile-ohmyshot-build` by default | Restores CI caches and uses a temporary signing keychain |
 | Verify release distribution | Same profile as the release, in a fresh job | Uses the public key, without signing secrets or repository writes |
 
-Both profiles use Apple silicon Macs with 6 vCPUs and 14 GB of RAM. The shared Xcode action selects
+Both Namespace profiles use Apple silicon Macs with 6 vCPUs and 14 GB of RAM. The shared Xcode action selects
 `/Applications/Xcode_27.2.app` by default, falls back to the runner's selected Xcode if that version
 is absent, and checks for the macOS 27 SDK or later. An explicit Xcode path must exist.
 Only full app builds install the Metal toolchain and XcodeGen.
 
-Keep the test profile at [Restricted access](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels)
-with Cache Volumes off. The test job checks out without persisted credentials. Its
+Keep the Namespace test profile at [Restricted access](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels)
+with Cache Volumes off. On both providers the test job checks out without persisted credentials. Its
 [`cache-mode: none`](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)
 also disables access through the GitHub cache token. Review changes to workflows from forks before
 approving them. A pull request can change the workflow file itself.

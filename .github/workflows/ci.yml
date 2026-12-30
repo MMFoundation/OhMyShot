@@ -25,11 +25,11 @@ defaults:
     shell: bash
 
 jobs:
-  # Namespace Restricted profile, without persistent volumes, signing credentials or release caches.
-  # The package here needs Xcode 27 but not the app's Metal toolchain. Full media tests stay on a real Mac.
+  # Keep pull requests on the restricted Namespace profile. Pushes and manual runs use GetMac.
+  # These suites need Xcode 27 but no Metal toolchain, signing credentials or release caches.
   swift-tests:
     name: Swift and sampling checks
-    runs-on: namespace-profile-ohmyshot-tests
+    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-ohmyshot-tests' || 'getmac' }}
     cache-mode: none
     timeout-minutes: 30
     permissions:
