@@ -6,6 +6,35 @@ The log distinguishes measured CPU time and footprint from macOS process energy 
 Targets: idle CPU 0.0% (60 s average), fewer than 1 idle wakeup per second, footprint under 30 MB after
 launch and under 60 MB after use.
 
+## Selection pointer on two Retina displays (2026-12-31)
+
+[Issue #174](https://github.com/MMFoundation/OhMyShot/issues/174) reported a stuttering pointer for about a
+second after the screenshot shortcut on a Mac mini M4. With a round or square magnifier beside the pointer,
+macOS now moves the crosshair independently of the lens. Nudging a dragged corner with an arrow key still
+draws it at the adjusted pixel. For live capture, adjacent pointer moves with the same modifiers collapse to
+the latest position while popup windows are being compared. A test that queued 1,007 events now delivers
+seven, preserving both directions of a drag and every button and modifier transition.
+
+An optimized replay on an M3 Max with macOS 27.4 and Xcode 27.2 used two synthetic 1920 × 1080 point displays
+at 2×. Each of three processes opened the area picker ten times and dispatched 120 pointer events per opening.
+Frames were prepared in memory, panels stayed behind the scenes and each movement flushed Core Animation.
+The following are medians of the three per-process measurements.
+
+| Measurement | Before, `ae690857` | After the pointer and magnifier changes |
+| --- | ---: | ---: |
+| Median CPU-side time per move | 0.119 ms | 0.110 ms |
+| 95th percentile per move | 0.224 ms | 0.230 ms |
+| Median time for both injected frames | 5.98 ms | 8.08 ms |
+| Moves with an app-drawn crosshair on the first display, out of 600 | 600 | 0 |
+
+These measurements show the change in cursor ownership. Neither set of timings reproduces the reported
+one-second stall. This replay excludes ScreenCaptureKit, hardware event delivery, frame presentation and
+the reporter’s particular two-monitor setup. Run it alone to avoid other suites queuing work on the main actor.
+
+```sh
+OMS_POINTER_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --filter dualRetinaPointerLatency
+```
+
 ## Live Production, launcher and history after 0.13.2
 
 Measured against `3a796594` on an M3 Max, macOS 27.4, Xcode 27.2 and Swift 6.4. These are Release
