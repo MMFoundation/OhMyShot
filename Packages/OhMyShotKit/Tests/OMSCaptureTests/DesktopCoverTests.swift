@@ -151,6 +151,31 @@ struct DesktopCoverTests {
         #expect(cover.debugSummary == "no covers")
     }
 
+    @Test func aCaptureDuringASpaceSwitchStillRefreshesAfterItSettles() async throws {
+        var reads = 0
+        let cover = DesktopCover(topology: DisplayTopology()) { _ in
+            reads += 1
+            return [:]
+        }
+        cover.canReadScreen = { true }
+        defer {
+            cover.endTemporaryHide()
+            cover.staysReady = false
+        }
+        cover.staysReady = true
+        await cover.waitForRefresh()
+        cover.refreshSoon()
+        let settled = try #require(cover.pendingRefresh)
+        cover.beginTemporaryHide()
+        await cover.waitForRefresh()
+        cover.endTemporaryHide()
+        await settled.value
+        await cover.waitForRefresh()
+        #expect(reads == 3)
+        #expect(cover.pendingRefresh == nil)
+        #expect(cover.windowIDs.isEmpty)
+    }
+
     @Test func temporaryHideIsReferenceCountedAndTearsDownCleanly() {
         let cover = makeCover()
         defer {

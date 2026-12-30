@@ -68,7 +68,7 @@ public final class DesktopCover {
     private var temporaryHideCount = 0
     private var lease: ActiveResources.Lease?
     /// A refresh asked for by a Space switch, a wake, or Dark Mode: one for a burst of them, once the switch is over.
-    private var pendingRefresh: Task<Void, Never>?
+    private(set) var pendingRefresh: Task<Void, Never>?
     private let wallpaper = WallpaperRefresh()
 
     public convenience init(topology: DisplayTopology, capturer: ScreenCapturer) {
@@ -165,8 +165,11 @@ public final class DesktopCover {
         guard isShown || staysReady else { return }
         guard isShown || canReadScreen() else { return putAway() }
         observe()
-        pendingRefresh?.cancel()
-        pendingRefresh = nil
+        // A capture can start mid-animation. Keep the later, settled read for the next capture.
+        if !staysReady {
+            pendingRefresh?.cancel()
+            pendingRefresh = nil
+        }
         let layout = topology.layout
         let gone = panels.keys.filter { layout.display(id: $0) == nil }
         for id in gone {
@@ -202,11 +205,12 @@ public final class DesktopCover {
     }
 
     /// A refresh once a burst of Space switches, wakes, or appearance changes is over, the switch's animation done.
-    private func refreshSoon() {
+    func refreshSoon() {
         pendingRefresh?.cancel()
         pendingRefresh = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
+            self?.pendingRefresh = nil
             self?.refresh()
         }
     }
