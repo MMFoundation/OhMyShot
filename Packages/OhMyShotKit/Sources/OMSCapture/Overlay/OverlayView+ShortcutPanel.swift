@@ -28,6 +28,7 @@ enum KeyCap {
     static let shift = "⇧"
     static let command = "⌘"
     static let option = "⌥"
+    static let control = "⌃"
     static let returnKey = "↩"
     static let delete = "⌫"
     static let arrows = "←↑↓→"

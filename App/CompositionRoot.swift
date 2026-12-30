@@ -512,6 +512,8 @@ final class CompositionRoot {
         })
         overlay.captureLoupeStyle = settings.captureLoupeStyle
         overlay.captureLoupeSize = settings.captureLoupeSize
+        overlay.captureLoupeLook = settings.captureLoupeLook
+        overlay.captureGuideLines = settings.captureGuideLines
         overlay.shortcutHints = settings.shortcutHints
         overlay.snapsToElements = settings.snapSelectionToElements
         overlay.onDidEnd = { [weak self] in self?.activeOverlayShortcut = nil }
@@ -581,6 +583,16 @@ final class CompositionRoot {
         observations.append(Task { [weak self] in
             for await size in observeValues({ settings.captureLoupeSize }) {
                 self?.overlay.captureLoupeSize = size
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await look in observeValues({ settings.captureLoupeLook }) {
+                self?.overlay.captureLoupeLook = look
+            }
+        })
+        observations.append(Task { [weak self] in
+            for await lines in observeValues({ settings.captureGuideLines }) {
+                self?.overlay.captureGuideLines = lines
             }
         })
         observations.append(Task { [weak self] in

@@ -16,6 +16,10 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags)
     /// Shift is held or not, as the last key or move of the pointer said.
     func overlayView(_ view: OverlayView, didSeeShiftHeld held: Bool)
+    /// Command went down or up: the guide lines may come and go with it, on whichever display the pointer is over.
+    func overlayView(_ view: OverlayView, didSeeCommandHeld held: Bool)
+    /// Z went down or up: its magnifier comes and goes on every display.
+    func overlayView(_ view: OverlayView, didHoldMagnifier held: Bool)
     /// The pointer moved, wherever it is: the key panel hears every move, even over another display.
     func overlayView(_ view: OverlayView, didMovePointerTo point: CGPoint)
     /// Space went down: it moves a selection being dragged, or else switches modes.

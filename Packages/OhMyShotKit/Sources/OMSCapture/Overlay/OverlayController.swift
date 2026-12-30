@@ -299,6 +299,9 @@ public final class OverlayController {
     public var captureLoupeStyle: CaptureLoupeStyle = .magnified
     /// The actual-size lens's size.
     public var captureLoupeSize: CaptureLoupeSize = .small
+    public var captureLoupeLook = CaptureLoupeLook()
+    /// When lines through the pointer cross the display while an area is chosen.
+    public var captureGuideLines: CaptureGuideLines = .off
     /// When each display lists the keys that work right then in its shortcut panel (Settings › Capture › Shortcut
     /// Hints): always, once ? is pressed, or never. None until whoever opens the overlay says, so a scripted session
     /// shows only what it checks.
@@ -402,8 +405,12 @@ public final class OverlayController {
     var pressedWindow: HoveredWindow?
     /// The part of that window the press was on, where areas snap to parts.
     private var pressedElement: CGRect?
-    private static let modifierKeys: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-    private static let adjustmentKeys: NSEvent.ModifierFlags = [.shift, .option, .command]
+    /// The keys that change a highlight's size: not Command where it brings up the guide lines, which puts the highlight away.
+    private var adjustmentKeys: NSEvent.ModifierFlags {
+        commandShowsGuideLines ? [.shift, .option, .control] : [.shift, .option, .control, .command]
+    }
+    private var commandShowsGuideLines: Bool { captureGuideLines == .whileCommandHeld }
+    private var commandHeld = false
     private var adjustment: HighlightAdjustment?
     /// The hand that carries it: Space is held, and the mouse button with it.
     private var hand = (space: false, button: false)
@@ -741,6 +748,7 @@ public final class OverlayController {
                 colorFormat: colorFormat,
                 captureLoupeStyle: self.options.overrides.captureLoupeStyle ?? captureLoupeStyle,
                 captureLoupeSize: self.options.overrides.captureLoupeSize ?? captureLoupeSize,
+                captureLoupeLook: captureLoupeLook,
                 measureUnit: measureUnit,
                 measureTolerance: measureTolerance,
                 measureSnapsToContent: measureSnapsToContent,
@@ -748,6 +756,7 @@ public final class OverlayController {
                 modes: self.options.allInOne?.modes ?? ItemLayout(),
                 snapsToText: snapsToText,
                 selfTimerDelay: currentSelfTimerDelay,
+                guideLines: captureGuideLines,
                 shortcutHints: shortcutHints,
                 snapsToElements: snapsAreas
             )
@@ -971,8 +980,9 @@ public final class OverlayController {
         hand = (false, false)
         spaceIsTap = false
         cursorIsHand = false
+        commandHeld = false
         adjustment = nil
-        heldModifiers = NSEvent.modifierFlags.intersection(Self.modifierKeys)
+        heldModifiers = NSEvent.modifierFlags.intersection(adjustmentKeys)
         pressedWindow = nil
         allInOneSelectedWindows = []
         allInOneCaptureWindows = []
@@ -1107,7 +1117,7 @@ public final class OverlayController {
         else { return stopStartupPress() }
         beginSelection(on: view, at: start, usingKeyboard: false)
         if press.end != start || press.isPlacedFreely {
-            let modifiers = press.isPlacedFreely ? press.modifiers.union(.command) : press.modifiers
+            let modifiers = press.isPlacedFreely ? press.modifiers.union(.control) : press.modifiers
             overlayView(view, didDragTo: press.end, modifiers: modifiers)
         }
         if press.isReleased { finishStartupDrag(on: view, modifiers: press.modifiers) }
@@ -1139,14 +1149,26 @@ public final class OverlayController {
         }
     }
 
+    /// Z holds the magnifier: nothing snaps under it, so what is in it holds still.
+    private var magnifierHeld: Bool { entries.values.contains { $0.view.magnifierHeld } }
+
+    private var showsSystemCrosshair: Bool {
+        magnifierHeld || purpose.showsSystemCrosshair(with: purpose.loupeStyle(
+            options.overrides.captureLoupeStyle ?? captureLoupeStyle, withCommand: captureLoupeLook.withCommand,
+            guideLines: captureGuideLines, commandHeld: commandHeld
+        ))
+    }
+
     private func configureCursorForInput(pointer: CGPoint, pointerDisplay: DisplayInfo?) {
-        // The overlay draws its own pointer except over controls; text keeps the system crosshair from the start.
+        let pointerMode = pointerDisplay.flatMap { entries[$0.id]?.view.mode } ?? .area
+        // The overlay draws its own pointer except over controls; text, and an area with the magnifier off, keep the
+        // system crosshair from the start.
         if presentsPanels {
             BackgroundCursor.allow(true)
-            (purpose == .text ? NSCursor.crosshair : NSCursor.arrow).set()
+            let crosshair = showsSystemCrosshair && (purpose == .text || pointerMode == .area)
+            (crosshair ? NSCursor.crosshair : NSCursor.arrow).set()
         }
-        let pointerMode = pointerDisplay.flatMap { entries[$0.id]?.view.mode } ?? .area
-        cursorVisibility?.begin(drawsPointer: purpose != .text && pointerMode == .area, overControls: wantsSystemCursor(at: pointer))
+        cursorVisibility?.begin(drawsPointer: !showsSystemCrosshair && pointerMode == .area, overControls: wantsSystemCursor(at: pointer))
     }
 
     private func logKeyFocusAfterInput() {
@@ -1283,7 +1305,7 @@ public final class OverlayController {
         if isCarrying {
             (hand.button ? NSCursor.closedHand : NSCursor.openHand).set()
         } else if cursorIsHand {
-            (purpose == .text ? NSCursor.crosshair : NSCursor.arrow).set()
+            (showsSystemCrosshair ? NSCursor.crosshair : NSCursor.arrow).set()
             cursorVisibility.update(overControls: wantsSystemCursor(at: point))
         }
         cursorIsHand = isCarrying
@@ -3259,14 +3281,14 @@ extension OverlayController {
     }
 
     /// Shift keeps the selection's shape (a square, unless Settings keep another); Option grows it from the center,
-    /// except when copying text, where Option means "open the OCR panel" when the mouse is released; Command keeps
-    /// edges from snapping to text for the rest of the drag.
+    /// except when copying text, where Option means "open the OCR panel" when the mouse is released; Control or
+    /// Command (`StartupPress.freePlacementKeys`) keeps edges from snapping to text for the rest of the drag.
     private func selectionModifiers(_ flags: NSEvent.ModifierFlags) -> SelectionModel.Modifiers {
         var modifiers: SelectionModel.Modifiers = []
         if flags.contains(.shift) || options.overrides.lockedAspectRatio != nil { modifiers.insert(.square) }
         if flags.contains(.option), purpose != .text { modifiers.insert(.fromCenter) }
-        // Command places edges freely: the model keeps them so for the rest of the drag.
-        if flags.contains(.command) { modifiers.insert(.unsnapped) }
+        // Placed freely, the model keeps them so for the rest of the drag.
+        if magnifierHeld || !flags.isDisjoint(with: StartupPress.freePlacementKeys) { modifiers.insert(.unsnapped) }
         return modifiers
     }
 
@@ -3321,7 +3343,7 @@ extension OverlayController {
     }
 
     private func highlightsWindows(at point: CGPoint) -> Bool {
-        canHighlightWindows && !wantsSystemCursor(at: point)
+        canHighlightWindows && !magnifierHeld && !(commandHeld && commandShowsGuideLines) && !wantsSystemCursor(at: point)
     }
 
     /// Highlights the window under `point`, while windows are highlighted, on the display under it.
@@ -3336,13 +3358,13 @@ extension OverlayController {
         showHover()
     }
 
-    /// Shift, Option, or Command pressed alone holds what is highlighted, to change its size as the pointer moves: every
-    /// side with Shift, two opposite ones with Option, one with Command. Once changed it stays with the keys let go,
+    /// Shift, Option, or Control or Command (`adjustmentKeys`) pressed alone holds what is highlighted, to change its size as the pointer moves: every
+    /// side with Shift, two opposite ones with Option, one with the others. Once changed it stays with the keys let go,
     /// each key pressed again going on from there, until a click takes it or Escape goes back to what is under the
     /// pointer. The keys of the shortcut that opened the overlay are no press of their own. All-In-One's Shift chooses
     /// several windows instead.
     private func changeAdjustment(with modifiers: NSEvent.ModifierFlags) {
-        let held = modifiers.intersection(Self.modifierKeys)
+        let held = modifiers.intersection(adjustmentKeys)
         let before = heldModifiers
         heldModifiers = held
         let point = pointer ?? NSEvent.mouseLocation
@@ -3352,7 +3374,7 @@ extension OverlayController {
             if !held.isEmpty { spaceIsTap = false }
             return releaseUnchanged(at: point)
         }
-        guard before.isEmpty, !held.isEmpty, held.isSubset(of: Self.adjustmentKeys), holdHighlight(at: point) else { return }
+        guard before.isEmpty, !held.isEmpty, !held.contains(.control) || held == .control, holdHighlight(at: point) else { return }
         updateHover(at: point)
     }
 
@@ -3367,7 +3389,7 @@ extension OverlayController {
 
     /// Follows the pointer again once neither a key nor the hand holds a highlight that was left as it was.
     private func releaseUnchanged(at point: CGPoint) {
-        guard let adjustment, !adjustment.isKept, !isCarrying, heldModifiers.isDisjoint(with: Self.adjustmentKeys) else { return }
+        guard let adjustment, !adjustment.isKept, !isCarrying, heldModifiers.isDisjoint(with: adjustmentKeys) else { return }
         endAdjustment()
         updateHover(at: point)
     }
@@ -3390,7 +3412,7 @@ extension OverlayController {
     private func adjust(to point: CGPoint) {
         if isCarrying {
             if adjustment?.carry(to: point) == true { spaceIsTap = false }
-        } else if !heldModifiers.isDisjoint(with: Self.adjustmentKeys) {
+        } else if !heldModifiers.isDisjoint(with: adjustmentKeys) {
             adjustment?.drag(to: point, moving: heldModifiers.contains(.shift) ? .all : heldModifiers.contains(.option) ? .pair : .one)
         }
         showAdjustment()
@@ -3766,7 +3788,7 @@ extension OverlayController: OverlayViewDelegate {
             if !targets.contains(clicked.window) { targets.append(clicked.window) }
             overlayView(view, didSelectWindows: targets, modifiers: modifiers)
         } else if pressedElement != nil || !isAllInOne {
-            let flags = pressedAdjusted ? modifiers.subtracting(Self.adjustmentKeys) : modifiers
+            let flags = pressedAdjusted ? modifiers.subtracting(adjustmentKeys) : modifiers
             takeSnapped(pressedElement, of: clicked, modifiers: flags)
         } else {
             frameWindow(clicked, modifiers: modifiers)
@@ -3774,7 +3796,7 @@ extension OverlayController: OverlayViewDelegate {
     }
 
     func overlayView(_ view: OverlayView, didChangeModifiers modifiers: NSEvent.ModifierFlags) {
-        if drag == nil { changeAdjustment(with: modifiers) } else { heldModifiers = modifiers.intersection(Self.modifierKeys) }
+        if drag == nil { changeAdjustment(with: modifiers) } else { heldModifiers = modifiers.intersection(adjustmentKeys) }
         guard let drag, !drag.spaceHeld else { return }
         self.drag?.modifiers = modifiers
         selection.drag(to: drag.point, modifiers: selectionModifiers(modifiers), snapping: dragSnap)
@@ -3785,6 +3807,42 @@ extension OverlayController: OverlayViewDelegate {
     /// Told to every display: keys and moves go to the key panel, wherever the pointer is.
     func overlayView(_ view: OverlayView, didSeeShiftHeld held: Bool) {
         for entry in entries.values { entry.view.holdShift(held) }
+    }
+
+    private func showCrosshairCursor() {
+        guard isActive, presentsPanels, showsSystemCrosshair, !isCarrying, entries.values.allSatisfy({ $0.view.mode == .area }),
+              !wantsSystemCursor(at: pointer ?? NSEvent.mouseLocation) else { return }
+        NSCursor.crosshair.set()
+    }
+
+    func overlayView(_ view: OverlayView, didSeeCommandHeld held: Bool) {
+        guard held != commandHeld else { return }
+        commandHeld = held
+        for entry in entries.values { entry.view.holdCommand(held) }
+        guard commandShowsGuideLines, refreshCrosshairCursor() else { return }
+        if drag == nil { updateHover(at: pointer ?? NSEvent.mouseLocation) }
+    }
+
+    func overlayView(_ view: OverlayView, didHoldMagnifier held: Bool) {
+        guard held != view.magnifierHeld else { return }
+        for entry in entries.values { entry.view.holdMagnifier(held) }
+        guard refreshCrosshairCursor() else { return }
+        if let drag {
+            overlayView(view, didChangeModifiers: drag.modifiers)
+        } else {
+            updateHover(at: pointer ?? NSEvent.mouseLocation)
+        }
+    }
+
+    /// Hands the pointer to the lens or the system's crosshair, whichever shows now; false outside choosing an area.
+    @discardableResult
+    private func refreshCrosshairCursor() -> Bool {
+        guard isActive, hasInput, entries.values.allSatisfy({ $0.view.mode == .area }) else { return false }
+        cursorVisibility?.begin(drawsPointer: !showsSystemCrosshair, overControls: wantsSystemCursor(at: pointer ?? NSEvent.mouseLocation))
+        showCrosshairCursor()
+        // AppKit puts its own cursor back as the cursor rects change under a still pointer.
+        Task { [weak self] in self?.showCrosshairCursor() }
+        return true
     }
 
     func pointerHitsWindow(_ target: WindowTarget, at point: CGPoint) -> Bool {
@@ -3867,7 +3925,7 @@ extension OverlayController: OverlayViewDelegate {
         commitRegionDragIfNeeded()
         showSelection()
         showCorner(pointer: last)
-        if selection.usesKeyboard, purpose == .text, presentsPanels, let corner = selection.corner {
+        if selection.usesKeyboard, showsSystemCrosshair, presentsPanels, let corner = selection.corner {
             CGWarpMouseCursorPosition(currentLayout.flipped(corner))
         }
         // VoiceOver hears the size the corner made.
@@ -4447,7 +4505,8 @@ extension OverlayController: OverlayViewDelegate {
         }
         let point = pointer ?? NSEvent.mouseLocation
         if presentsPanels, mode == .window { NSCursor.arrow.set() }
-        cursorVisibility?.begin(drawsPointer: purpose != .text && mode == .area, overControls: wantsSystemCursor(at: point))
+        if presentsPanels, mode == .area, showsSystemCrosshair, !wantsSystemCursor(at: point) { NSCursor.crosshair.set() }
+        cursorVisibility?.begin(drawsPointer: !showsSystemCrosshair && mode == .area, overControls: wantsSystemCursor(at: point))
         loadHoverWindows()
         updateHover(at: point)
     }

@@ -12,6 +12,7 @@ extension OverlayView {
         }
         if chooseTimerShortcut(character, event: event) { return }
         if openWindowPicker(character, event: event) { return }
+        if holdMagnifierKey(character, event: event) { return }
         if changeTolerance(character, event: event) { return }
         if handleNavigationKey(event) { return }
         handleCharacter(character, event: event)
@@ -28,6 +29,16 @@ extension OverlayView {
         guard character == "w", event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty,
               !isDraggingSelection, opensWindowChooser else { return false }
         delegate?.overlayViewDidRequestWindowPicker(self)
+        return true
+    }
+
+    /// Z holds the magnifier over an area being chosen, before its drag and during it.
+    var magnifiesWithZ: Bool { purpose.takesPicture && mode == .area }
+
+    private func holdMagnifierKey(_ character: String?, event: NSEvent) -> Bool {
+        guard character == "z", magnifiesWithZ, event.modifierFlags.intersection([.command, .control]).isEmpty else { return false }
+        magnifierKey = event.keyCode
+        delegate?.overlayView(self, didHoldMagnifier: true)
         return true
     }
 

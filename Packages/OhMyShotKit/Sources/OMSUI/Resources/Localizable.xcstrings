@@ -17005,6 +17005,40 @@
         }
       }
     },
+    "Cross or grid" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cruz o cuadrícula"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Croix ou grille"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十字線またはグリッド"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十字线或网格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十字線或格線"
+          }
+        }
+      }
+    },
     "Current Size" : {
       "localizations" : {
         "es" : {
@@ -25123,6 +25157,40 @@
         }
       }
     },
+    "Guide Lines" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Líneas de guía"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lignes de repère"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ガイドライン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助線"
+          }
+        }
+      }
+    },
     "Guides" : {
       "localizations" : {
         "es" : {
@@ -31235,6 +31303,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "放大鏡"
+          }
+        }
+      }
+    },
+    "Magnifier Style" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estilo de la lupa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Style de la loupe"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拡大鏡のスタイル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大镜样式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大鏡樣式"
+          }
+        }
+      }
+    },
+    "Magnifier with ⌘" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lupa con ⌘"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loupe avec ⌘"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘キーでの拡大鏡"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 ⌘ 时的放大镜"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 ⌘ 時的放大鏡"
           }
         }
       }
@@ -39223,6 +39359,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "位置"
+          }
+        }
+      }
+    },
+    "Position and color" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posición y color"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Position et couleur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置とカラー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置和颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置和顏色"
           }
         }
       }
@@ -63834,36 +64004,36 @@
         }
       }
     },
-    "What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Magnified enlarges the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays." : {
+    "What the screenshot and Annotate Area overlays show at the pointer before you choose an area. Round and Square enlarge the pixels around it, to place an edge on the exact pixel. Actual Size shows them at their own size in a clear circle centered on the pointer, which goes when you start dragging; the crosshair stays. Off shows the crosshair alone." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lo que las superposiciones de captura de pantalla y de Anotar área muestran en el puntero antes de elegir un área. Ampliada amplía los píxeles a su alrededor, para colocar un borde en el píxel exacto. Tamaño real los muestra a su propio tamaño en un círculo claro centrado en el puntero, que desaparece al empezar a arrastrar; la cruz se mantiene."
+            "value" : "Lo que las superposiciones de captura de pantalla y de Anotar área muestran en el puntero antes de elegir un área. Redonda y Cuadrada amplían los píxeles a su alrededor, para colocar un borde en el píxel exacto. Tamaño real los muestra a su propio tamaño en un círculo claro centrado en el puntero, que desaparece al empezar a arrastrar; la cruz se mantiene. Con No, solo se muestra la cruz."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce que les superpositions de capture d’écran et d’Annoter une zone montrent au pointeur avant de choisir une zone. Agrandie agrandit les pixels autour, pour placer un bord sur le pixel exact. Taille réelle les montre à leur propre taille dans un cercle clair centré sur le pointeur, qui disparaît dès que vous commencez à faire glisser ; le réticule reste."
+            "value" : "Ce que les superpositions de capture d’écran et d’Annoter une zone montrent au pointeur avant de choisir une zone. Ronde et Carrée agrandissent les pixels autour, pour placer un bord sur le pixel exact. Taille réelle les montre à leur propre taille dans un cercle clair centré sur le pointeur, qui disparaît dès que vous commencez à faire glisser ; le réticule reste. Désactivé n’affiche que le réticule."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スクリーンショットと「範囲に注釈を付ける」で、範囲を選ぶ前にポインタの位置に表示されるもの。「拡大」はポインタ周辺のピクセルを拡大し、端を正確なピクセルに合わせられます。「実寸」はポインタを中心とした透明な円の中にピクセルを実際のサイズで表示し、ドラッグを始めると円は消え、十字線は残ります。"
+            "value" : "スクリーンショットと「範囲に注釈を付ける」で、範囲を選ぶ前にポインタの位置に表示されるもの。「円形」と「四角形」はポインタ周辺のピクセルを拡大し、端を正確なピクセルに合わせられます。「実寸」はポインタを中心とした透明な円の中にピクセルを実際のサイズで表示し、ドラッグを始めると円は消え、十字線は残ります。「オフ」は十字線だけを表示します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "截图和“标注区域”在你选定区域之前，于指针处显示的内容。“放大”会放大指针周围的像素，便于把边缘放在准确的像素上。“实际大小”在以指针为中心的清晰圆圈里按原始大小显示它们，开始拖移时圆圈消失，十字准线保留。"
+            "value" : "截图和“标注区域”在你选定区域之前，于指针处显示的内容。“圆形”和“方形”会放大指针周围的像素，便于把边缘放在准确的像素上。“实际大小”在以指针为中心的清晰圆圈里按原始大小显示它们，开始拖移时圆圈消失，十字准线保留。“关闭”只显示十字准线。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "截圖和「標註區域」在你選定區域之前，於指標處顯示的內容。「放大」會放大指標周圍的像素，方便把邊緣放在準確的像素上。「實際大小」在以指標為中心的清晰圓圈裡按原始大小顯示它們，開始拖移時圓圈消失，十字準線保留。"
+            "value" : "截圖和「標註區域」在你選定區域之前，於指標處顯示的內容。「圓形」和「方形」會放大指標周圍的像素，方便把邊緣放在準確的像素上。「實際大小」在以指標為中心的清晰圓圈裡按原始大小顯示它們，開始拖移時圓圈消失，十字準線保留。「關閉」只顯示十字準線。"
           }
         }
       }

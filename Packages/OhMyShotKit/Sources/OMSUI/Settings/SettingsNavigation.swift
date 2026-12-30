@@ -96,6 +96,15 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Magnifier", bundle: .module), terms: [
                     String(localized: "Size", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
+                SettingsSearchRow(String(localized: "Magnifier Style", bundle: .module), terms: [
+                    String(localized: "Zoom", bundle: .module),
+                    String(localized: "Border", bundle: .module),
+                    String(localized: "Cross or grid", bundle: .module),
+                    String(localized: "Position and color", bundle: .module),
+                ]),
+                SettingsSearchRow(String(localized: "Guide Lines", bundle: .module), terms: [
+                    String(localized: "Magnifier with ⌘", bundle: .module),
+                ]),
                 SettingsSearchRow(String(localized: "Shortcut Hints", bundle: .module), keywords: String(
                     localized: "SEARCH_KEYWORDS_SHORTCUT_HINTS",
                     defaultValue: "keys, keyboard, cheat sheet, key list, question mark, tips, overlay hints",

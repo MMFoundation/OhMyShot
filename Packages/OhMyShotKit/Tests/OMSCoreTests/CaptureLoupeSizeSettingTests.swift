@@ -12,14 +12,36 @@ struct CaptureLoupeSizeSettingTests {
         #expect(SettingsStore(defaults: defaults).captureLoupeSize == .small)
     }
 
-    @Test func theMagnifiedLensIsTheDefaultAndActualSizeIsKept() throws {
+    @Test func theMagnifiedLensIsTheDefaultAndAnotherChoiceIsKept() throws {
         let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(SettingsStore(defaults: defaults).captureLoupeStyle == .magnified)
         defaults.set("unknown-style", forKey: "captureLoupeStyle")
         #expect(SettingsStore(defaults: defaults).captureLoupeStyle == .magnified)
-        SettingsStore(defaults: defaults).captureLoupeStyle = .actualSize
-        #expect(SettingsStore(defaults: defaults).captureLoupeStyle == .actualSize)
+        for style in [CaptureLoupeStyle.square, .actualSize, .off] {
+            SettingsStore(defaults: defaults).captureLoupeStyle = style
+            #expect(SettingsStore(defaults: defaults).captureLoupeStyle == style)
+        }
+    }
+
+    @Test func guideLinesStartOffAndKeepTheChoice() throws {
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(SettingsStore(defaults: defaults).captureGuideLines == .off)
+        for lines in CaptureGuideLines.allCases {
+            SettingsStore(defaults: defaults).captureGuideLines = lines
+            #expect(SettingsStore(defaults: defaults).captureGuideLines == lines)
+        }
+    }
+
+    @Test func theMagnifiersLookIsKept() throws {
+        let (defaults, suite) = try makeIsolatedDefaults(prefix: "CaptureLoupeSizeTests-")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.captureLoupeLook == CaptureLoupeLook())
+        settings.captureLoupeLook.border = .none
+        settings.captureLoupeLook.withCommand = .off
+        #expect(SettingsStore(defaults: defaults).captureLoupeLook == settings.captureLoupeLook)
     }
 
     @Test func theChosenSizeSurvivesReopeningSettings() throws {
