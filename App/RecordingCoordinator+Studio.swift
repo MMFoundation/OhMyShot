@@ -52,7 +52,7 @@ extension RecordingCoordinator {
         let copied = wantsCopy && files.pasteboard.changeCount == clipboard && files.copyRecording(fileAt: url)
         let copyVersion = copied ? files.pasteboard.changeCount : clipboard
         var item = QuickAccessItem(entry, fileURL: url, thumbnail: thumbnail, displayID: displayID, recordingSizeReport: sizeReport)
-        let saved = after.saves ? files.saveRecording(fileAt: url) : nil
+        let saved = after.saves ? files.saveRecording(fileAt: url, of: entry) : nil
         item.savedURL = saved?.url
         item.ownSavedURL = saved?.url
         // An unresolved draft can be recovered again on every launch. An automatic upload

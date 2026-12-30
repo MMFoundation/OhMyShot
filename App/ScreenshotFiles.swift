@@ -353,18 +353,19 @@ final class ScreenshotFiles {
         guard isCurrent(entry) else {
             return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: settings.exportDirectory)), "Saving")
         }
-        return saveRecording(fileAt: url)
+        return saveRecording(fileAt: url, of: entry)
     }
 
     /// Saves a copy of a recording's file, or any file that is no screenshot, to the export folder, under the file's
     /// name and kind.
-    func saveRecording(fileAt url: URL) -> SaveOutcome {
+    func saveRecording(fileAt url: URL, of entry: HistoryItem? = nil) -> SaveOutcome {
         let directory = settings.exportDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let name = url.deletingPathExtension().lastPathComponent
             let destination = ImageExporter.availableURL(in: directory, name: name, fileExtension: url.pathExtension)
             try FileManager.default.copyItem(at: url, to: destination)
+            remember(HistoryItem.SavedCopy(destination: destination, stagedAt: destination), of: entry)
             return Self.logged(.saved(destination), "Saving")
         } catch {
             return Self.logged(.failed(.saving(error, into: directory)), "Saving")

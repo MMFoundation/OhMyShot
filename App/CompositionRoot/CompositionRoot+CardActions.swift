@@ -537,7 +537,9 @@ extension CompositionRoot {
             },
             reveal: { [weak self] entry in
                 guard let self, mayDeliver(entry) else { return }
-                NSWorkspace.shared.activateFileViewerSelecting([history.fileURL(for: entry)])
+                // The copy that was saved, where there is one, rather than Capture History's own file.
+                let saved = history.item(id: entry.id)?.currentSavedURL(in: settings.exportDirectory)
+                NSWorkspace.shared.activateFileViewerSelecting([saved ?? history.fileURL(for: entry)])
             },
             recognizeText: { [weak self] entry in
                 guard let self else { return }

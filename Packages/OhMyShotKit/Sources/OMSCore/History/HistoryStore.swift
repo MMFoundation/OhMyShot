@@ -105,6 +105,14 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
 
     /// The last ordinary export, constrained to the configured export folder.
     public internal(set) var savedCopy: SavedCopy?
+    /// The capture's content `savedCopy` is of; nil in records from before this was kept.
+    fileprivate var savedRevision: UUID?
+
+    /// The saved copy in `directory` while it is as it was written and of the picture as it is now: one saved before an edit
+    /// may show what the edit covered.
+    public func currentSavedURL(in directory: URL) -> URL? {
+        savedRevision == effectiveContentRevision ? savedCopy?.unchangedURL(in: directory) : nil
+    }
 
     /// Whether the capture is in Favorites.
     public var isFavorite: Bool { favorite == true }
@@ -157,6 +165,7 @@ public struct HistoryItem: Codable, Identifiable, Equatable, Sendable {
         item.usesOrientedOriginal = usesOrientedOriginal
         item.ordinaryRecording = ordinaryRecording
         item.savedCopy = savedCopy
+        item.savedRevision = savedRevision
         return item
     }
 
@@ -483,6 +492,7 @@ public final class HistoryStore: Sendable {
         )
         updated.usesOrientedOriginal = usesOrientedOriginal ?? item.usesOrientedOriginal
         updated.savedCopy = item.savedCopy
+        updated.savedRevision = item.savedRevision
         try writeRecord(updated)
         return updated
     }
@@ -1137,6 +1147,7 @@ public final class HistoryStore: Sendable {
         var current = try currentItem(matching: item)
         guard current.effectiveContentRevision == item.effectiveContentRevision else { throw HistoryImageBatch.Failure.changed }
         current.savedCopy = copy
+        current.savedRevision = item.effectiveContentRevision
         try writeRecord(current)
     }
 

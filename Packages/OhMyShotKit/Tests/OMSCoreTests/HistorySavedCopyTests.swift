@@ -29,6 +29,21 @@ struct HistorySavedCopyTests {
         #expect(kept.unchangedURL(in: directory) == nil)
     }
 
+    /// Show in Finder opens the copy only while it is of the picture as it is now.
+    @Test func theCurrentCopyIsOfThePictureAsItIs() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(directory: directory.appending(path: "History"))
+        let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        let copy = directory.appending(path: "copy.png")
+        try Data([1]).write(to: copy)
+        try store.setSavedCopy(try #require(HistoryItem.SavedCopy(destination: copy, stagedAt: copy)), of: item)
+        try store.setFavorite(true, of: item)
+        #expect(store.item(id: item.id)?.currentSavedURL(in: directory)?.lastPathComponent == "copy.png")
+        try store.replaceImage(of: item, with: Data([2]), pixelWidth: 1, pixelHeight: 1, annotations: Data([3]))
+        #expect(store.item(id: item.id)?.savedCopy != nil && store.item(id: item.id)?.currentSavedURL(in: directory) == nil)
+    }
+
     @Test(arguments: [false, true])
     func restoringSizeAndTimeDoesNotAuthorizeAnExternalEdit(replaced: Bool) throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
