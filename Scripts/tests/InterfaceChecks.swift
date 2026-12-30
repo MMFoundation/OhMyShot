@@ -109,13 +109,14 @@ enum InterfaceChecks {
         precondition(translation.width > area.width && translation.maxX < history.minX)
         // Render the two sections directly for the READMEs. Exclude the app
         // name and build-only footer, and use the isolated release bindings.
-        guard let directory, language == "en", let view = window.contentView else { return }
-        let last = try frame("Restore Recently Closed")
+        guard let directory, language == "en" || language == "zh-Hans", let view = window.contentView else { return }
+        let last = try frame(String(localized: "Restore Recently Closed"))
         let top = area.minY - 6, bottom = last.maxY + 6
         guard top >= 0, bottom <= view.bounds.height else { return }
         let rect = CGRect(x: 0, y: view.isFlipped ? top : view.bounds.height - bottom,
                           width: view.bounds.width, height: bottom - top)
-        let file = directory.appendingPathComponent("capture-launcher-\(dark ? "dark" : "light").png")
+        let suffix = language == "en" ? "" : "-\(language)"
+        let file = directory.appendingPathComponent("capture-launcher\(suffix)-\(dark ? "dark" : "light").png")
         try export(view, in: window, rect: rect, to: file)
     }
 

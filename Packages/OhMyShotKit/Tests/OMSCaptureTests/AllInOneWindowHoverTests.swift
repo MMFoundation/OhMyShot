@@ -72,12 +72,51 @@ struct AllInOneWindowHoverTests {
         #expect(OverlayController.toggledWindow(Self.back, in: both) == [Self.front])
     }
 
-    @Test func windowHoverOutlineUsesContinuousRoundedCorners() {
+    @Test func windowHoverOutlineUsesContinuousRoundedCorners() throws {
         let rect = CGRect(x: 20, y: 30, width: 200, height: 140)
-        let path = OverlayView.roundedWindowPath([rect])
+        let path = try #require(OverlayView.windowPath(rect, on: Self.left))
         #expect(path.boundingBox == rect)
         #expect(!path.contains(CGPoint(x: rect.minX, y: rect.minY)))
         #expect(path.contains(CGPoint(x: rect.midX, y: rect.minY)))
+        // One across displays is cut square where its display ends.
+        let cut = try #require(OverlayView.windowPath(Self.across.frame, on: Self.left))
+        #expect(cut.contains(CGPoint(x: 799.5, y: 480.5)) && !cut.contains(CGPoint(x: 700.5, y: 480.5)))
+    }
+
+    /// Window mode fills the window under the pointer with the accent, rounded as the window is, and gives it an
+    /// edge only while it is clicked.
+    @Test(arguments: [OverlayController.Purpose.screenshot, .record, .text])
+    func windowModeTintsTheHoveredWindowUntilItIsClicked(purpose: OverlayController.Purpose) throws {
+        let view = OverlayView(display: Self.left)
+        defer { view.clear() }
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: [Self.front, Self.back], showsToolbar: false, purpose: purpose)
+        let inside = CGPoint(x: 150, y: 101), corner = CGPoint(x: 100.5, y: 100.5)
+        #expect(view.windowTint.path?.contains(inside) == true && view.windowTint.path?.contains(corner) == false)
+        #expect(view.border.path == nil && view.outline.path == nil)
+        view.mouseDown(with: try overlayMouseEvent(.leftMouseDown, at: CGPoint(x: 150, y: 150)))
+        #expect(view.border.path?.contains(inside) == true && view.border.path?.contains(corner) == false && view.windowTint.path == nil)
+    }
+
+    /// Return takes the window without a press: waiting for its picture, it shows as taken.
+    @Test func aWindowWaitingForAnnotationHasItsEdge() {
+        let view = OverlayView(display: Self.left)
+        defer { view.clear() }
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: [Self.front], showsToolbar: false, purpose: .annotate)
+        #expect(view.windowTint.path != nil && view.border.path == nil)
+        view.awaitAnnotation()
+        #expect(view.windowTint.path == nil && view.border.path != nil)
+    }
+
+    @Test func waitingForLockedWindowsDoesNotTintTheUnselectedCandidate() {
+        let view = OverlayView(display: Self.left)
+        defer { view.clear() }
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: Self.windows, showsToolbar: false, purpose: .annotate)
+        view.setSelectedWindows([Self.across])
+        #expect(view.windowTint.path != nil)
+        view.awaitAnnotation()
+        #expect(view.windowTint.path == nil)
+        #expect(view.lockedBorder.path != nil)
+        #expect(view.room.path?.contains(CGPoint(x: 150, y: 150), using: .evenOdd) == true)
     }
 
     /// A press keeps the window under it while it stays within the drag threshold (under 4 pixels either way), and lets

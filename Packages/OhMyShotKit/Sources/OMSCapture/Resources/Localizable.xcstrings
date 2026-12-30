@@ -3951,70 +3951,70 @@
         }
       }
     },
-    "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Hold Space to move it or tap Space to choose a window. After adjusting, press Return to confirm or Escape to start over." : {
+    "Click to use the highlight. Hold Shift, Option or Command and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Haz clic para usar la zona resaltada. Mantén pulsada Mayús, Opción o Comando y mueve el puntero para ajustar todos los bordes, los opuestos o uno solo. Mantén pulsada la barra espaciadora para mover la zona o púlsala brevemente para elegir una ventana. Tras el ajuste, pulsa Retorno para confirmar o Escape para empezar de nuevo."
+            "value" : "Haz clic para usar la zona resaltada. Mantén pulsada Mayús, Opción o Comando y mueve el puntero para ajustar todos los bordes, los opuestos o uno solo. Pulsa la barra espaciadora para elegir una ventana, o mantén pulsadas Mayús y la barra espaciadora para mover la zona. Tras el ajuste, pulsa Retorno para confirmar o Escape para empezar de nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cliquez pour utiliser la zone en surbrillance. Maintenez Maj, Option ou Commande et déplacez le pointeur pour ajuster tous les bords, deux bords opposés ou un seul bord. Maintenez Espace pour déplacer la zone ou appuyez brièvement pour choisir une fenêtre. Après le réglage, appuyez sur Retour pour confirmer ou sur Échap pour recommencer."
+            "value" : "Cliquez pour utiliser la zone en surbrillance. Maintenez Maj, Option ou Commande et déplacez le pointeur pour ajuster tous les bords, deux bords opposés ou un seul bord. Appuyez sur Espace pour choisir une fenêtre, ou maintenez Maj et Espace pour déplacer la zone. Après le réglage, appuyez sur Retour pour confirmer ou sur Échap pour recommencer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "クリックすると強調表示された範囲を使用します。Shift、Option、Commandのいずれかを押したままポインタを動かすと、それぞれすべての辺、向かい合う2辺、1辺を調整できます。スペースキーを押したまま移動するか、短く押してウインドウを選択します。調整後、Returnで確定するか、Escapeでやり直します。"
+            "value" : "クリックすると強調表示された範囲を使用します。Shift、Option、Commandのいずれかを押したままポインタを動かすと、それぞれすべての辺、向かい合う2辺、1辺を調整できます。スペースキーを押すとウインドウを選択でき、Shiftとスペースキーを押したままにすると範囲を移動できます。調整後、Returnで確定するか、Escapeでやり直します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点按即可使用高亮区域。按住 Shift、Option 或 Command 并移动指针，分别调整所有边、两条对边或一条边。按住空格键移动区域，轻按则选择窗口。调整后按回车键确认，或按 Esc 键重新选择。"
+            "value" : "点按即可使用高亮区域。按住 Shift、Option 或 Command 并移动指针，分别调整所有边、两条对边或一条边。按空格键选择窗口，按住 Shift 和空格键移动区域。调整后按回车键确认，或按 Esc 键重新选择。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按一下即可使用反白區域。按住 Shift、Option 或 Command 並移動指標，分別調整所有邊、兩條對邊或一條邊。按住空白鍵移動區域，輕按則選取視窗。調整後按 Return 確認，或按 Esc 重新選取。"
+            "value" : "按一下即可使用反白區域。按住 Shift、Option 或 Command 並移動指標，分別調整所有邊、兩條對邊或一條邊。按空白鍵選取視窗，按住 Shift 和空白鍵移動區域。調整後按 Return 確認，或按 Esc 重新選取。"
           }
         }
       }
     },
-    "Click to use the highlight. Hold Shift, Option or Control and move the pointer to resize all edges, opposite edges or one edge. Hold Space to move it or tap Space to choose a window. After adjusting, press Return to confirm or Escape to start over." : {
+    "Click to use the highlight. Hold Shift, Option or Control and move the pointer to resize all edges, opposite edges or one edge. Press Space to choose a window, or hold Shift and Space to move the highlight. After adjusting, press Return to confirm or Escape to start over." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Haz clic para usar la zona resaltada. Mantén pulsada Mayús, Opción o Control y mueve el puntero para ajustar todos los bordes, los opuestos o uno solo. Mantén pulsada la barra espaciadora para mover la zona o púlsala brevemente para elegir una ventana. Tras el ajuste, pulsa Retorno para confirmar o Escape para empezar de nuevo."
+            "value" : "Haz clic para usar la zona resaltada. Mantén pulsada Mayús, Opción o Control y mueve el puntero para ajustar todos los bordes, los opuestos o uno solo. Pulsa la barra espaciadora para elegir una ventana, o mantén pulsadas Mayús y la barra espaciadora para mover la zona. Tras el ajuste, pulsa Retorno para confirmar o Escape para empezar de nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cliquez pour utiliser la zone en surbrillance. Maintenez Maj, Option ou Contrôle et déplacez le pointeur pour ajuster tous les bords, deux bords opposés ou un seul bord. Maintenez Espace pour déplacer la zone ou appuyez brièvement pour choisir une fenêtre. Après le réglage, appuyez sur Retour pour confirmer ou sur Échap pour recommencer."
+            "value" : "Cliquez pour utiliser la zone en surbrillance. Maintenez Maj, Option ou Contrôle et déplacez le pointeur pour ajuster tous les bords, deux bords opposés ou un seul bord. Appuyez sur Espace pour choisir une fenêtre, ou maintenez Maj et Espace pour déplacer la zone. Après le réglage, appuyez sur Retour pour confirmer ou sur Échap pour recommencer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "クリックすると強調表示された範囲を使用します。Shift、Option、Controlのいずれかを押したままポインタを動かすと、それぞれすべての辺、向かい合う2辺、1辺を調整できます。スペースキーを押したまま移動するか、短く押してウインドウを選択します。調整後、Returnで確定するか、Escapeでやり直します。"
+            "value" : "クリックすると強調表示された範囲を使用します。Shift、Option、Controlのいずれかを押したままポインタを動かすと、それぞれすべての辺、向かい合う2辺、1辺を調整できます。スペースキーを押すとウインドウを選択でき、Shiftとスペースキーを押したままにすると範囲を移動できます。調整後、Returnで確定するか、Escapeでやり直します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点按即可使用高亮区域。按住 Shift、Option 或 Control 并移动指针，分别调整所有边、两条对边或一条边。按住空格键移动区域，轻按则选择窗口。调整后按回车键确认，或按 Esc 键重新选择。"
+            "value" : "点按即可使用高亮区域。按住 Shift、Option 或 Control 并移动指针，分别调整所有边、两条对边或一条边。按空格键选择窗口，按住 Shift 和空格键移动区域。调整后按回车键确认，或按 Esc 键重新选择。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按一下即可使用反白區域。按住 Shift、Option 或 Control 並移動指標，分別調整所有邊、兩條對邊或一條邊。按住空白鍵移動區域，輕按則選取視窗。調整後按 Return 確認，或按 Esc 重新選取。"
+            "value" : "按一下即可使用反白區域。按住 Shift、Option 或 Control 並移動指標，分別調整所有邊、兩條對邊或一條邊。按空白鍵選取視窗，按住 Shift 和空白鍵移動區域。調整後按 Return 確認，或按 Esc 重新選取。"
           }
         }
       }
@@ -6405,40 +6405,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住移動"
-          }
-        }
-      }
-    },
-    "Hold to move, tap for window" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mantén para mover, pulsa para ventana"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Maintenir pour déplacer, toucher pour la fenêtre"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "長押しで移動、押してウインドウを選択"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住移动，轻按选择窗口"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住移動，輕按選取視窗"
           }
         }
       }

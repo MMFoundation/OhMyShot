@@ -358,7 +358,7 @@ struct OverlayKeyTests {
         #expect(view.hoveredWindow == front)
         #expect(view.lockedBorder.path != nil && view.lockedOutline.path != nil)
         #expect(view.lockedBadges.filter { !$0.layer.isHidden }.map(\.text) == ["1", "2"])
-        #expect(view.border.path != nil && view.border.lineDashPattern != nil)
+        #expect(view.windowTint.path != nil && view.border.path == nil)
 
         // An unshifted click confirms ONLY `selectedWindows`, never silently appending the unshifted hovered 3rd window.
         let clickUp = try overlayMouseEvent(.leftMouseUp, at: CGPoint(x: 200, y: 200))

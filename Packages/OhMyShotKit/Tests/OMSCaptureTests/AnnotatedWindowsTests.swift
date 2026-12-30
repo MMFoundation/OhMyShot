@@ -263,15 +263,19 @@ struct AnnotatedWindowsTests: OverlayControllerTestSupport {
         let target = WindowTarget(id: 71, frame: frame, ownerName: "App", title: nil)
         controller.injectHoverWindows([target])
         controller.onAnnotate = { annotated.append($0) }
+        // Wait for the same startup frame as a real click. Calling view.show directly bypasses
+        // displayFrameArrived, so the startup watchdog can cancel a pending window snapshot.
+        var presented = false
+        controller.injectedFramePresented = { if $0 == Self.displayA.id { presented = true } }
         controller.begin(
             mode: .window, purpose: .annotate, options: .init(windowSelectionSnapshots: .init(shadow: true, showsCursor: false))
         ) { _ in }
         controller.annotatedWindowsDeadline = .seconds(60)
         let picture = try windowPicture(frame, padding: shadow, scale: 2)
         inject([target.id: picture], into: controller)
+        try await waitUntil(1000, interval: .milliseconds(5)) { presented || !controller.isActive }
+        try #require(presented)
         let view = try #require(controller.overlayView(for: Self.displayA.id))
-        view.show(try Self.solidFrame(on: Self.displayA, red: 0, green: 0, blue: 1), frozen: true)
-
         controller.overlayView(view, didSelectWindow: target, modifiers: [])
 
         let request = try await begun { annotated }

@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 import OMSCore
+import OMSDesign
 @testable import OMSCapture
 
 /// All-In-One's hovered window: the parts windows in front of it cover, and its edge dashed there.
@@ -70,7 +71,7 @@ struct AllInOneCoveredEdgeTests {
 
     @Test func theEdgeIsDashedOnlyWhereItIsCovered() throws {
         let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
-        let edge = OverlayView.roundedWindowPath([rect])
+        let edge = CGPath.continuousRoundedRect(rect, radius: 12)
 
         let none = OverlayView.splitEdge(edge, of: rect, coveredBy: [])
         #expect(none.covered == nil)
