@@ -118,6 +118,10 @@ extension CompositionRoot {
             showOnboarding()
             return
         }
+        if isQuickRepeat(of: .builtIn(shortcut)) {
+            startup?.mark(.cancelled)
+            return
+        }
         // Pressing the active capture mode's shortcut again toggles the overlay off; pressing a different capture
         // shortcut switches straight to the new mode without requiring Escape first.
         if handleActiveOverlaySwitch(for: .builtIn(shortcut), opensOverlay: Self.opensOverlay(shortcut)) {
@@ -255,6 +259,7 @@ extension CompositionRoot {
         default:
             break
         }
+        if isQuickRepeat(of: .custom(preset.id)) { return }
         let options = preset.resolved(with: settings, hasUploadDestination: uploads.canUpload)
         quickAccess.dismissFirstCaptureHint()
         guard canStartCustomShortcut(preset, options: options) else {
@@ -300,6 +305,8 @@ extension CompositionRoot {
             return false
         }
         if options.explicitlyUploads, !uploads.canUpload {
+            // No overlay comes of this press, so none is its own.
+            activeOverlayShortcut = nil
             uploads.tellNoDestination()
             return false
         }
@@ -357,14 +364,18 @@ extension CompositionRoot {
         source != .automation && pinnedMeasurements.clearsOnShortcut(overlayIsUp: overlay.isActive || captures.preparingRequestID != nil)
     }
 
+    /// Whether `trigger` was pressed again right after it asked for the overlay now up or on its way: that asks for the
+    /// overlay again, not for it to go.
+    private func isQuickRepeat(of trigger: OverlayShortcutTrigger) -> Bool {
+        guard overlay.isActive || captures.preparingRequestID != nil, activeOverlayShortcut == trigger,
+              let pressed = activeOverlayShortcutPressed else { return false }
+        return pressed.duration(to: .now) < .milliseconds(500)
+    }
+
     /// Cancels an active overlay when another shortcut fires; returns true if pressing the same shortcut toggled it off.
     private func handleActiveOverlaySwitch(for trigger: OverlayShortcutTrigger, opensOverlay: Bool) -> Bool {
         if overlay.isActive || captures.preparingRequestID != nil {
             let previous = activeOverlayShortcut
-            // A quick repeat of the shortcut asks for the overlay again, not for it to go.
-            if previous == trigger, let pressed = activeOverlayShortcutPressed, pressed.duration(to: .now) < .milliseconds(500) {
-                return true
-            }
             guard captures.handOffAnnotation() else { return true }
             if let id = captures.preparingRequestID { captures.cancelRequest(id) }
             if overlay.isActive { overlay.cancel() }

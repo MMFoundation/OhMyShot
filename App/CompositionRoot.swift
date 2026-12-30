@@ -307,7 +307,11 @@ final class CompositionRoot {
     /// Hide Desktop Icons: nothing exists unless the icons are hidden.
     lazy var desktopIcons: DesktopCover = {
         let cover = DesktopCover(topology: displays, capturer: capturer)
-        cover.onChange = { [weak self] in self?.shareableContent.refresh() }
+        cover.onChange = { [weak self] in
+            // Covers kept ready are made without a capture asking for them, and this fetch can bring up the system's prompt.
+            guard let self, permissions.status(of: .screenRecording) == .granted else { return }
+            shareableContent.refresh()
+        }
         cover.canReadScreen = { [weak self] in self?.permissions.status(of: .screenRecording) == .granted }
         return cover
     }()
@@ -435,6 +439,7 @@ final class CompositionRoot {
 
         let settings = settings
         observeOverlaySettings(settings)
+        observeDesktopCoverSettings(settings)
         observeInterfaceSettings(settings, statusItem: statusItem)
         startHistoryMaintenance(settings)
         startTextModelWarmup()
@@ -591,11 +596,6 @@ final class CompositionRoot {
             }
         })
         observations.append(Task { [weak self] in
-            for await hides in observeValues({ settings.hidesDesktopIconsWhileCapturing }) {
-                self?.desktopIcons.staysReady = hides
-            }
-        })
-        observations.append(Task { [weak self] in
             // Every overlay lists its keys as Settings say, Pick Color's and Measure's as much as a capture's.
             for await hints in observeValues({ settings.shortcutHints }) {
                 self?.overlay.shortcutHints = hints
@@ -619,6 +619,14 @@ final class CompositionRoot {
         // A shape chosen on Capture Area's size control is the one Shift keeps from now on; a square is the empty one.
         overlay.onKeptShapeChange = { shape in settings.areaShape = shape == .square ? "" : shape.label }
         overlay.onColorFormatChange = { settings.colorFormat = $0 }
+    }
+
+    private func observeDesktopCoverSettings(_ settings: SettingsStore) {
+        observations.append(Task { [weak self] in
+            for await hides in observeValues({ settings.hidesDesktopIconsWhileCapturing }) {
+                self?.desktopIcons.staysReady = hides
+            }
+        })
     }
 
     private func observeInterfaceSettings(_ settings: SettingsStore, statusItem: StatusItemController) {

@@ -108,23 +108,33 @@ public final class DesktopCover {
         guard shouldShow != isShown else { return }
         isShown = shouldShow
         Log.capture.notice("Desktop icons \(shouldShow ? "hidden" : "shown", privacy: .public)")
+        lease = shouldShow ? ActiveResources.shared.acquire(.window) : nil
         if shouldShow {
-            lease = ActiveResources.shared.acquire(.window)
-            if staysReady, pictureTaken != nil, pendingRefresh == nil, topology.layout.displays.allSatisfy({ panels[$0.id] != nil }) {
-                for panel in panels.values { panel.orderFrontRegardless() }
-            } else if pendingRefresh != nil || !wallpaper.isRunning {
-                observe()
-                refresh()
-            }
+            bringForward()
+        } else if staysReady {
+            keepReady()
         } else {
-            lease = nil
-            if staysReady {
-                for panel in panels.values { panel.orderOut(nil) }
-                if let pictureTaken, pictureTaken.duration(to: .now) > Self.readyPictureLife { refresh() }
-            } else {
-                putAway()
-            }
+            putAway()
         }
+    }
+
+    /// Whether every display has a cover with a picture that still stands.
+    private var isReady: Bool {
+        staysReady && pictureTaken != nil && pendingRefresh == nil && topology.layout.displays.allSatisfy { panels[$0.id] != nil }
+    }
+
+    private func bringForward() {
+        if isReady {
+            for panel in panels.values { panel.orderFrontRegardless() }
+        } else if pendingRefresh != nil || !wallpaper.isRunning {
+            observe()
+            refresh()
+        }
+    }
+
+    private func keepReady() {
+        for panel in panels.values { panel.orderOut(nil) }
+        if let pictureTaken, pictureTaken.duration(to: .now) > Self.readyPictureLife { refresh() }
     }
 
     private func putAway() {
