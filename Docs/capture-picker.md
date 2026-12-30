@@ -2,12 +2,12 @@
 
 Settings → Capture → Magnifier chooses what screenshots (All-In-One and the Self-Timer's choosing too) and Annotate Area show at the pointer before an area is chosen:
 
-- **Round** (the default): the 120 pt loupe centered on the pointer, 15 captured pixels across at 8 pt each, with a faint grid, and the accent center cell as the target, in place of the crosshair. It follows the pointer through the drag, so an edge can be put on the exact pixel.
-- **Square**: a rounded square centered on the pointer, Small (11 captured pixels across), Medium (15), or Large (21) at 8 pt each, with a cross through its middle that leaves the target pixel clear. In recording and scrolling, on the live screen, the system's own crosshair shows alone.
+- **Round** (the default): the 120 pt loupe below and right of the pointer, 15 captured pixels across at 8 pt each, with a faint grid, the accent center cell, and the crosshair at the pointer. It follows the pointer through the drag, so an edge can be put on the exact pixel.
+- **Square**: a rounded square in the same place, Small (11 captured pixels across), Medium (15), or Large (21) at 8 pt each, with a cross through its middle that leaves the target pixel clear. In recording and scrolling, on the live screen, the system's own crosshair shows alone.
 - **Actual Size**: a lens centered on the pointer, Small (75 pt, the default), Medium (90 pt), or Large (120 pt), showing the screen at its own scale with no grid. The picture in it is 75% opaque over a clear backing, so the area under the pointer shows undimmed; Reduce Transparency makes it opaque. Its center cell is the target, in place of the crosshair, stroked white or black against the pixel under it over an outline of the other; the color reading under it is what C copies. Near a display's edge the lens runs off the edge rather than move off its target, and the reading stays on screen.
 - **Off**: no lens and no reading, the system's own crosshair alone, in recording and scrolling too.
 
-Magnifier Style sets how the round and square lenses look: Zoom (4, 8, or 12 pt to a captured pixel), Border (None, Thin, or Thick, its shadow going with it), the cross or grid inside, and the position and color reading. Pick Color keeps the standard look.
+Magnifier Style sets how the round and square lenses look: Position (Beside Pointer, the default, or On Pointer, where the lens is centered on the pointer and its middle is the target in place of the crosshair), Zoom (4, 8, or 12 pt to a captured pixel), Border (None, Thin, or Thick, its shadow going with it), the cross or grid inside, and the position and color reading. Pick Color keeps the standard look.
 
 Settings → Capture → Guide Lines draws lines through the pointer across its display while an area is chosen: Off (the default), While ⌘ Is Held (⌘ then also puts the window highlight away, and brings up the magnifier chosen under Magnifier with ⌘, Square to begin with, or none; ⌃ resizes one side of the highlight), or Always.
 

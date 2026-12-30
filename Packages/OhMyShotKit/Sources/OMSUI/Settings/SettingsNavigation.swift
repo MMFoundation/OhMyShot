@@ -97,6 +97,7 @@ extension SettingsTab {
                     String(localized: "Size", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_MAGNIFIER", defaultValue: "loupe, zoom, lens, pixel", bundle: .module)),
                 SettingsSearchRow(String(localized: "Magnifier Style", bundle: .module), terms: [
+                    String(localized: "Position", bundle: .module),
                     String(localized: "Zoom", bundle: .module),
                     String(localized: "Border", bundle: .module),
                     String(localized: "Cross or grid", bundle: .module),

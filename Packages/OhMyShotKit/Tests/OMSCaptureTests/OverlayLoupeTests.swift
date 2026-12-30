@@ -223,16 +223,41 @@ struct OverlayLoupeTests {
             view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose, captureLoupeSize: .large)
             view.show(fixture.frame, frozen: true)
             let lens = try #require(view.debugPointerLayers.loupe)
-            #expect(lens.midX == fixture.global.x && lens.midY == fixture.global.y)
+            let offset = Theme.Loupe.offset + Theme.Loupe.diameter / 2
+            #expect(lens.midX == fixture.global.x + offset && lens.midY == fixture.global.y - offset)
             #expect(lens.width == Theme.Loupe.diameter)
             #expect(view.debugLoupeImageGeometry.gridVisible)
             #expect(abs(view.debugLoupeImageGeometry.contentsRect.width * CGFloat(fixture.frame.image.width) - 15) < 0.0001)
-            #expect(!view.debugPointerLayers.crosshair)
+            #expect(view.debugPointerLayers.crosshair)
             // The center cell is the accent's, as before the actual-size lens.
             let accent = ScreenColor(Theme.cgColor(.controlAccentColor, for: view.effectiveAppearance))?.hex
             #expect(view.debugLoupeCenterColors.stroke.flatMap { ScreenColor($0) }?.hex == accent)
             view.show(selection: firstPress(on: fixture.display, at: fixture.global), showsReading: false, isDragging: true)
-            #expect(view.debugPointerLayers.loupe == lens && !view.debugPointerLayers.crosshair)
+            #expect(view.debugPointerLayers.loupe == lens && view.debugPointerLayers.crosshair)
+        }
+    }
+
+    /// Settings can put the round and the square lens on the pointer; Pick Color's, and any other by default, stand beside it.
+    @Test func theLensStandsOnThePointerOnlyWhenChosen() throws {
+        let fixture = try fixture()
+        for style in [CaptureLoupeStyle.magnified, .square] {
+            for position in CaptureLoupeLook.Position.allCases {
+                for purpose in [OverlayController.Purpose.screenshot, .color] {
+                    var look = CaptureLoupeLook()
+                    look.position = position
+                    let view = OverlayView(display: fixture.display)
+                    defer { view.clear() }
+                    view.reset(
+                        pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose,
+                        captureLoupeStyle: style, captureLoupeLook: look
+                    )
+                    view.show(fixture.frame, frozen: true)
+                    let lens = try #require(view.debugPointerLayers.loupe)
+                    let isCentered = position == .centered && purpose == .screenshot
+                    #expect(lens.contains(fixture.global) == isCentered && view.debugPointerLayers.crosshair == !isCentered)
+                    if isCentered { #expect(lens.midX == fixture.global.x && lens.midY == fixture.global.y) }
+                }
+            }
         }
     }
 
@@ -254,7 +279,12 @@ struct OverlayLoupeTests {
         for (size, across) in [(CaptureLoupeSize.small, 11), (.medium, 15), (.large, 21)] {
             let view = OverlayView(display: fixture.display)
             defer { view.clear() }
-            view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, captureLoupeStyle: .square, captureLoupeSize: size)
+            var look = CaptureLoupeLook()
+            look.position = .centered
+            view.reset(
+                pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, captureLoupeStyle: .square, captureLoupeSize: size,
+                captureLoupeLook: look
+            )
             view.show(fixture.frame, frozen: true)
             let lens = try #require(view.debugPointerLayers.loupe)
             #expect(lens.size == CGSize(width: across * 8, height: across * 8))
@@ -355,7 +385,9 @@ struct OverlayLoupeTests {
             view.show(fixture.frame, frozen: true)
             #expect(view.debugPointerLayers.loupe != nil)
             view.holdCommand(true)
-            #expect((view.debugPointerLayers.loupe != nil) == shows && !view.debugPointerLayers.crosshair)
+            #expect((view.debugPointerLayers.loupe != nil) == shows)
+            // Only a lens beside the pointer leaves the pointer's place to the crosshair.
+            #expect(view.debugPointerLayers.crosshair == (style == .magnified))
             view.holdCommand(false)
             #expect(view.debugPointerLayers.loupe?.width == 88)
         }
@@ -378,7 +410,7 @@ struct OverlayLoupeTests {
             #expect(view.debugPointerLayers.loupe == nil)
             view.holdCommand(true)
             #expect(view.debugPointerLayers.loupe?.width == (shows ? 120 : nil))
-            #expect(!view.debugPointerLayers.crosshair)
+            #expect(view.debugPointerLayers.crosshair == shows)
             view.holdCommand(false)
             #expect(view.debugPointerLayers.loupe == nil && !view.debugPointerLayers.crosshair)
         }

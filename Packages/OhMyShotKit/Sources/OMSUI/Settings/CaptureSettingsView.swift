@@ -157,6 +157,7 @@ struct CaptureSettingsView: View {
             SettingsRow(String(localized: "Magnifier Style", bundle: .module)) {
                 VStack(alignment: .leading, spacing: 6) {
                     Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                        choiceRow(Text("Position", bundle: .module), $settings.captureLoupeLook.position, CaptureLoupeLook.Position.allCases, \.title)
                         choiceRow(Text("Zoom", bundle: .module), $settings.captureLoupeLook.zoom, CaptureLoupeLook.Zoom.allCases, \.title)
                         // The Magnifier row has it where the magnifier there has a size.
                         if !settings.captureLoupeStyle.hasSize {

@@ -3,10 +3,10 @@ import Foundation
 /// How the capture overlay's magnifier shows the pixels at the pointer before an area is chosen, in screenshots and
 /// Annotate Area. Pick Color, Capture Text, recording, and scrolling keep the magnified lens, but for `off`.
 public enum CaptureLoupeStyle: String, CaseIterable, Codable, Sendable {
-    /// A round lens centered on the pointer, 15 captured pixels across at 8 pt each, with a grid, its center cell the target:
+    /// A round lens, 15 captured pixels across at 8 pt each, with a grid, where `CaptureLoupeLook.position` says:
     /// for placing an edge on the exact pixel.
     case magnified
-    /// A rounded square centered on the pointer, `CaptureLoupeSize.pixelsAcross` captured pixels across at 8 pt
+    /// A rounded square in the same place, `CaptureLoupeSize.pixelsAcross` captured pixels across at 8 pt
     /// each, a cross through its middle leaving the target pixel clear.
     case square
     /// A lens centered on the pointer, the screen in it at its own scale and undimmed, its center cell the target; gone

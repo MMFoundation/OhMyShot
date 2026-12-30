@@ -1860,10 +1860,10 @@ final class OverlayView: NSView {
             return
         }
 
-        // A capture's lens stays centered on the target, including at screen edges. Moving the lens
+        // A lens on the pointer stays centered on the target, including at screen edges. Moving the lens
         // away to keep it on screen would make its center cell point at the wrong location.
         let diameter = loupeDiameter
-        let isCentered = purpose != .color
+        let isCentered = usesCenteredPicker || magnifierHeld || loupeLook.position == .centered
         let center = isCentered ? point : magnifiedLensCenter(for: point)
         for layer in [loupe, loupeRim, loupeShadow] { layer.position = center }
 

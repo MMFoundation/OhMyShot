@@ -41,7 +41,11 @@ struct CaptureLoupeSizeSettingTests {
         #expect(settings.captureLoupeLook == CaptureLoupeLook())
         settings.captureLoupeLook.border = .none
         settings.captureLoupeLook.withCommand = .off
+        settings.captureLoupeLook.position = .centered
         #expect(SettingsStore(defaults: defaults).captureLoupeLook == settings.captureLoupeLook)
+        // A look saved without one of its choices keeps the others.
+        let partial = try JSONDecoder().decode(CaptureLoupeLook.self, from: Data(#"{"border":"thin"}"#.utf8))
+        #expect(partial.border == .thin && partial.position == .beside && partial.showsReading)
     }
 
     @Test func theChosenSizeSurvivesReopeningSettings() throws {

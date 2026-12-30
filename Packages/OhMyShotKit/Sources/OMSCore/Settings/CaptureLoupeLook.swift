@@ -7,6 +7,8 @@ public struct CaptureLoupeLook: Codable, Equatable, Sendable {
     /// The magnifier while Command shows the guide lines (`CaptureGuideLines.whileCommandHeld`), whatever is chosen for the
     /// rest of the time.
     public var withCommand = CaptureLoupeStyle.square
+    /// Where the round and the square lens stand; Actual Size and the one Z brings are always on the pointer.
+    public var position = Position.beside
     public var zoom = Zoom.medium
     public var border = Border.thick
     /// The cross in the square lens and the grid in the round one.
@@ -15,6 +17,31 @@ public struct CaptureLoupeLook: Codable, Equatable, Sendable {
     public var showsReading = true
 
     public init() {}
+
+    /// A look saved before a choice was added keeps the rest of what was chosen.
+    public init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        withCommand = try saved.decodeIfPresent(CaptureLoupeStyle.self, forKey: .withCommand) ?? withCommand
+        position = try saved.decodeIfPresent(Position.self, forKey: .position) ?? position
+        zoom = try saved.decodeIfPresent(Zoom.self, forKey: .zoom) ?? zoom
+        border = try saved.decodeIfPresent(Border.self, forKey: .border) ?? border
+        showsLines = try saved.decodeIfPresent(Bool.self, forKey: .showsLines) ?? showsLines
+        showsReading = try saved.decodeIfPresent(Bool.self, forKey: .showsReading) ?? showsReading
+    }
+
+    public enum Position: String, CaseIterable, Codable, Sendable {
+        /// Below and right of the pointer, or on its other side near the display's edges, the crosshair at the pointer.
+        case beside
+        /// Centered on the pointer, its middle the target in place of the crosshair.
+        case centered
+
+        public var title: String {
+            switch self {
+            case .beside: String(localized: "Beside Pointer", bundle: .module)
+            case .centered: String(localized: "On Pointer", bundle: .module)
+            }
+        }
+    }
 
     /// How large the round and the square lens draw each captured pixel.
     public enum Zoom: String, CaseIterable, Codable, Sendable {
