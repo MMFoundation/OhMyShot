@@ -1,358 +1,273 @@
-<!-- The icon is Tools/logo/make_icon.py's preview and the wordmark Tools/logo/make_wordmark.py's output: outlined
-     paths, so both render on GitHub without fonts.
-     The English line under it is also the repository description and OhMyShot's card on the MMFoundation profile
-     (MMFoundation/.github, profile/README.md and README.zh-CN.md): change them together. Other pages link to
-     #build-and-run, so keep that heading. README.zh-CN.md is the Chinese translation: change it in the same commit. -->
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Tools/logo/preview/icon-dark.svg">
-    <img src="Tools/logo/preview/icon-light.svg" width="128" height="128" alt="">
-  </picture>
-</p>
+<!-- Keep both READMEs in sync. The English description also appears on the repository and the
+     MMFoundation profile. Keep the #build-and-run link stable for other pages. -->
+<a id="top"></a>
 
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Tools/logo/preview/wordmark-dark.svg">
-    <img src="Tools/logo/preview/wordmark-light.svg" width="340" alt="OhMyShot">
-  </picture>
+  <img src="Docs/assets/readme.svg" width="100%" alt="OhMyShot">
 </h1>
 
 <p align="center">
-  <b>A native macOS capture tool — screenshots, recordings, annotation, pins, and on-device OCR — built to cost nothing while it waits in the menu bar.</b>
+  A native macOS capture tool — screenshots, recordings, annotation, pins, and on-device OCR — built to cost nothing while it waits in the menu bar.
 </p>
 
 <p align="center">
-  一个原生 macOS 截图工具：截图、录屏、标注、贴图和端侧 OCR，常驻菜单栏时几乎不耗电。
+  <a href="https://github.com/MMFoundation/OhMyShot/releases/latest"><img src="https://img.shields.io/badge/Download-1467CE?style=flat&amp;logo=apple&amp;logoColor=white" height="30" alt="Download OhMyShot for macOS"></a>&ensp;
+  <a href="https://www.ohmyshot.org/#try"><img src="https://img.shields.io/badge/Try_in_browser-106A72?style=flat&amp;logo=safari&amp;logoColor=white" height="30" alt="Try the interactive demo"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/MMFoundation/OhMyShot/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-3D7FEA?style=flat-square&logo=apple&logoColor=white" height="34" alt="Download OhMyShot for macOS"></a>&ensp;
-  <a href="https://www.ohmyshot.org/"><img src="https://img.shields.io/badge/Try_Interactive_Browser_Demo-185368?style=flat-square&logo=safari&logoColor=white" height="34" alt="Try the interactive browser demo on ohmyshot.org"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/MMFoundation/OhMyShot/releases/latest"><img src="https://img.shields.io/github/v/release/MMFoundation/OhMyShot?style=flat-square&label=release&color=3D7FEA" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/macOS_15%2B-Apple_silicon-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 or later on Apple silicon">
-  <img src="https://img.shields.io/badge/Swift_6-SwiftUI_%2B_AppKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6, SwiftUI and AppKit">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/MMFoundation/OhMyShot?style=flat-square&color=37CDBE" alt="License: GPL-3.0"></a>
-  <br>
-  <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-37CDBE?style=flat-square" alt="Pull requests welcome"></a>
-  <a href="https://mmfoundation.dev/discord"><img src="https://img.shields.io/badge/Discord-join_us-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Join MMFoundation's Discord"></a>
+  <a href="https://github.com/MMFoundation/OhMyShot/releases/latest"><img src="https://img.shields.io/github/v/release/MMFoundation/OhMyShot?style=flat&amp;label=release&amp;color=1467CE" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS_15%2B-Apple_silicon-1D1D1F?style=flat&amp;logo=apple&amp;logoColor=white" alt="macOS 15 or later on Apple silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/MMFoundation/OhMyShot?style=flat&amp;color=10736D" alt="License: GPL-3.0"></a>
   <a href="https://getmac.io"><img src="https://getmac.io/badge.svg" alt="Builds Powered by GetMac"></a>
 </p>
 
 <p align="center">
-  <b>English</b>&ensp;|&ensp;<a href="README.zh-CN.md">简体中文</a>
-</p>
-
-<p align="center">
-  <a href="https://www.ohmyshot.org/">Website &amp; Demo</a>&ensp;·&ensp;
-  <a href="#why-ohmyshot">Why OhMyShot</a>&ensp;·&ensp;
+  <a href="README.zh-CN.md"><b>简体中文</b></a>&ensp;·&ensp;
   <a href="#features">Features</a>&ensp;·&ensp;
-  <a href="#power-budget">Power budget</a>&ensp;·&ensp;
-  <a href="#getting-started">Getting started</a>&ensp;·&ensp;
-  <a href="#contributing">Contributing</a>&ensp;·&ensp;
+  <a href="#documentation">Docs</a>&ensp;·&ensp;
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<!-- Render both sections using OMS_INTERFACE_SNAPSHOTS="$PWD/build/ui-review" Scripts/test-capture-delivery.sh --interface.
-     Copy the two capture-launcher-*.png files to Docs/assets. README.zh-CN.md uses the same pictures. -->
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Docs/assets/capture-launcher-dark.png">
-    <img src="Docs/assets/capture-launcher-light.png" width="420" alt="Eight capture cards above two columns of tools, with a separate shortcut button for each command">
-  </picture>
-  <br>
-  <sub>Click the menu bar icon to capture, open a tool or go straight to Capture History.</sub>
-</p>
-
-## Why OhMyShot
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🪶 Idle means idle</h3>
-      In the menu bar it runs no timers, polls nothing, and holds no capture streams or event taps:
-      <b>0 idle wakeups</b> and <b>26–27 MB</b> across three samples with OCR models cached. See the <a href="#power-budget">measurements and targets</a>.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔤 Text in pixels is data</h3>
-      Copy the text from any part of the screen, search your capture history by it (Chinese included), translate it
-      in place, and read tables, formulas, and charts with optional on-device model packs.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🔒 Local-first &amp; transparent</h3>
-      Captures, recognized text, file names, and clipboard contents stay on your Mac by default — they leave your Mac
-      only when you explicitly share them (via email, macOS Share, or uploads to storage you own), start streaming, or enable cloud OCR
-      with your own API key, and are never sent to MMFoundation. Release builds send <a href="#optional-usage-data">anonymous daily usage counts</a> (on by default
-      since v0.3.0, one-click opt-out in Settings › General › Usage Data;
-      <a href="https://www.ohmyshot.org/privacy/">Privacy Notice</a>).
-    </td>
-    <td width="50%" valign="top">
-      <h3>🍎 Native, free, and open</h3>
-      Swift 6, SwiftUI, and AppKit, following macOS conventions down to permissions and VoiceOver. GPL-3.0, with no
-      subscription and no paid upgrades.
-    </td>
-  </tr>
-</table>
-
-## Features
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📸 Screenshots</h3>
-      Area, window (with or without its shadow, on a background), full display, the previous area, and an interactive
-      self-timer (<code>D</code> or <code>1</code>–<code>5</code> on screen, <code>Esc</code> to cancel). Areas can
-      cross displays, and the screen freezes while you choose. Capture Area takes the shot when you release the mouse.
-      For a closer fit, press <code>Tab</code> before releasing, adjust the selection, then press <code>Return</code>.
-      All-In-One keeps the selection adjustable by default. Add <b>Copy Without History</b> in Customize Toolbar
-      for a one-time image copy that skips History, saving and uploads.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🗂️ Quick Access and Capture History</h3>
-      A card for each capture (dockable to any of the four screen corners) to copy, save, mark up, pin, upload, or drag
-      out, plus a searchable history with text-in-image search, date and app filters, multi-select, 5-second Undo Trash,
-      and multi-column collages. Select multiple screenshots to <b>Copy Combined Text</b> in grid order, or two to
-      <b>Compare Selected Screenshots</b> with a shared zoom level. Enable <b>Searchable text</b> when exporting a PDF
-      to recognize the rendered pages on this Mac.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>✏️ Annotation</h3>
-      An editor, or drawing straight on the frozen selection: arrows, shapes with adjustable corner radius, text, a
-      highlighter that snaps to text, counters, Magnifier, Erase, blur and pixelation (with redaction suggestions from
-      recognized text), tool locking, cross-editor copy/paste, crops, backgrounds, and <code>.ohmyshot</code> project
-      files you can open again.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔤 Text from pixels</h3>
-      Capture Text copies text from any area (stripping narrow code-editor gutter line numbers); the zoomable Recognized
-      Text window supports inline table editing with CSV/TSV export, link and QR/barcode actions, and Translation Lens
-      over the original image. Optional on-device model packs improve CJK accuracy, convert formulas to LaTeX with
-      configurable delimiters, and read tables and charts (with custom download mirror support).
-      <a href="Docs/ocr.md">How it works →</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🎬 Recording and Studio</h3>
-      Screen, window, or area to MP4 or GIF (with frame-rate and size presets), with system audio, live microphone meter
-      and mute, camera (with background blur or removal), clicks, and keys. Record Audio keeps the sound alone as an M4A, and
-      Voice Isolation can take the background noise out of the microphone. Studio edits recordings with timeline audio
-      waveforms, master fades, non-destructive crop, draggable speed stretches (0.5×–4×) and cuts, cursor-following or
-      fixed zooms, and portable <code>.omsstudio</code> project packages. On macOS 15 or later, turn on Instant Replay
-      to buffer the last 15 seconds to 5 minutes. Set the Quick Save length separately in Settings › Recording.
-      Both lengths default to 30 seconds. With Selected Displays, replay pauses if every selected display disconnects
-      and resumes only when it recognizes a selected display. Studio redactions follow the same source frames through
-      edits. Review ambiguous masks in older projects before export.
-    </td>
-    <td width="50%" valign="top">
-      <h3>📌 Pins, color, and measuring</h3>
-      Group pinned pictures, text and wide-gamut colors by project, hide or show each group, and restore up to
-      five recently closed pins. Tools include a screen color picker
-      and a pixel ruler that snaps to edges. <a href="Docs/measurement-snapping.md">Edge snapping →</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📜 Scrolling capture</h3>
-      Four-direction scrolling (down, up, left, or right) by hand or with adjustable-speed Auto-scroll, stitched into
-      one long picture.
-    </td>
-    <td width="50%" valign="top">
-      <h3>☁️ Sharing</h3>
-      Uploads to your own S3-compatible (including Cloudflare R2), WebDAV, or custom HTTP storage (ShareX
-      <code>.sxcu</code> import supported), printing, email, and the Share menu. After editing, upload the current
-      version to get a matching link. Manage earlier uploads in Settings › Sharing › Recent uploads.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>⚙️ Automation &amp; CleanShot X migration</h3>
-      Replace <code>cleanshot://</code> with <code>ohmyshot://</code> for supported commands. Fullscreen and
-      timed captures accept a display number and a cursor setting. A timer can also capture a specific area
-      after 1–99 seconds. Use <code>save-replay</code> to save the full available buffer. Other OhMyShot commands
-      include <code>capture-formula</code>, <code>annotate-area</code>, <code>translate-area</code>, <code>pick-color</code>,
-      <code>measure</code>, <code>draw-on-screen</code>, <code>pin-from-clipboard</code>, and <code>toggle-pins</code>.
-      OhMyShot also offers Shortcuts and Spotlight actions and a Raycast extension.
-      <a href="Docs/automation.md">URL commands and examples →</a>
-    </td>
-    <td width="50%" valign="top">
-      <h3>🌐 Languages</h3>
-      English, Simplified and Traditional Chinese, Japanese, Spanish, and French.
-      <a href="Docs/localization.md">Add a translation →</a>
-    </td>
-  </tr>
-</table>
-
-OhMyShot also appears in other apps' Share menu (to mark up, pin, or recognize text in a picture; switch it on in
-System Settings › General › Login Items & Extensions › Sharing) and in Finder's Open With for images.
-
-<p align="center">
-  <img src="Docs/assets/measurement-snapping.gif" width="560" alt="OhMyShot's Measure tool snapping pixel measurements to UI element edges">
-  <br>
-  <sub>Measure snaps to UI edges in real pixels — <a href="https://www.ohmyshot.org/#try">try Capture Area, OCR, Measure, and Pick Color live in your browser →</a></sub>
-</p>
-
-### Live Production preview
-
-Open **Live Production…** from the menu bar to prepare a scene with images, windows, displays and cameras.
-Use **Cut** or **Dissolve** to put the preview on program, mix computer audio and microphone input,
-and record locally or broadcast to an RTMP or RTMPS server. Test the encoder locally with generated media
-before you go live. Review Program, audio and the destination in the confirmation sheet. The menu bar
-shows the stream state and **Streaming Statistics** in the desk reports connection and media health.
-The [walkthrough and test status](Docs/recording-roadmap.md) cover the remaining hardware and service checks.
-Official releases from 0.13.1 include the [virtual camera](Docs/virtual-camera.md). Open **Virtual Camera…** in Live Production to install it, then approve the extension in System Settings. Only Program video goes to the camera.
-
-## Power budget
-
-On an M3 Max running macOS 27.3, an isolated Release copy used 26–27 MB after launch with the Vision cache ready.
-After the first OCR warmup, the app settled at 27 MB. The [measurement log](Docs/perf.md) gives each workload, build and limitation.
-
-| Metric | Target | 2026-12-20 checks |
-| --- | --- | --- |
-| Idle CPU and wakeups, 60 intervals | 0.0% and < 1/s | 0.000–0.025% and 0 with models cached |
-| Memory after launch | < 30 MB | 26–27 MB with models cached |
-| Memory after cold OCR preparation | < 60 MB | 27 MB after both workers exited |
-| Shortcut to selection / frozen image | p95 < 50 / 150 ms | Real shortcut timing pending |
-| Local OCR on 34 generated images | < 300 ms for a typical 1000 × 600 region | Per-run p50 297–303 ms, p95 494–541 ms across mixed sizes |
-| 1080p60 scrolling test window | < 15% CPU | 8.80% independent, 9.18% tracked, no writer drops |
-| Application without model packs | < 30 MB | 29.26–29.44 MB before distribution signing |
-
-Use `Scripts/power-sample.sh` and `Scripts/latency.sh` to check your own Mac. The recording totals include shared system services. The fixture uses a
-synthetic moving pattern and no audio. The OCR corpus includes code, multiple languages and a tall page.
+<a id="install"></a>
 
 ## Getting started
 
-### Install
+<!-- Regenerate the launcher screenshots with OMS_INTERFACE_SNAPSHOTS="$PWD/build/ui-review" Scripts/test-capture-delivery.sh --interface
+     and copy capture-launcher-*.png into Docs/assets. The zh-Hans pair belongs to README.zh-CN.md. -->
+**Apple silicon · macOS 15+** &nbsp; [Intel (experimental)](Docs/intel.md)
 
-1. Download `OhMyShot-<version>.dmg` from [ohmyshot.org](https://www.ohmyshot.org/download/) or the [latest GitHub release](https://github.com/MMFoundation/OhMyShot/releases/latest).
-2. Open it and drag OhMyShot onto Applications.
-3. Open OhMyShot. A getting-started guide walks you through allowing Screen Recording and your first capture.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/assets/capture-launcher-dark.png">
+  <img align="right" width="40%" src="Docs/assets/capture-launcher-light.png" alt="OhMyShot menu bar launcher with eight capture commands and two columns of tools">
+</picture>
 
-Releases are signed with a Developer ID and notarized by Apple, and the app keeps itself up to date from then on
-(Settings › General › Updates).
+1. Download the DMG from [ohmyshot.org](https://www.ohmyshot.org/download/) or [GitHub Releases](https://github.com/MMFoundation/OhMyShot/releases/latest).
+2. Drag **OhMyShot** to **Applications**. Open it, allow Screen Recording and relaunch when prompted.
+3. Choose **Capture Area** from the menu bar and drag. Release to capture. To fine-tune the area, press <kbd>Tab</kbd> before releasing, adjust it and press <kbd>Return</kbd>.
 
-### Requirements
+### Default shortcuts
 
-**Intel Macs** have an [experimental x86_64 source build](Docs/intel.md) for macOS 15 or later.
-Run `Scripts/build-intel.sh Release` on a build Mac with Xcode 27. The Intel build omits MLX and automatic
-updates. Under Rosetta, the OCR fallback read an English sample correctly but misread Chinese text.
-Physical Intel hardware remains unverified.
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> | Translate an area in place. |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>2</kbd> | Copy text from an image. |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | Capture a whole display. |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | Capture an area or window. |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>5</kbd> | Open All-In-One. |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>6</kbd> | Annotate the selected area. |
 
-- The published DMG requires macOS 15 Sequoia or later on Apple silicon, including Instant Replay. Liquid Glass, HDR dual-capture, and Vision document table recognition use macOS 26+ APIs.
-- Xcode 27 or later (the app is built with the macOS 27 SDK), with its Metal Toolchain (the VLM pack's MLX kernels
-  need it): `xcodebuild -downloadComponent MetalToolchain`
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
+If a shortcut conflicts with macOS, reassign it in **Settings › Shortcuts**. [Keyboard reference →](Docs/keyboard.md)
 
-### Build and run
+## Why OhMyShot
 
-```sh
-git clone https://github.com/MMFoundation/OhMyShot.git
-cd OhMyShot
-Scripts/bootstrap.sh   # prepare pinned MLX sources and generate OhMyShot.xcodeproj
-Scripts/run.sh         # build the Debug app ("OhMyShot Dev") and launch it
-Scripts/test.sh        # run both packages' unit tests (OhMyShotKit, OhMyShotVLM)
-```
+- **Find a screenshot by its contents.** Search Capture History for a phrase you remember, including Chinese text. Copy a snippet or translate a label right on the image.
+- **Keep captures on your Mac.** By default, screenshots, recordings and OCR results stay local. Release builds send [anonymous usage counts](#optional-usage-data) unless you turn them off in **Settings › General › Usage Data**.
+- **Leave it in the menu bar.** Three [idle tests](#power-budget) on an M3 Max recorded **zero wakeups** and **26–27 MB** of memory with the OCR cache ready.
+- **Free and open source.** OhMyShot uses SwiftUI and AppKit, supports VoiceOver and ships under [GPL-3.0](LICENSE). Every tool is free, with no subscription or paid upgrades.
 
-After bootstrap, open `OhMyShot.xcodeproj` to build directly in Xcode. Bootstrap prepares an ignored local
-copy of the pinned MLX sources for the IDE and the release build. See [Build details](Docs/release.md).
-`build.sh` and `run.sh` regenerate the project when `project.yml` changes. Debug builds use their own bundle
-identifier (`….ohmyshot.dev`), URL scheme (`ohmyshot-dev://`), and default shortcuts (⌃⌥⌘ plus a digit), so they
-can run next to a release build without fighting over permissions or shortcuts.
+## Features
 
-### Signing and Screen Recording permission
+| Tool | What you can do |
+| --- | --- |
+| [Screenshots](Docs/keyboard.md#capture-overlay) | Select across displays. Press <kbd>Space</kbd> before dragging to pick a window instead. |
+| [Scrolling capture](Docs/keyboard.md#scrolling-capture) | Stitch a long page or wide spreadsheet into one image. Scroll manually or set the speed. |
+| [Annotation](Docs/keyboard.md#annotation-editor) | Add arrows and numbered steps, highlight text and review suggested redactions. |
+| [Quick Access](Docs/keyboard.md#quick-access-card) | Copy, save, annotate, pin or upload from a card, or drag it into another app. |
+| [Capture History](Docs/keyboard.md#capture-history) | Filter by date or app, compare two images at the same zoom or make a collage. |
+| [OCR and translation](Docs/ocr.md) | Translate text in place, copy code or export an editable table as CSV or TSV. |
+| [Recording](Docs/keyboard.md#record-screen) | Record a display, window or area as MP4 or GIF, or capture audio alone as M4A. |
+| [Studio](Docs/keyboard.md#studio) | Trim a recording, follow the cursor with a zoom or change the speed of one section. |
+| [Pins](Docs/keyboard.md#pins) | Group images, text and wide-gamut colors by project. Reopen up to five closed pins. |
 
-macOS ties the Screen Recording permission to the app's code signature, so an ad-hoc signed build looks like a new
-app after every rebuild and loses it. To keep it, copy `Config/Signing.local.xcconfig.example` to
-`Config/Signing.local.xcconfig` and fill in your Apple Development team (a free personal team works).
+<p align="center">
+  <img src="Docs/assets/measurement-snapping.gif" width="520" alt="The Measure tool snaps a loose selection to the pixel edges of a card as the edge tolerance changes">
+  <br>
+  <sub><a href="Docs/measurement-snapping.md">Measure</a> snaps to UI edges. Press <kbd>Tab</kbd> to switch between pixels and points.</sub>
+  <br>
+  <a href="https://www.ohmyshot.org/#try">Try Capture Area, OCR, Measure and Pick Color in your browser →</a>
+</p>
 
-> [!TIP]
-> After you grant Screen Recording, relaunch the app: macOS applies the permission only to new processes.
-> `Scripts/reset-tcc.sh` clears the Debug build's permissions when you want to start over.
+<details>
+<summary><b>Capture controls, markup and Quick Access</b></summary>
 
-### Updates
+- Reuse the previous area, capture a window with or without a shadow, or add a background. Scroll up, down, left or right during a scrolling capture.
+- **Self-Timer** lets you adjust the countdown on screen with <kbd>D</kbd> or <kbd>1</kbd>–<kbd>5</kbd>. Press <kbd>Esc</kbd> to cancel. **All-In-One** keeps the selection adjustable by default. Click the keys beside a command in the launcher to change its shortcut.
+- Add **Copy Without History** in **Settings › Capture Setup › All-In-One › Customize Toolbar…** for a one-time copy that skips History, file saving, uploads and recovery.
+- Draw on the frozen selection or open the editor. Tools include text, rounded shapes, a highlighter that snaps to text, Magnifier, Erase, blur, pixelation, cropping and backgrounds. Lock a tool for repeated use or copy marks between editors. Save an editable `.ohmyshot` project to reopen later.
+- Dock cards in any corner. Arrange the buttons in **Settings › Quick Access › Customize Buttons…**. Use **Restore Recently Closed** repeatedly to bring back older cards. In History you have five seconds to undo a move to the Trash.
 
-Release builds check for updates with [Sparkle](https://sparkle-project.org) about every six hours (Settings › General ›
-Updates), fetching the EdDSA-signed appcast via `www.ohmyshot.org` (which streams the GitHub release appcast
-unchanged, with a direct GitHub fallback on transport failure). Nothing downloads or installs before you confirm it;
-Debug builds never check. How releases are made, signed, and notarized is in [Docs/release.md](Docs/release.md).
+</details>
+
+<details>
+<summary><b>Recognized text, tables and searchable PDFs</b></summary>
+
+Capture Text skips line numbers in narrow code editor gutters. By default it copies the text. Hold <kbd>Option</kbd> as you finish selecting to switch between copying and opening **Recognized Text**.
+
+In that window, zoom in, edit table cells, follow links, inspect QR codes and barcodes or use Translation Lens over the image. Optional on-device packs improve CJK recognition, read tables and charts, and convert formulas to LaTeX. You can customize the delimiters and download mirrors.
+
+In History, **Copy Combined Text** follows grid order. For a PDF, select **Searchable text** to recognize the finished pages on your Mac.
+
+</details>
+
+<details>
+<summary><b>Audio, Instant Replay and Studio editing</b></summary>
+
+In All-In-One, frame an area and press <kbd>R</kbd> to record it. Record system audio and microphone input, check levels, mute the microphone or enable Voice Isolation. Add camera video with background blur or removal, show clicks and keys, and set GIF size and frame rate.
+
+Enable **Instant Replay** in **Settings › Recording & Replay** to buffer 15 seconds to 5 minutes. The buffer and Quick Save lengths each default to 30 seconds. With Selected Displays, replay pauses if all selected displays disconnect and resumes when a selected display returns.
+
+Studio shows audio waveforms and supports fades, non-destructive cropping, cuts, speed changes from 0.5× to 4×, and fixed or cursor-following zooms. Save a portable `.omsstudio` project to keep editing on another Mac. Redactions follow the source frames through edits. Review ambiguous masks in older projects before export.
+
+</details>
+
+<details>
+<summary><b>Sharing, automation and CleanShot X migration</b></summary>
+
+Print, email, use macOS Share or upload to your own S3-compatible storage (including Cloudflare R2), WebDAV or custom HTTP endpoint. Import ShareX `.sxcu` configurations and manage links in **Settings › Sharing › Recent uploads**. After editing, upload the current version for a matching link.
+
+In Finder, use **Open With** on an image. To annotate, pin or read an image from another app’s Share menu, enable OhMyShot in **System Settings › General › Login Items & Extensions › Sharing**.
+
+Use Shortcuts, Spotlight or [Raycast](Integrations/Raycast), or replace `cleanshot://` with `ohmyshot://` for [supported commands](Docs/automation.md#commands). Fullscreen and timed captures accept display and cursor options. A timer can capture an area after 1–99 seconds. Use `save-replay` to save the available buffer. [More URL commands and examples →](Docs/automation.md)
+
+</details>
+
+### Live Production preview
+
+Combine windows, displays, cameras and images in **Live Production…**. Choose **Cut** or **Dissolve** to send Preview to Program. Only Program goes to a recording, an RTMP or RTMPS stream, or the [virtual camera](Docs/virtual-camera.md).
+
+Official releases since 0.13.1 include the camera extension. Open **Virtual Camera…** in Live Production to install it, then approve it in System Settings. Select audio separately in your meeting app.
+
+Test the encoder locally, then check Program, the audio mix and destination before going live. The menu bar shows stream status. **Streaming Statistics** reports connection and media health. [Setup and remaining hardware checks →](Docs/recording-roadmap.md)
+
+## Privacy and storage
 
 ### Capture History
 
-**Settings › General › Keep captures** defaults to **1 Week**. Choose **Forever** to keep screenshots and recordings
-until you delete them or shorten the retention period. Check disk usage at the bottom of Capture History.
+**Settings › General › Keep captures** defaults to **1 Week**. Choose **Forever** to keep screenshots and recordings until you delete them or shorten the retention period. History shows disk usage at the bottom of the window.
 
-With History and Quick Access off, a failed manual copy can leave you without a screenshot. In that case
-OhMyShot keeps the rendered image in memory and offers **Copy Again** and **Save As…** without taking focus.
-You can return to it from **Unsaved Screenshots…**. The separate **Copy Without History** action skips this recovery.
+> [!WARNING]
+> Before opening OhMyShot 0.12.2 or earlier, quit the app and back up `~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`.
+> Those versions read **Forever** as **1 Week** and may permanently delete older captures on launch.
 
-OhMyShot skips automatic upload for practice screenshots. Your Copy and Save settings still apply.
+<details>
+<summary><b>Recover a failed copy or interrupted recording</b></summary>
 
-Interrupted recordings and recovered clips stay on your Mac for review. If a zoom or pointer-follow
-effect fails, you can retry in Studio or save the original. A GIF made from an older recording stays
-local when OhMyShot can’t verify that the original recording finished as requested. You can still
-choose **Upload** after reviewing the result.
+If a manual copy fails with History and Quick Access off and no other copy exists, OhMyShot keeps the image in memory. Choose **Copy Again** or **Save As…**, or reopen it from **Unsaved Screenshots…**. **Copy Without History** skips this recovery.
 
-Before opening an older version of OhMyShot, quit the app and back up
-`~/Library/Application Support/io.github.fzlzjerry.ohmyshot/`. Versions up to 0.12.2 read **Forever** as **1 Week**
-and can permanently delete older captures on startup.
+Practice captures skip automatic upload. Your copy and save settings still apply. Interrupted recordings and recovered clips stay on your Mac for review. If zoom or pointer tracking fails, retry in Studio or save the original. A GIF made from an older recording stays local when OhMyShot cannot verify how the recording finished. You can still choose **Upload** after review.
+
+</details>
 
 ### Optional usage data
 
-Settings › General › Usage Data is on by default since v0.3.0 and can be turned off there at any time; Reset to Default Settings keeps that choice. See the full [Privacy Notice](https://www.ohmyshot.org/privacy/) for retention details. While it is on, OhMyShot sends `www.ohmyshot.org`
-one report for each UTC day, updated as the day goes on, under a random ID that changes each UTC day. It says:
+Captures, recognized text, file and window names, and clipboard contents never go to MMFoundation. You control when content leaves the Mac through sharing, uploads, streaming or a cloud OCR or translation service you enable with your own API key.
 
-- how many times each feature was used (named as its keyboard shortcut is, `captureArea`), and whether from a shortcut, the
-  menu bar, or automation (the URL API and Shortcuts);
-- what came of it: screenshots, recordings, and text recognitions kept, uploads finished or failed, saves and copies that
-  failed, and captures stopped for want of Screen Recording permission;
-- the app version, macOS version (`26.4`), chip (`M3 Pro`), number of displays, and the app's language;
-- whether Quick Access, copying, saving, and uploading after a capture are on, the screenshot format, and how long captures
-  are kept;
-- how long ago OhMyShot first ran, in spans (its first day, a week, a month, three months, a year), from the age of its
-  Application Support folder;
-- on how many of the 28 days before it something was used, counted on the Mac from the days it has seen while the setting
-  was on.
+Release builds have sent anonymous usage counts by default since v0.3.0. Turn off **Settings › General › Usage Data** to stop reporting and clear the local report and usage dates. Resetting settings preserves your choice. Debug builds do not report usage. [Privacy Notice →](https://www.ohmyshot.org/privacy/)
 
-Reports exclude captures, recognized text, file and window names, clipboard contents, and persistent device identifiers. The website merges
-each report into daily totals, every detail counted on its own, and keeps the daily ID only to merge retries.
-When the app runs, it retries unsent counts from the last seven UTC days and drops older reports. Turning the setting off stops sending
-and clears the local report file, with the days it was used. Debug builds leave the reporting service inactive.
+<details>
+<summary><b>What the daily report contains</b></summary>
+
+OhMyShot updates one report per UTC day at `www.ohmyshot.org`, using a random ID that changes each day. It records the following information.
+
+- counts by feature (such as `captureArea`) and trigger (shortcut, menu bar or automation)
+- screenshots, recordings and text recognitions kept, upload results, failed saves or copies, and captures blocked by missing permission
+- app and macOS versions, chip, display count and app language
+- Quick Access, copy, save and upload preferences, screenshot format and retention period
+- approximate time since first use, based on the age of the Application Support folder
+- number of active days in the previous 28 days, counted locally while reporting was on
+
+The report excludes persistent device identifiers. The website aggregates each field separately and uses the daily ID only to merge retries. While running, OhMyShot retries unsent reports from the last seven UTC days and drops older ones.
+
+</details>
+
+## Power budget
+
+On an M3 Max running macOS 27.3, the isolated Release app used **26–27 MB** with the OCR cache ready and **27 MB** after a cold warmup. The [measurement log](Docs/perf.md) identifies the builds and test conditions.
+
+<details>
+<summary><b>Targets and measurements from the December 2026 builds</b></summary>
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| Idle CPU and wakeups | 0.0% and < 1/s | 0.000–0.025% CPU and zero wakeups over 60 intervals per run |
+| Memory on launch | < 30 MB | 26–27 MB with models cached |
+| Memory after cold OCR preparation | < 60 MB | 27 MB after both workers exited |
+| Shortcut to selection / frozen image | p95 < 50 / 150 ms | Physical shortcut timing pending |
+| On-device OCR | < 300 ms for a typical 1000 × 600 region | p50 297–303 ms, p95 494–541 ms across 34 mixed-size images |
+| 1080p60 scrolling window | < 15% CPU | 8.80% independent, 9.18% tracked, no writer drops |
+| App without model packs | < 30 MB | 29.26–29.44 MB before distribution signing in 0.12.0 |
+
+The [idle tests](Docs/perf.md#ocr-warmup-and-memory) used cached models. The [0.12.0 recording tests](Docs/perf.md#recording-cost) used silent synthetic motion and included shared system services. The OCR images included code, multiple languages and a long page. Run `Scripts/power-sample.sh` and `Scripts/latency.sh` to check your Mac.
+
+</details>
+
+## Build and run
+
+<p>
+  <img src="https://img.shields.io/badge/Swift_6-SwiftUI_%2B_AppKit-F05138?style=flat&amp;logo=swift&amp;logoColor=white" alt="Swift 6, SwiftUI and AppKit">
+</p>
+
+### Requirements
+
+The installer `OhMyShot-<version>.dmg` is signed with Developer ID and notarized by Apple. It requires Apple silicon and macOS 15 or later. Liquid Glass, HDR dual capture and Vision document table recognition require macOS 26+.
+
+Use Xcode 27 or later with the macOS 27 SDK. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) and the Metal Toolchain for the VLM pack’s MLX kernels.
+
+```sh
+brew install xcodegen
+xcodebuild -downloadComponent MetalToolchain
+
+git clone https://github.com/MMFoundation/OhMyShot.git
+cd OhMyShot
+Scripts/bootstrap.sh
+Scripts/run.sh
+Scripts/test.sh
+```
+
+Bootstrap prepares the pinned MLX sources and generates `OhMyShot.xcodeproj`. Open it in Xcode or use `Scripts/run.sh` to launch **OhMyShot Dev**. The test script runs OhMyShotKit, OhMyShotLive and OhMyShotVLM.
+
+<details>
+<summary><b>Debug builds and experimental Intel support</b></summary>
+
+`Scripts/build.sh` and `Scripts/run.sh` regenerate the project when `project.yml` changes. Debug builds use a separate bundle ID, the `ohmyshot-dev://` scheme and <kbd>⌃⌥⌘</kbd> plus a digit, so they can run alongside a release.
+
+For the [experimental Intel build](Docs/intel.md), run `Scripts/build-intel.sh Release`. It targets macOS 15+ without MLX or automatic updates. Under Rosetta, the fallback OCR read English correctly but misread a Chinese sample. Physical Intel hardware remains unverified.
+
+</details>
+
+### Signing and Screen Recording permission
+
+macOS ties Screen Recording permission to the app’s signature. To keep permission across rebuilds, copy `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig` and set your Apple Development team. A free personal team works.
+
+Relaunch after granting permission. To clear the Debug build’s permissions, run `Scripts/reset-tcc.sh`.
+
+### Updates
+
+Release builds use [Sparkle](https://sparkle-project.org) to check about every six hours. Turn automatic checks on or off in **Settings › General › Updates**. Downloads and installation require confirmation. Debug builds skip updates.
+
+The EdDSA-signed GitHub appcast passes unchanged through `www.ohmyshot.org`, with a direct GitHub fallback on transport failure. [Building, signing and notarizing releases →](Docs/release.md)
 
 ## Documentation
 
-| Document | What it covers |
+| Topic | Guides |
 | --- | --- |
-| [Docs/keyboard.md](Docs/keyboard.md) | Every key, from the capture overlay to the editor, pins, and History |
-| [Docs/automation.md](Docs/automation.md) | URL commands, Shortcuts, Spotlight, and the Raycast extension |
-| [Docs/ocr.md](Docs/ocr.md) | How text recognition is layered, and its benchmark |
-| [Docs/capture-picker.md](Docs/capture-picker.md) | The magnifier at the pointer while you choose an area |
-| [Docs/recording-roadmap.md](Docs/recording-roadmap.md) | Live Production setup, verification and remaining work |
-| [Docs/measurement-snapping.md](Docs/measurement-snapping.md) | The pixel ruler's edge snapping |
-| [Docs/localization.md](Docs/localization.md) | Adding or improving a translation |
-| [Docs/perf.md](Docs/perf.md) | Every performance and power measurement |
-| [Docs/release.md](Docs/release.md) | Building, signing, and notarizing a release |
-| [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) | What OhMyShot is for, and how it should look and feel |
+| Capture | [Keyboard reference](Docs/keyboard.md) · [Magnifier](Docs/capture-picker.md) · [Pixel ruler](Docs/measurement-snapping.md) |
+| Text and automation | [OCR and translation](Docs/ocr.md) · [URL commands, Shortcuts, Spotlight and Raycast](Docs/automation.md) |
+| Video | [Studio controls](Docs/keyboard.md#studio) · [Live Production](Docs/recording-roadmap.md) · [Virtual camera](Docs/virtual-camera.md) |
+| Development | [Build and run](#build-and-run) · [Performance log](Docs/perf.md) · [Release process](Docs/release.md) · [Localization](Docs/localization.md) |
+| Design | [Product goals](PRODUCT.md) · [Interface guidelines](DESIGN.md) |
 
 ## Contributing
 
-Contributions are welcome, whether code, translations, bug reports, or measurements from a Mac other than ours.
+<p>
+  <a href="https://github.com/MMFoundation/OhMyShot/pulls"><img src="https://img.shields.io/badge/PRs-welcome-10736D?style=flat" alt="Pull requests welcome"></a>
+  <a href="https://mmfoundation.dev/discord"><img src="https://img.shields.io/badge/Discord-join_us-5865F2?style=flat&amp;logo=discord&amp;logoColor=white" alt="Join MMFoundation’s Discord"></a>
+</p>
 
-- **Report a bug or ask for a feature** in [Issues](https://github.com/MMFoundation/OhMyShot/issues). Include
-  your macOS version, your displays, and the steps that lead to the problem. For security vulnerabilities, please
-  follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
-- **Ask a question or talk with us** on MMFoundation's [Discord](https://mmfoundation.dev/discord).
-- **Translate.** You don't need Xcode: [Docs/localization.md](Docs/localization.md) explains how.
-- **Send a pull request.** Run `Scripts/test.sh` before you push, and write commit messages as
-  [Conventional Commits](https://www.conventionalcommits.org) (`feat(ocr): …`, `fix(studio): …`). Changes that
-  could affect idle cost or latency should come with numbers from `Scripts/power-sample.sh` or `Scripts/latency.sh`.
-  Read [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) before larger changes.
+- [Report a bug or request a feature](https://github.com/MMFoundation/OhMyShot/issues) in English or Chinese. Include your macOS version, display setup and steps to reproduce. Please [report security issues privately](SECURITY.md).
+- [Improve a translation](Docs/localization.md) without Xcode. The app supports English, Simplified and Traditional Chinese, Japanese, Spanish and French.
+- **Send a pull request.** Read [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) before larger changes. Use [Conventional Commits](https://www.conventionalcommits.org) and run `Scripts/test.sh` before pushing. Include power or latency measurements for changes that affect either.
 
 ### Contributors
 
@@ -362,10 +277,7 @@ Contributions are welcome, whether code, translations, bug reports, or measureme
 
 ## Sponsors
 
-OhMyShot is a project of [MMFoundation](https://mmfoundation.dev/), which takes sponsorship on
-[Open Collective](https://opencollective.com/mmfoundation), where every contribution and every expense is
-public. Sponsors appear here: a company with its logo and a link, a person with their avatar. Sponsoring
-unlocks nothing; OhMyShot is free and complete for everyone.
+Support [MMFoundation](https://mmfoundation.dev/) on [Open Collective](https://opencollective.com/mmfoundation). Contributions and expenses are public. We feature company logos and individual sponsors below. OhMyShot stays free for everyone.
 
 <!-- MMFoundation's sponsors, drawn by Open Collective and kept current there (its images are
      cached for up to a day): each company's logo links to its website, and people's avatars to the
@@ -402,11 +314,9 @@ OhMyShot is built with [Sparkle](https://sparkle-project.org),
 OhMyShot is free software, licensed under the [GNU General Public License v3.0](LICENSE).
 Copyright © 2026 OhMyShot contributors.
 
-## Friend Link
+---
 
-- [linux.do](https://linux.do) —— Where possible begins
-
-<br>
+<a id="friend-link"></a>
 
 <p align="center">
   <picture>
@@ -415,5 +325,6 @@ Copyright © 2026 OhMyShot contributors.
   </picture>
   <br>
   <sub>OhMyShot is a project of <a href="https://mmfoundation.dev/">MMFoundation</a>&ensp;·&ensp;<a href="#top">Back to top ↑</a></sub>
+  <br>
+  <sub>Friend link &ensp; <a href="https://linux.do">linux.do</a> · Where possible begins</sub>
 </p>
-
