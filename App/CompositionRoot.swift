@@ -30,7 +30,6 @@ final class CompositionRoot {
     lazy var capturer = ScreenCapturer(content: shareableContent)
     lazy var overlay = OverlayController(topology: displays, capturer: capturer)
     var activeOverlayShortcut: OverlayShortcutTrigger?
-    var activeOverlayShortcutPressed: ContinuousClock.Instant?
     /// Saves, copies, and hands over captures in the format Settings choose.
     lazy var files = ScreenshotFiles(settings: settings, history: history, captureProfile: { [weak self] in self?.outputProfile(for: $0) })
     /// Says by the pointer why a copy could not be saved, where no card can say it.
@@ -304,7 +303,7 @@ final class CompositionRoot {
     lazy var scrolling = ScrollingCaptureCoordinator(
         displays: displays, capturer: capturer, overlay: overlay, permissions: permissions, captures: captures
     )
-    /// Hide Desktop Icons: nothing exists unless the icons are hidden.
+    /// Hide Desktop Icons: prepare covers only while hiding icons or when capture requests a warm cache.
     lazy var desktopIcons: DesktopCover = {
         let cover = DesktopCover(topology: displays, capturer: capturer)
         cover.onChange = { [weak self] in
@@ -467,7 +466,6 @@ final class CompositionRoot {
             overlay.prepare()
             shareableContent.refresh()
         }
-        desktopIcons.staysReady = settings.hidesDesktopIconsWhileCapturing
         // Replay also restores its paused state when access is unavailable.
         replay?.startIfPersisted()
     }
@@ -622,9 +620,11 @@ final class CompositionRoot {
     }
 
     private func observeDesktopCoverSettings(_ settings: SettingsStore) {
-        observations.append(Task { [weak self] in
-            for await hides in observeValues({ settings.hidesDesktopIconsWhileCapturing }) {
-                self?.desktopIcons.staysReady = hides
+        observations.append(Task { [weak self, permissions] in
+            for await ready in observeValues({
+                settings.hidesDesktopIconsWhileCapturing && permissions.status(of: .screenRecording) == .granted
+            }) {
+                self?.desktopIcons.staysReady = ready
             }
         })
     }
@@ -1042,7 +1042,7 @@ final class CompositionRoot {
     private func observeDisplayChanges() {
         displays.onChange = { [weak self] layout in
             guard let self else { return }
-            shareableContent.refresh()
+            if permissions.status(of: .screenRecording) == .granted { shareableContent.refresh() }
             liveTranslationStorage?.displaysChanged(to: layout)
             captures.displaysChanged(to: layout)
             overlay.prepare()
