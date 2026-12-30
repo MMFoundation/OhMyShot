@@ -12,6 +12,9 @@ SUITES = (
     'ActiveResourcesTests', 'DisplayLayoutTests', 'CardCloseScheduleTests', 'RememberedAreaTests',
     'CaptureRevisionTests', 'ReplayDisplaySelectionTests', 'AutomationURLParserTests',
     'AutomationRegionTests', 'HotkeyLatencyTests', 'HistoryImageBatchTests',
+    'CaptionSettingsTests', 'CaptureLoupeSizeSettingTests',
+    # This suite works with synthetic samples and timestamps. No speech service or encoder.
+    'OMSRecordingTests.CaptionPausesTests',
 )
 
 
