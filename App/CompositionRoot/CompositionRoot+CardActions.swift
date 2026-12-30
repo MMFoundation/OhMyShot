@@ -489,6 +489,13 @@ extension CompositionRoot {
         return sharing
     }
 
+    /// Shows the copy that was saved, where there is one, rather than Capture History's own file.
+    private func showInFinder(_ entry: HistoryItem) {
+        guard mayDeliver(entry) else { return }
+        let saved = history.item(id: entry.id)?.currentSavedURL(in: settings.exportDirectory)
+        NSWorkspace.shared.activateFileViewerSelecting([saved ?? history.fileURL(for: entry)])
+    }
+
     func makeHistoryWindow() -> HistoryWindowController {
         func removeEntry(immediately: Bool) -> (HistoryItem) throws -> Void {
             { [weak self] entry in
@@ -536,10 +543,7 @@ extension CompositionRoot {
                 annotate(entry, displayID: quickAccess.item(entry.id)?.displayID)
             },
             reveal: { [weak self] entry in
-                guard let self, mayDeliver(entry) else { return }
-                // The copy that was saved, where there is one, rather than Capture History's own file.
-                let saved = history.item(id: entry.id)?.currentSavedURL(in: settings.exportDirectory)
-                NSWorkspace.shared.activateFileViewerSelecting([saved ?? history.fileURL(for: entry)])
+                self?.showInFinder(entry)
             },
             recognizeText: { [weak self] entry in
                 guard let self else { return }

@@ -364,7 +364,7 @@ struct HistoryCard: View {
                     tint: justCopied ? .green : nil
                 ) { model.copy([item]) }
                 iconButton("square.and.arrow.down", Text("Save", bundle: .module)) { model.actions.save(item) }
-                iconButton("folder", Text("Show Original in Finder", bundle: .module)) { model.actions.reveal(item) }
+                iconButton("folder", Text("Show in Finder", bundle: .module)) { model.actions.reveal(item) }
                 iconButton(removal.deletion.symbol, Text(verbatim: removal.deletion.action)) { model.requestTrash(removal) }
             }
         }
@@ -492,7 +492,7 @@ struct HistoryCard: View {
             }
         }
         if !multiple {
-            Button { model.actions.reveal(item) } label: { menuRow(Text("Show Original in Finder", bundle: .module), "folder") }
+            Button { model.actions.reveal(item) } label: { menuRow(Text("Show in Finder", bundle: .module), "folder") }
         }
         Divider()
         Button { share(atPointer: true) } label: {

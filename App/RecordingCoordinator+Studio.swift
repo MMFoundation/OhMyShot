@@ -128,7 +128,7 @@ extension RecordingCoordinator {
 
     /// Saves a copy of a recording from its window or Studio, which beep when it is not saved; why is said by the pointer.
     private func saveCopy(of url: URL) -> URL? {
-        let saved = files.saveRecording(fileAt: url)
+        let saved = files.saveRecording(fileAt: url, of: history.item(forFileAt: url))
         if let failure = saved.failure { saveFailed?(failure, nil) }
         return saved.url
     }
