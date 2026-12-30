@@ -4305,7 +4305,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun"
+            "value" : "Aucune"
           }
         },
         "ja" : {
@@ -7235,7 +7235,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Épais"
+            "value" : "Épaisse"
           }
         },
         "ja" : {
@@ -7269,7 +7269,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fin"
+            "value" : "Fine"
           }
         },
         "ja" : {

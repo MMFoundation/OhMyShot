@@ -340,6 +340,19 @@ struct OverlayLoupeTests {
         }
     }
 
+    /// On a live screen the square lens gives way to the system's crosshair, even once a picture of the screen is in.
+    @Test(arguments: [OverlayController.Purpose.record, .scroll])
+    func noSquareLensOnTheLiveScreen(purpose: OverlayController.Purpose) throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        view.reset(
+            pointer: fixture.global, mode: .area, windows: [], showsToolbar: false, purpose: purpose, captureLoupeStyle: .square
+        )
+        view.show(fixture.frame, frozen: false)
+        #expect(view.debugPointerLayers.loupe == nil && view.debugPointerLayers.colorReading == nil)
+    }
+
     /// Z brings the square lens whatever the magnifier is, the dimming in it meeting the selection's edge in its middle.
     @Test(arguments: [CaptureLoupeStyle.off, .square, .magnified, .actualSize])
     func holdingZMagnifiesTheSelectionsEdge(style: CaptureLoupeStyle) throws {

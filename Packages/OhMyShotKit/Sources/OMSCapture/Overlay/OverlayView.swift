@@ -1405,9 +1405,10 @@ final class OverlayView: NSView {
         if let magnifierKey, !event.modifierFlags.contains(.command), !CGEventSource.keyState(.combinedSessionState, key: magnifierKey) {
             releaseMagnifier()
         }
-        guard !isAnnotating, !isKeyboardFraming else { return }
-        delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
+        guard !isAnnotating else { return }
         delegate?.overlayView(self, didSeeCommandHeld: event.modifierFlags.contains(.command))
+        guard !isKeyboardFraming else { return }
+        delegate?.overlayView(self, didSeeShiftHeld: event.modifierFlags.contains(.shift))
         delegate?.overlayView(self, didChangeModifiers: event.modifierFlags)
     }
 
@@ -1855,7 +1856,7 @@ final class OverlayView: NSView {
 
     private func updateSelectionLoupe(at point: CGPoint) {
         // Once an area is begun, the lens and its reading go; the crosshair, drawn above, marks the pointer.
-        if usesCenteredPicker && hasStartedAreaSelection || captureLoupeStyle == .off && purpose != .color {
+        if usesCenteredPicker && hasStartedAreaSelection || !magnifierHeld && purpose.showsSystemCrosshair(with: captureLoupeStyle) {
             for layer in [loupeShadow, loupe, loupeRim, loupePill.layer] { layer.isHidden = true }
             return
         }

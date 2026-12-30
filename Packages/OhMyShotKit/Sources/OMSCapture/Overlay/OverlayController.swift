@@ -3825,7 +3825,12 @@ extension OverlayController: OverlayViewDelegate {
 
     func overlayView(_ view: OverlayView, didHoldMagnifier held: Bool) {
         guard held != view.magnifierHeld else { return }
-        for entry in entries.values { entry.view.holdMagnifier(held) }
+        // Every display knows the key: its release comes to the one the pointer is on by then.
+        let key = view.magnifierKey
+        for entry in entries.values {
+            entry.view.magnifierKey = key
+            entry.view.holdMagnifier(held)
+        }
         guard refreshCrosshairCursor() else { return }
         if let drag {
             overlayView(view, didChangeModifiers: drag.modifiers)
