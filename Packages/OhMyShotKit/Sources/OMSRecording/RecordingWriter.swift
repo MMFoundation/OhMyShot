@@ -110,6 +110,8 @@ public actor RecordingWriter {
     private var heldFrame: CMSampleBuffer?
     /// Where each audio track's last buffer ends in the movie, so none overlaps the one before it.
     private var audioEnds: [Track: CMTime] = [:]
+    private var captionFeed: (track: Track, audio: AsyncStream<CaptionAudio>.Continuation)?
+
     /// Where the last sound written ends, for a movie of sound alone, whose length it is.
     private var soundEnd: CMTime?
     private var statistics = Statistics()
@@ -273,6 +275,24 @@ public actor RecordingWriter {
         write(sample, at: output, retiming: !pauses.isEmpty && time != output)
     }
 
+    /// Attach before the stream starts. Keep only a short backlog when the speech engine is busy.
+    func captionAudio(for track: Track) -> AsyncStream<CaptionAudio> {
+        finishCaptions()
+        let (samples, audio) = AsyncStream<CaptionAudio>.makeStream(bufferingPolicy: .bufferingNewest(150))
+        if !isFinished, input(for: track) != nil { captionFeed = (track, audio) } else { audio.finish() }
+        return samples
+    }
+
+    func finishCaptions() {
+        captionFeed?.audio.finish()
+        captionFeed = nil
+    }
+
+    private func sendCaptionAudio(_ sample: CMSampleBuffer, track: Track, at time: CMTime) {
+        guard let feed = captionFeed, feed.track == track, let packet = CaptionAudio(sample, time: time) else { return }
+        if case .terminated = feed.audio.yield(packet) { captionFeed = nil }
+    }
+
     /// Appends audio to its track. Only whole buffers between pauses are kept, so the track never overlaps
     /// itself once a pause is cut out. A buffer spanning Stop keeps only its complete pre-stop PCM frames.
     /// Audio before the first video frame is left out. Sound alone starts the movie with its first buffer.
@@ -316,6 +336,8 @@ public actor RecordingWriter {
             return
         }
         if input.append(prepared) {
+            // This is the post-mute, post-pause, stop-trimmed sample. Never hand raw microphone input to speech.
+            if captionFeed != nil { sendCaptionAudio(prepared, track: track, at: output - start) }
             audioEnds[track] = output + duration
             if video == nil {
                 let end = max(soundEnd ?? output, output + duration)
@@ -371,6 +393,7 @@ public actor RecordingWriter {
     @discardableResult
     public func finish(at time: CMTime) async throws -> Statistics {
         guard !isFinished else { return statistics }
+        finishCaptions()
         guard let video, let format else { return try await finishSound(at: time) }
         isFinished = true
         defer { encoder?.invalidate() }
@@ -452,6 +475,7 @@ public actor RecordingWriter {
 
     /// Abandons the movie and removes its file.
     public func cancel() {
+        finishCaptions()
         guard !isFinished else { return }
         statistics.duration = writtenDuration
         encoder?.invalidate()

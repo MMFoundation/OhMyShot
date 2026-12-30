@@ -594,6 +594,11 @@ public final class SettingsStore {
         didSet { defaults.set(recordingTimerOpensMenu, forKey: Key.recordingTimerOpensMenu) }
     }
 
+    /// Live speech and translation are opt-in and use audio already selected for the recording.
+    public var recordingCaptions: RecordingCaptionSettings {
+        didSet { defaults.set(try? JSONEncoder().encode(recordingCaptions), forKey: Key.recordingCaptions) }
+    }
+
     /// Whether recordings show the keys pressed. Toggled on the recording bar.
     public var recordingShowsKeystrokes: Bool {
         didSet { defaults.set(recordingShowsKeystrokes, forKey: Key.recordingShowsKeystrokes) }
@@ -1212,6 +1217,8 @@ public final class SettingsStore {
         recordingIsolatesVoice = defaults.bool(forKey: Key.recordingIsolatesVoice)
         recordingShowsControls = defaults.bool(forKey: Key.recordingShowsControls)
         recordingTimerOpensMenu = defaults.bool(forKey: Key.recordingTimerOpensMenu)
+        recordingCaptions = defaults.data(forKey: Key.recordingCaptions)
+            .flatMap { try? JSONDecoder().decode(RecordingCaptionSettings.self, from: $0) } ?? RecordingCaptionSettings()
         recordingCamera = defaults.bool(forKey: Key.recordingCamera)
         recordingCameraID = defaults.string(forKey: Key.recordingCameraID) ?? Default.recordingCameraID
         recordingCameraStyle = CameraStyle(
@@ -1435,6 +1442,7 @@ public final class SettingsStore {
         recordingIsolatesVoice = fresh.recordingIsolatesVoice
         recordingShowsControls = fresh.recordingShowsControls
         recordingTimerOpensMenu = fresh.recordingTimerOpensMenu
+        recordingCaptions = fresh.recordingCaptions
         recordingShowsKeystrokes = fresh.recordingShowsKeystrokes
         recordingKeystrokeMode = fresh.recordingKeystrokeMode
         recordingKeepsKeysForStudio = fresh.recordingKeepsKeysForStudio
@@ -1637,6 +1645,7 @@ public final class SettingsStore {
         case recordingIsolatesVoice
         case recordingShowsControls
         case recordingTimerOpensMenu
+        case recordingCaptions
         case recordingCamera
         case recordingCameraID
         case recordingCameraShape

@@ -279,6 +279,26 @@ By default a click stops the recording or opens the controls while paused. In Se
 While recording, turn on **Click the timer to open the OhMyShot menu** to use a single click for the launcher.
 Stop Recording remains in the controls and the launcher.
 
+### Live captions
+
+1. In **Settings › Recording & Replay › Live Captions**, turn on **Caption recorded audio** and open
+   **Caption Settings…**. Choose the spoken language and, optionally, a language to translate to. Use the
+   download buttons there if a speech or translation language is missing. Macs using the earlier speech
+   recognizer may ask you to allow Speech Recognition. Only on-device recognition is used.
+2. Choose a font, size, position, background and opacity. **Preview on Screen** shows a sample you can drag
+   and resize without recording. You can also move and resize the captions during a recording.
+3. Choose a matching audio source on the recording bar. **Automatic** uses the microphone when enabled,
+   otherwise computer audio. Selecting a source for captions never turns it on for recording. Muting the
+   microphone silences its input to speech recognition. Pauses are removed from caption times.
+4. **Include captions in the video** draws the finished words into the movie after Stop. Leave it off to
+   see captions only on your Mac. **Offer to save an SRT file after recording** lets you choose where to save
+   a separate subtitle file, including for audio-only recordings. Both options start off.
+
+Availability depends on the languages installed on the Mac. For example, choose Japanese as the spoken
+language and English as the translation target, or reverse the two to translate English into Japanese.
+When translation is unavailable, captions fall back to the spoken language. Changes in Settings apply to the
+next take. GIFs have no audio. A recovered draft does not restore an unfinished live transcript.
+
 ### Continue a recording
 
 Right-click an MP4 or MOV thumbnail in Quick Access and choose **Continue Recording…**. Choose the next area,

@@ -128,6 +128,16 @@ public final class ScreenRecorder {
 
     isolated deinit { stopWindowTracking() }
 
+    /// Observe one of the tracks already selected by the recording. No extra device or capture stream.
+    public func captionAudio(for track: RecordingWriter.Track) async -> AsyncStream<CaptionAudio> {
+        await writer.captionAudio(for: track)
+    }
+
+    /// Drop the tap immediately if speech becomes unavailable while recording continues.
+    public func stopCaptionAudio() async {
+        await writer.finishCaptions()
+    }
+
     /// Returns and clears any writer failure that arrived while `start()` was awaiting capture startup.
     public func takePendingWriterFailure() -> RecordingWriter.Failure? {
         defer { pendingWriterFailure = nil }

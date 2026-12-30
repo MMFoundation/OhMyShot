@@ -234,6 +234,15 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Audio", bundle: .module), terms: [
                     String(localized: "Voice Isolation", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_AUDIO", defaultValue: "microphone, mic, system audio, sound, voice", bundle: .module)),
+                SettingsSearchRow(String(localized: "Live Captions", bundle: .module), terms: [
+                    String(localized: "Caption recorded audio", bundle: .module),
+                    String(localized: "Caption Settings…", bundle: .module),
+                    String(localized: "Spoken language", bundle: .module),
+                    String(localized: "Translate to", bundle: .module),
+                    String(localized: "Font size", bundle: .module),
+                    String(localized: "Background opacity", bundle: .module),
+                    String(localized: "Include captions in the video", bundle: .module),
+                ], keywords: String(localized: "SEARCH_KEYWORDS_CAPTIONS", defaultValue: "SRT, subtitles, speech", bundle: .module)),
                 SettingsSearchRow(String(localized: "Clicks", bundle: .module), terms: [
                     String(localized: "Accent rings", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_CLICKS", defaultValue: "mouse clicks, click highlight, cursor", bundle: .module)),

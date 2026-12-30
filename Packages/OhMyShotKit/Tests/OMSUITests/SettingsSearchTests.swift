@@ -22,6 +22,8 @@ struct SettingsSearchTests {
 
     @Test func aSearchLandsOnTheRowThatHasWhatItFound() {
         #expect(SettingsTab.tools.row(matching: "shadow") == "Pins")
+        #expect(SettingsTab.recording.row(matching: "subtitles") == "Live Captions")
+        #expect(SettingsTab.recording.row(matching: "spoken language") == "Live Captions")
         #expect(SettingsTab.text.row(matching: "wrap") == "Recognized Text")
         #expect(SettingsTab.text.row(matching: "API key") == "Cloud reading")
         #expect(SettingsTab.capture.row(matching: "shadow") == "Windows")

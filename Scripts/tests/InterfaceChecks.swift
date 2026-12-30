@@ -42,6 +42,7 @@ enum InterfaceChecks {
         HotkeyCenter(profile: .release).installDefaultShortcutsIfNeeded()
         try await checkLauncher(root)
         try await checkSettings(root)
+        try await checkCaptionControls()
         try await checkCardButtons()
         try await checkPractice(root.permissions)
         try await checkReleaseNotes()
@@ -158,6 +159,48 @@ enum InterfaceChecks {
             }
         }
     }
+
+    private static func checkCaptionControls() async throws {
+        let preferences = SettingsStore()
+        preferences.recordingCaptions.enabled = true
+        preferences.recordingCaptions.language = "en_US"
+        preferences.recordingCaptions.translation = "zh-Hans"
+        let binding = Binding(get: { preferences.recordingCaptions }, set: { preferences.recordingCaptions = $0 })
+        let host = NSHostingView(rootView: RecordingCaptionOptionsView(options: binding))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 544, height: 676),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = host
+        window.center()
+        window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let report = try await inspect(window, "caption-settings")
+        precondition(report.controls > 8)
+        let region = NSScreen.screens.first?.visibleFrame ?? frameForCaptions
+        let captions = RecordingCaptionsPanel(style: preferences.recordingCaptions, region: region)
+        defer { captions.close() }
+        let panel = captions.previewWindow
+        panel.level = window.level
+        panel.appearance = appearance
+        var moved: CGRect?
+        captions.onPlacement = { moved = $0 }
+        captions.show("The next train leaves at 7:30.")
+        precondition(panel.styleMask.contains(.resizable) && panel.isMovableByWindowBackground)
+        precondition(!WindowCatalog.standardWindowIDs().contains(CGWindowID(panel.windowNumber)))
+        panel.setFrame(CGRect(x: region.midX - 240, y: region.midY - 50, width: 480, height: 100), display: true)
+        try await settle(panel)
+        precondition(moved != nil && panel.isVisible && !panel.isKeyWindow)
+        if let directory, let view = panel.contentView {
+            let name = "caption-preview-\(language)-\(dark ? "dark" : "light").png"
+            try export(view, in: panel, rect: view.bounds, to: directory.appendingPathComponent(name))
+        }
+        captions.hide()
+        precondition(!panel.isVisible)
+    }
+
+    private static let frameForCaptions = CGRect(x: 0, y: 0, width: 1280, height: 720)
 
     private static func checkCardButtons() async throws {
         let settings = SettingsStore()

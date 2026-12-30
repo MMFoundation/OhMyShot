@@ -149,6 +149,8 @@ struct RecordingSettingsView: View {
                 }
             }
 
+            RecordingCaptionOptionsRow(options: $settings.recordingCaptions)
+
             SettingsHeading(title: SettingsSections.pointer)
 
             SettingsRow(String(localized: "Clicks", bundle: .module), help: [

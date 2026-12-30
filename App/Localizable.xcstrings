@@ -1918,6 +1918,40 @@
         }
       }
     },
+    "Captions may be incomplete. The video won’t upload automatically." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los subtítulos pueden estar incompletos. El vídeo no se subirá automáticamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sous-titres sont peut-être incomplets. La vidéo ne sera pas téléversée automatiquement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕が不完全な可能性があります。動画は自動アップロードされません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕可能不完整，视频不会自动上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕可能不完整，影片不會自動上傳。"
+          }
+        }
+      }
+    },
     "Capture Area" : {
       "localizations" : {
         "es" : {
@@ -5235,6 +5269,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法在這部 Mac 上儲存佈局。"
+          }
+        }
+      }
+    },
+    "Couldn’t save the subtitles." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron guardar los subtítulos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’enregistrer les sous-titres."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕を保存できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存字幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法儲存字幕。"
           }
         }
       }
@@ -10097,6 +10165,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已停止即時翻譯。"
+          }
+        }
+      }
+    },
+    "Live captions are unavailable. Check the spoken language in Caption Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los subtítulos no están disponibles. Comprueba el idioma hablado en Ajustes de subtítulos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sous-titres en direct sont indisponibles. Vérifiez la langue parlée dans les réglages des sous-titres."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブ字幕を利用できません。字幕設定で話す言語を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实时字幕暂不可用，请在字幕设置中检查语音语言。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即時字幕暫時無法使用，請在字幕設定中檢查語音語言。"
           }
         }
       }
@@ -16970,6 +17072,40 @@
         }
       }
     },
+    "Save Subtitles" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar subtítulos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrer les sous-titres"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕を保存"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存字幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存字幕"
+          }
+        }
+      }
+    },
     "Save a Copy as Project…" : {
       "localizations" : {
         "es" : {
@@ -17871,6 +18007,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全選"
+          }
+        }
+      }
+    },
+    "Select an audio source on the recording bar to use live captions." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para usar subtítulos en directo, selecciona una fuente de audio en la barra de grabación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionnez une source audio dans la barre d’enregistrement pour utiliser les sous-titres en direct."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブ字幕を使うには録画バーで音源を選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用实时字幕，请在录制栏中选择音源。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用即時字幕，請在錄製列中選擇音訊來源。"
           }
         }
       }
@@ -22545,6 +22715,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已拷貝翻譯"
+          }
+        }
+      }
+    },
+    "Translation unavailable. Showing captions in the spoken language." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducción no disponible. Los subtítulos se muestran en el idioma hablado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduction indisponible. Les sous-titres s’affichent dans la langue parlée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻訳を利用できないため、元の言語で字幕を表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻译暂不可用，字幕将显示原文。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻譯暫時無法使用，字幕將顯示原文。"
           }
         }
       }

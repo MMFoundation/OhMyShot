@@ -100,6 +100,8 @@
 	<string>OhMyShot connects to servers on your local network when you explicitly share or stream to them.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>OhMyShot uses your microphone for recording and streaming when you turn it on.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>OhMyShot uses on-device speech recognition to caption the audio you choose to record.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>OhMyShot uses your camera in recordings and live scenes when you select it.</string>
 	<key>NSHumanReadableCopyright</key>

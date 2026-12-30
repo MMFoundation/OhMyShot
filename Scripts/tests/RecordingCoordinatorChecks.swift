@@ -3,6 +3,8 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import ScreenCaptureKit
+@testable import OMSUI
 import OMSCapture
 import OMSCore
 import OMSStudio
@@ -10,7 +12,8 @@ import OMSStudioUI
 @testable import OMSRecording
 @testable import OhMyShot
 
-/// Scripts/test-capture-delivery.sh --recording. No screen, microphone, key tap or public pasteboard.
+/// Scripts/test-capture-delivery.sh --recording. No microphone, key tap or public pasteboard.
+/// OMS_TEST_OWN_WINDOW optionally samples two colors in a pair of generated test windows.
 @main @MainActor
 enum RecordingCoordinatorChecks {
     private static let frame = CGRect(x: 0, y: 0, width: 320, height: 180)
@@ -226,6 +229,153 @@ enum RecordingCoordinatorChecks {
         try await checkVoiceAndInterruptedDelivery(makeRecorder(), board: board)
         try await checkUploadOnlyDelivery(makeRecorder(), root: root, board: board)
         try await checkMovieContinuation(makeRecorder(), root: root, board: board)
+        try await checkCaptions(makeRecorder(), board: board)
+        if ProcessInfo.processInfo.environment["OMS_TEST_OWN_WINDOW"] == "1" { try await checkCaptionFilter() }
+    }
+
+    /// Compare a recording filter made before the panel appears with one that deliberately
+    /// includes it. Only the center of the solid-color backdrop is read, entirely in memory.
+    private static func checkCaptionFilter() async throws {
+        guard CGPreflightScreenCaptureAccess(), let screen = DisplayTopology.currentLayout().primary else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let rect = CGRect(x: screen.frame.minX + 60, y: screen.frame.minY + 160, width: 360, height: 148)
+        let background = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        background.isReleasedWhenClosed = false
+        background.backgroundColor = .red
+        background.level = .floating
+        background.ignoresMouseEvents = true
+        background.orderFrontRegardless()
+        defer { background.close() }
+        let capturer = ScreenCapturer(content: ShareableContentCache())
+        capturer.includedWindowIDs = { WindowCatalog.standardWindowIDs() }
+        let crop = CGRect(x: rect.minX + 35, y: rect.midY - 10, width: 20, height: 20)
+        let original = try await capturer.recordingSource(for: .area(crop), on: screen)
+        var style = RecordingCaptionSettings()
+        style.background = .light
+        style.backgroundOpacity = 1
+        style.place(rect, in: rect)
+        let captions = RecordingCaptionsPanel(style: style, region: rect)
+        defer { captions.close() }
+        captions.previewWindow.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        captions.previewWindow.ignoresMouseEvents = true
+        captions.show("Fixture")
+        try await Task.sleep(for: .milliseconds(200))
+        let id = CGWindowID(captions.previewWindow.windowNumber)
+        precondition(!WindowCatalog.standardWindowIDs().contains(id))
+        let included = try await capturer.recordingSource(for: .area(crop), on: screen, including: [id])
+        func read(_ source: ScreenCapturer.RecordingSource) async throws -> ScreenColor {
+            let configuration = SCStreamConfiguration()
+            configuration.showsCursor = false
+            configuration.sourceRect = source.sourceRect!
+            configuration.width = source.pixelWidth
+            configuration.height = source.pixelHeight
+            let image = try await SCScreenshotManager.captureImage(contentFilter: source.filter, configuration: configuration)
+            let frame = CapturedFrame(image: image, hdrImage: nil, displayID: screen.id, frame: crop)
+            guard let color = frame.color(atPixel: image.width / 2, image.height / 2) else { throw CocoaError(.fileReadUnknown) }
+            return color
+        }
+        let clean = try await read(original)
+        let shown = try await read(included)
+        precondition(clean.red > 0.8 && clean.green < 0.2 && clean.blue < 0.2)
+        precondition(shown.red > 0.8 && shown.green > 0.8 && shown.blue > 0.8)
+        print("The caption panel was visible over the fixture and excluded by the live recording filter.")
+    }
+
+    private static func checkCaptions(_ recorder: RecordingCoordinator, board: NSPasteboard) async throws {
+        var options = RecordingCaptionSettings()
+        options.enabled = true
+        options.includesInVideo = true
+        options.offersSubtitles = true
+        options.language = "en-US"
+        options.background = .light
+        options.backgroundOpacity = 1
+        options.box = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.35)
+        let session = RecordingCaptionSession(options: options, panel: nil) { _ in preconditionFailure("Unexpected warning") }
+        await session.receive(.init(text: "Preliminary", start: 0.02, end: 0.1, isFinal: false))
+        precondition(session.displayedText == "Preliminary")
+        session.pause(true)
+        precondition(session.displayedText.isEmpty)
+        await session.receive(.init(text: "First line", start: 0.02, end: 0.18, isFinal: true))
+        precondition(session.displayedText.isEmpty)
+        session.pause(false)
+        session.stopPreview()
+        await session.receive(.init(text: "Last line", start: 0.28, end: 0.48, isFinal: true))
+        precondition(session.displayedText.isEmpty)
+        let transcript = await session.finish(duration: 0.5)
+        precondition(transcript.cues.map(\.text) == ["First line", "Last line"])
+        precondition(!transcript.incomplete && transcript.cues.first?.end == 0.28 && transcript.cues.last?.end == 0.5)
+        let srt = RecordingCaption.subtitles(transcript.cues)
+        precondition(srt.contains("00:00:00,020 --> 00:00:00,280") && !srt.contains("Preliminary"))
+        let settings = recorder.settings, history = recorder.history
+        settings.historyRetention = .oneWeek
+        settings.saveAfterRecording = false
+        settings.uploadAfterRecording = false
+        settings.copyAfterRecording = false
+        let original = board.changeCount
+        let draft = try recorder.drafts.create(.init(startedAt: .now, appName: nil, output: .video))
+        try await makeMovie(at: draft.movieURL)
+        let plan = RecordingCoordinator.Plan(target: .display, display: display, choices: .init(), appName: nil, showsCursor: false)
+        var kept: QuickAccessItem?
+        recorder.onRecorded = { kept = $0 }
+        let status = await recorder.keep(draft, plan: plan, displayID: display.id, writer: nil, transcript: transcript)
+        guard status == .plain, let kept else { preconditionFailure("Missing captioned movie") }
+        precondition(board.changeCount == original && history.item(id: kept.id) != nil)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: kept.fileURL))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(value: 5, timescale: 30)).image
+        let crop = image.cropping(to: CGRect(x: 48, y: 138, width: 2, height: 2))!
+        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        precondition(context.data!.load(as: UInt8.self) > 220, "Missing caption background in delivered video")
+        print("Live captions kept interim words private, finalized after Stop and reached the delivered MP4.")
+        if #available(macOS 26, *), let path = ProcessInfo.processInfo.environment["OMS_CAPTION_SPEECH_FIXTURE"] {
+            options.translation = "zh-Hans"
+            try await checkOfflineSpeech(path: path, options: options)
+        }
+        if #available(macOS 26, *), let path = ProcessInfo.processInfo.environment["OMS_CAPTION_CHINESE_FIXTURE"] {
+            options.language = "zh_CN"
+            options.translation = "en"
+            try await checkOfflineSpeech(path: path, options: options)
+        }
+    }
+
+    private static func checkOfflineSpeech(path: String, options: RecordingCaptionSettings) async throws {
+        var warnings: [String] = []
+        let session = RecordingCaptionSession(options: options, panel: nil) { warnings.append($0) }
+        let file = try AVAudioFile(forReading: URL(filePath: path))
+        let (packets, input) = AsyncStream<CaptionAudio>.makeStream()
+        let format = file.processingFormat
+        session.start(audio: packets)
+        let toEnglish = options.translation == "en"
+        func translated(_ value: String) -> Bool {
+            if toEnglish { return value.lowercased().contains("train") }
+            return value.contains("火车") || value.contains("列车")
+        }
+        var sawLiveCaption = false, sawLiveTranslation = false
+        while file.framePosition < file.length {
+            let start = file.framePosition
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048)!
+            try file.read(into: buffer)
+            if buffer.frameLength == 0 { break }
+            let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+            input.yield(.init(time: Double(start) / format.sampleRate, rate: format.sampleRate, samples: samples))
+            try await Task.sleep(for: .seconds(Double(samples.count) / format.sampleRate))
+            if !session.displayedText.isEmpty { sawLiveCaption = true }
+            if translated(session.displayedText) { sawLiveTranslation = true }
+        }
+        input.finish()
+        precondition(sawLiveCaption, "Speech must appear before Stop")
+        precondition(sawLiveTranslation, "Translation must appear while speaking")
+        let transcript = await session.finish(duration: Double(file.length) / format.sampleRate)
+        let result = transcript.cues.map(\.text).joined()
+        print("Offline speech produced \(transcript.cues.count) caption(s), warnings \(warnings.count), incomplete \(transcript.incomplete).")
+        precondition(session.displayedText.isEmpty, "Stop must clear the panel")
+        precondition(!transcript.incomplete && translated(result), "Missing the train in the synthetic translation")
+        precondition(toEnglish ? (result.lowercased().contains("bicycle") || result.lowercased().contains("bike")) :
+                         (result.contains("自行车") || result.contains("单车")), "Missing the bicycle in the synthetic translation")
     }
 
     private static func checkMovieContinuation(_ recorder: RecordingCoordinator, root: URL, board: NSPasteboard) async throws {

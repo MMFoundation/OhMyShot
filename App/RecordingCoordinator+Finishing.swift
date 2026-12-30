@@ -59,6 +59,7 @@ extension RecordingCoordinator {
     }
 
     func discard(_ session: Session) {
+        session.captions?.cancel()
         finishing += 1
         phase = .idle
         detachCameraNow(session.camera)
@@ -111,6 +112,7 @@ extension RecordingCoordinator {
         }
         guard var session else { return }
         let cutoff = session.recorder.requestStop()
+        session.captions?.stopPreview(savingTo: settings)
         session.camera?.requestStop(at: cutoff)
         // Snapshot before detaching and stopping our own camera session.
         if session.cameraWatch?.hadInterruption == true { session.plan.inputInterrupted = true }
@@ -145,13 +147,17 @@ extension RecordingCoordinator {
         do {
             let statistics = try await session.recorder.stop()
             let telemetry = await finalizeTelemetry(session, snapshot: snapshot, statistics: statistics)
+            let transcript = await session.captions?.finish(duration: statistics.duration.seconds)
             await keep(
                 session.draft, plan: session.plan, displayID: session.plan.display.id, writer: statistics,
-                telemetry: telemetry, interruption: interruption, clipboard: snapshot.clipboard
+                telemetry: telemetry, interruption: interruption, clipboard: snapshot.clipboard, transcript: transcript
             )
+            offerSubtitles(transcript)
         } catch RecordingWriter.WriterError.noFrames {
+            session.captions?.cancel()
             await discardEmptyRecording(session, interruption: interruption)
         } catch {
+            session.captions?.cancel()
             // The movie may still be readable up to its last fragment.
             Log.recording.error("Stopping the recording failed: \(Log.kind(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
             let partial = await session.recorder.currentStatistics()
@@ -265,7 +271,8 @@ extension RecordingCoordinator {
     @discardableResult
     func keep(
         _ draft: RecordingDrafts.Draft, plan: Plan?, displayID: CGDirectDisplayID, writer: RecordingWriter.Statistics?,
-        telemetry: StudioTelemetry? = nil, interruption: Interruption? = nil, salvaged: Bool = false, clipboard: Int? = nil
+        telemetry: StudioTelemetry? = nil, interruption: Interruption? = nil, salvaged: Bool = false, clipboard: Int? = nil,
+        transcript: RecordingCaptionSession.Transcript? = nil
     ) async -> KeepOutcome {
         let clipboard = clipboard ?? files.pasteboard.changeCount
         let isRecovery = plan == nil
@@ -274,12 +281,13 @@ extension RecordingCoordinator {
         let destination = draft.movieURL.deletingPathExtension().appendingPathExtension(output == .gif ? "gif" : output == .audio ? "m4a" : "mp4")
         do {
             let (draft, voiceFailed) = await isolateVoiceIfWanted(in: draft)
-            let file = try await makeFile(of: draft, as: output, at: destination)
+            let original = try await makeFile(of: draft, as: output, at: destination)
+            let (file, captionFailure) = await renderCaptions(transcript, onto: original, pixelsPerPoint: draft.info?.pixelsPerPoint)
             let targetBytes = plan?.choices.targetSizeBytes ?? 0
             let (resolvedTelemetry, recoveredDraftTelemetry) = try await recordingTelemetry(for: draft, output: output, file: file, supplied: telemetry)
             let complete = plan?.hasCompleteEffects(for: output, live: telemetry, checkpoint: recoveredDraftTelemetry) == true
             let delivery = (plan?.delivery(with: writer) ?? .quiet).finishing(
-                voiceFailed: voiceFailed, interruption: interruption, salvaged: salvaged || !complete
+                voiceFailed: voiceFailed, interruption: interruption, salvaged: salvaged || !complete || captionFailure
             )
             if delivery == .local {
                 _ = plan?.uploadPermit?.consume()
@@ -288,6 +296,9 @@ extension RecordingCoordinator {
                         String(localized: "Voice Isolation couldn’t be applied. This recording won’t upload automatically."),
                         near: NSEvent.mouseLocation, duration: .seconds(5)
                     )
+                } else if captionFailure {
+                    notice.show(String(localized: "Captions may be incomplete. The video won’t upload automatically."),
+                                near: NSEvent.mouseLocation, duration: .seconds(5))
                 } else if plan?.uploadPermit != nil {
                     notice.show(
                         String(localized: "This interrupted recording won’t upload automatically."),

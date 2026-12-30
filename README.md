@@ -115,6 +115,8 @@ In History, **Copy Combined Text** follows grid order. For a PDF, select **Searc
 
 In All-In-One, frame an area and press <kbd>R</kbd> to record it. Record system audio and microphone input, check levels, mute the microphone or enable Voice Isolation. Add camera video with background blur or removal, show clicks and keys, and set GIF size and frame rate.
 
+Option-click the recording timer to open the menu without stopping. Right-click a video thumbnail and choose [Continue Recording…](Docs/keyboard.md#continue-a-recording) to append a take to a new MP4. [Live captions](Docs/keyboard.md#live-captions) can translate speech on this Mac, appear in the video or be saved as SRT.
+
 Enable **Instant Replay** in **Settings › Recording & Replay** to buffer 15 seconds to 5 minutes. The buffer and Quick Save lengths each default to 30 seconds. With Selected Displays, replay pauses if all selected displays disconnect and resumes when a selected display returns.
 
 Studio shows audio waveforms and supports fades, non-destructive cropping, cuts, speed changes from 0.5× to 4×, and fixed or cursor-following zooms. Save a portable `.omsstudio` project to keep editing on another Mac. Redactions follow the source frames through edits. Review ambiguous masks in older projects before export.

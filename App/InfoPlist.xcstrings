@@ -168,6 +168,48 @@
           }
         }
       }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "Info.plist: NSSpeechRecognitionUsageDescription",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot uses on-device speech recognition to caption the audio you choose to record."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot usa el reconocimiento de voz del dispositivo para subtitular el audio que eliges grabar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot utilise la reconnaissance vocale sur cet appareil pour sous-titrer l’audio que vous choisissez d’enregistrer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotは、録音するよう選択した音声の字幕をデバイス上の音声認識で作成します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 使用设备端语音识别，为你选择录制的音频生成字幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 使用裝置端語音辨識，為你選擇錄製的音訊產生字幕。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

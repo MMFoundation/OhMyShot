@@ -117,16 +117,25 @@ extension RecordingFinisher {
     private static func writeTakes(_ takes: [Take], in timeline: AVMutableComposition, to url: URL) async throws {
         guard let size = takes.first?.canvas, let last = takes.last, let fps = takes.map(\.fps).max(),
               let width = Int(exactly: size.width), let height = Int(exactly: size.height) else { throw FinishError.noVideo }
+        let video = composition(for: takes, size: size, fps: fps)
+        try await renderMovie(timeline, composition: video, width: width, height: height, fps: Int(fps),
+                              lastStart: last.range.start, to: url)
+    }
+
+    static func renderMovie(
+        _ timeline: AVMutableComposition, composition: AVVideoComposition,
+        width: Int, height: Int, fps: Int, lastStart: CMTime = .zero, to url: URL
+    ) async throws {
         let reader = try AVAssetReader(asset: timeline)
         let video = AVAssetReaderVideoCompositionOutput(videoTracks: timeline.tracks(withMediaType: .video), videoSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         ])
-        video.videoComposition = composition(for: takes, size: size, fps: fps)
+        video.videoComposition = composition
         guard reader.canAdd(video) else { throw FinishError.noVideo }
         reader.add(video)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
-        let format = RecordingFormat.choose(width: width, height: height, framesPerSecond: Int(fps))
+        let format = RecordingFormat.choose(width: width, height: height, framesPerSecond: fps)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: format.videoSettings(realTime: false))
         try add(input, to: writer)
         let tracks = timeline.tracks(withMediaType: .audio)
@@ -137,11 +146,11 @@ extension RecordingFinisher {
             reader.add(sound)
             let output = AVAssetWriterInput(mediaType: .audio, outputSettings: RecordingAudio.settings(channels: 2))
             try add(output, to: writer)
-            audio = Pump(output: sound, input: output, label: "continue.audio")
+            audio = Pump(output: sound, input: output, label: "render.audio")
         }
         let interval = format.frameInterval, final = timeline.duration - interval
-        let pump = Pump(output: video, input: input, label: "continue.video", ending: { sample in
-            guard sample.presentationTimeStamp >= last.range.start else { throw FinishError.noVideo }
+        let pump = Pump(output: video, input: input, label: "render.video", ending: { sample in
+            guard sample.presentationTimeStamp >= lastStart else { throw FinishError.noVideo }
             guard sample.presentationTimeStamp < final else { return nil }
             guard let repeated = RecordingWriter.retimed(sample, to: final, duration: interval) else {
                 throw FinishError.writingFailed("Could not extend the final frame")
@@ -152,7 +161,7 @@ extension RecordingFinisher {
                             to: url, pixelWidth: format.width, pixelHeight: format.height)
     }
 
-    private static func checkedMovie(at url: URL, destination: URL, duration: CMTime, expectedAudio: Bool) async throws -> Movie {
+    static func checkedMovie(at url: URL, destination: URL, duration: CMTime, expectedAudio: Bool) async throws -> Movie {
         let asset = AVURLAsset(url: url)
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let file = RegularFileStamp(url), file.size > 0 else { throw FinishError.noVideo }
@@ -161,7 +170,7 @@ extension RecordingFinisher {
         let hasAudio = try await !asset.loadTracks(withMediaType: .audio).isEmpty
         guard !expectedAudio || hasAudio else { throw FinishError.noAudio }
         guard length.isNumeric, abs(length.seconds - duration.seconds) < 0.15,
-              abs(range.duration.seconds - duration.seconds) < 0.15 else { throw FinishError.readingFailed("Incomplete joined movie") }
+              abs(range.duration.seconds - duration.seconds) < 0.15 else { throw FinishError.readingFailed("Incomplete rendered movie") }
         return Movie(url: destination, duration: length.seconds, pixelWidth: Int(size.width), pixelHeight: Int(size.height),
                      byteCount: file.size, hasAudio: hasAudio)
     }

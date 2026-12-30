@@ -121,6 +121,7 @@ final class RecordingCoordinator {
         let showsCursor: Bool
         var uploadPermit: RecordingUploadPermit?
         var continuation: MovieSource?
+        var captionSettings: RecordingCaptionSettings?
         var inputInterrupted = false
         #if DEBUG
         var demoWindow: DebugRecordingDemo.FlowWindow?
@@ -220,6 +221,7 @@ final class RecordingCoordinator {
         var cameraWatch: RecordingCameraWatch?
         var wantsStudioKeys = false
         var startupStopClipboard: Int?
+        var captions: RecordingCaptionSession?
     }
 
     /// Why a recording stopped early on its own.
@@ -505,6 +507,7 @@ final class RecordingCoordinator {
         }
         var plan = plan
         plan.beginTake()
+        plan.captionSettings = settings.recordingCaptions.enabled && plan.delivery != .quiet ? settings.recordingCaptions : nil
         plan.uploadPermit = plan.delivery == .ordinary ? makeUploadPermit() : nil
         let id = UUID()
         #if DEBUG
@@ -800,7 +803,13 @@ final class RecordingCoordinator {
             telemetry?.stop()
         }
         defer { stopStartingStream = nil }
-        try await startStream(recorder, telemetry: telemetry, checkpointer: checkpointer, camera: cameraRecorder)
+        let captions = await startCaptions(on: recorder, plan: plan, source: source)
+        do {
+            try await startStream(recorder, telemetry: telemetry, checkpointer: checkpointer, camera: cameraRecorder)
+        } catch {
+            captions?.cancel()
+            throw error
+        }
         probe.end()
         let stops = stoppedDuringStartup
         var plan = plan
@@ -811,7 +820,7 @@ final class RecordingCoordinator {
         phase = .recording(Session(
             plan: plan, draft: created, recorder: recorder, source: source, telemetry: telemetry,
             checkpointer: checkpointer, camera: cameraRecorder, cameraWanted: cameraWanted,
-            cameraWatch: cameraWatch, wantsStudioKeys: wantsStudioKeys, startupStopClipboard: startupClipboard
+            cameraWatch: cameraWatch, wantsStudioKeys: wantsStudioKeys, startupStopClipboard: startupClipboard, captions: captions
         ))
         movieStartHostTime = firstFrame?.seconds
         watchRecorder(recorder, draftID: created.id)
@@ -1050,6 +1059,7 @@ final class RecordingCoordinator {
         }
         let muted = !session.recorder.isMicrophoneMuted
         session.recorder.isMicrophoneMuted = muted
+        session.captions?.muteMicrophone(muted)
         controls.update(microphoneMuted: muted)
         report(.recording(time: RecordingControlBar.format(session.recorder.elapsed), paused: session.recorder.state == .paused))
         notice.show(muted ? String(localized: "Microphone muted") : String(localized: "Microphone unmuted"), near: NSEvent.mouseLocation)
@@ -1059,6 +1069,7 @@ final class RecordingCoordinator {
         guard let session, session.recorder.state == .recording else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         session.recorder.pause()
+        session.captions?.pause(true)
         session.cameraWatch?.setPaused(true)
         session.camera?.pause(at: now)
         keystrokes?.pause()
@@ -1076,6 +1087,7 @@ final class RecordingCoordinator {
         guard let session, session.recorder.state == .paused else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         session.recorder.resume()
+        session.captions?.pause(false)
         session.cameraWatch?.setPaused(false)
         session.camera?.resume(at: now)
         keystrokes?.resume()
