@@ -23,7 +23,12 @@ public final class DesktopCover {
     /// arrangement changes, and before reuse once it is `readyPictureLife` old, as a wallpaper may change on its own.
     public var staysReady = false {
         didSet {
-            guard staysReady != oldValue, !isShown else { return }
+            // A persistent cover can outlive the permission, even with preparation off.
+            if isShown {
+                if !staysReady, !canReadScreen() { refresh() }
+                return
+            }
+            guard staysReady != oldValue else { return }
             if staysReady { refresh() } else { putAway() }
         }
     }
@@ -125,7 +130,7 @@ public final class DesktopCover {
 
     /// Whether every display has a cover with a picture that still stands.
     private var isReady: Bool {
-        guard staysReady, pendingRefresh == nil, !wallpaper.isRunning, let pictureTaken else { return false }
+        guard staysReady, pendingRefresh == nil, !wallpaper.isRunning, let pictureTaken, canReadScreen() else { return false }
         guard pictureTaken.duration(to: now()) < Self.readyPictureLife else { return false }
         return topology.layout.displays.allSatisfy { panels[$0.id] != nil }
     }
@@ -179,8 +184,9 @@ public final class DesktopCover {
             guard let self else { return }
             let captured = await pictures(for: layout.displays)
             guard !Task.isCancelled else { return }
-            guard isShown || (staysReady && canReadScreen()) else { return putAway() }
-            updatePanels(on: layout.displays, captured: captured, removed: !gone.isEmpty)
+            let allowed = canReadScreen()
+            guard isShown || (staysReady && allowed) else { return putAway() }
+            updatePanels(on: layout.displays, captured: allowed ? captured : [:], removed: !gone.isEmpty)
         }
     }
 

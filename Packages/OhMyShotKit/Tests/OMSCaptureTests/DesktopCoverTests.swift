@@ -99,10 +99,52 @@ struct DesktopCoverTests {
         #expect(cover.debugSummary == "no covers")
     }
 
+    private func testPicture() throws -> CGImage {
+        try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                               space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+    }
+
+    enum Revocation: CaseIterable { case beforeReuse, duringRead, whileShown, whileShownWithoutCache }
+
+    @Test(arguments: Revocation.allCases)
+    func losingScreenAccessDiscardsPreparedOrInFlightPixels(_ when: Revocation) async throws {
+        let picture = try testPicture()
+        var granted = true
+        var reads = 0
+        let cover = DesktopCover(topology: DisplayTopology()) { displays in
+            reads += 1
+            if when == .duringRead { granted = false }
+            return Dictionary(uniqueKeysWithValues: displays.map { ($0.id, picture) })
+        }
+        cover.canReadScreen = { granted }
+        defer {
+            cover.setShown(false)
+            cover.staysReady = false
+        }
+        cover.staysReady = when == .beforeReuse || when == .whileShown
+        await cover.waitForRefresh()
+        if when == .beforeReuse {
+            #expect(cover.debugSummary.contains("picture=2x2"))
+            granted = false
+        }
+        cover.setShown(true)
+        await cover.waitForRefresh()
+        if when == .whileShown || when == .whileShownWithoutCache {
+            #expect(cover.debugSummary.contains("picture=2x2"))
+            granted = false
+            cover.staysReady = false
+            await cover.waitForRefresh()
+        }
+        #expect(cover.isShown && !cover.windowIDs.isEmpty)
+        #expect(!cover.debugSummary.contains("picture=2x2"))
+        #expect(reads == 1)
+        cover.setShown(false)
+        #expect(cover.debugSummary == "no covers")
+    }
+
     @Test func aReadyCoverKeepsItsWindowsBetweenHidesAndOffersThemOnlyWhileUp() async throws {
-        let picture = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
-                                             space: CGColorSpaceCreateDeviceRGB(),
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let picture = try testPicture()
         var reads = 0
         let topology = DisplayTopology()
         let cover = DesktopCover(topology: topology) { displays in

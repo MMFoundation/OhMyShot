@@ -639,7 +639,8 @@ final class CompositionRoot {
     private func observeDesktopCoverSettings(_ settings: SettingsStore) {
         observations.append(Task { [weak self, permissions] in
             for await ready in observeValues({
-                settings.hidesDesktopIconsWhileCapturing && permissions.status(of: .screenRecording) == .granted
+                // Keep observing permission changes while an explicit cover is visible with preparation off.
+                permissions.status(of: .screenRecording) == .granted && settings.hidesDesktopIconsWhileCapturing
             }) {
                 self?.desktopIcons.staysReady = ready
             }
