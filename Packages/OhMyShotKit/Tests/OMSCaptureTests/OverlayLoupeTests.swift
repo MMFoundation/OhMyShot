@@ -383,6 +383,28 @@ struct OverlayLoupeTests {
         #expect(view.debugPointerLayers.loupe == before && view.debugLoupeRoom == nil)
     }
 
+    @Test func switchingToActualSizeRespectsACornerAlreadySet() throws {
+        let fixture = try fixture()
+        let view = OverlayView(display: fixture.display)
+        defer { view.clear() }
+        var look = CaptureLoupeLook()
+        look.withCommand = .actualSize
+        view.reset(pointer: fixture.global, mode: .area, windows: [], showsToolbar: false,
+                   captureLoupeLook: look, guideLines: .whileCommandHeld)
+        view.show(fixture.frame, frozen: true)
+        var selection = SelectionModel(bounds: fixture.display.frame, pixelsPerPoint: 2)
+        selection.begin(at: fixture.global, usingKeyboard: true)
+        view.show(selection: selection, showsReading: true, isDragging: true)
+        view.holdCommand(true)
+        expectLensHidden(view)
+        view.holdCommand(false)
+        #expect(view.debugPointerLayers.loupe != nil)
+        selection.reset()
+        view.show(selection: selection, showsReading: false, isDragging: false)
+        view.holdCommand(true)
+        #expect(view.debugPointerLayers.loupe != nil)
+    }
+
     @Test func pendingSelectionPutsAwayGuideLinesAndTheHeldMagnifier() throws {
         let fixture = try fixture()
         let view = OverlayView(display: fixture.display)

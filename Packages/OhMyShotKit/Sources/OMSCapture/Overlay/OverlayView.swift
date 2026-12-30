@@ -1112,14 +1112,13 @@ final class OverlayView: NSView {
     func show(selection: SelectionModel, showsReading: Bool, isDragging: Bool) {
         let keysBefore = (isDraggingSelection, isKeyboardFraming)
         let wasNative = showsSystemCrosshair
+        let hadSelection = hasStartedAreaSelection
         self.selection = selection
         self.showsReading = showsReading
         self.isDraggingSelection = isDragging
-        let hidesPicker = usesCenteredPicker && !hasStartedAreaSelection && (isDragging || selection.rect != nil)
-        // A click with no drag leaves no selection: the lens comes back, so the hidden pointer is never lost.
-        let restoresPicker = usesCenteredPicker && hasStartedAreaSelection && !isDragging && selection.rect == nil
-        if hidesPicker { hasStartedAreaSelection = true }
-        if restoresPicker { hasStartedAreaSelection = false }
+        // Track the press independently of the current lens. Command can switch styles mid-drag.
+        hasStartedAreaSelection = isDragging || selection.rect != nil
+        let pickerChanged = usesCenteredPicker && hadSelection != hasStartedAreaSelection
         let toolbarAlpha: CGFloat = isDragging && selection.rect != nil ? 0 : 1
         let selfTimerAlpha: CGFloat = isDragging ? 0 : 1
         // The bars fading or coming back under the pointer hand the pointer between the arrow and the crosshair.
@@ -1131,7 +1130,7 @@ final class OverlayView: NSView {
         if cursorChanged { window?.invalidateCursorRects(for: self) }
         withoutAnimation {
             updateSelectionLayers()
-            if hidesPicker || restoresPicker || toolbarFades || cursorChanged { updatePointer(pointer) }
+            if pickerChanged || toolbarFades || cursorChanged { updatePointer(pointer) }
             updateHintPill()
         }
         // A drag, and the keyboard's frame, have keys of their own; as the selection grows, the panel only keeps off it.
