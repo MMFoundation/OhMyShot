@@ -13,8 +13,8 @@ SUITES = (
     'CaptureRevisionTests', 'ReplayDisplaySelectionTests', 'AutomationURLParserTests',
     'AutomationRegionTests', 'HotkeyLatencyTests', 'HistoryImageBatchTests',
     'CaptionSettingsTests', 'CaptureLoupeSizeSettingTests',
-    # This suite works with synthetic samples and timestamps. No speech service or encoder.
-    'OMSRecordingTests.CaptionPausesTests',
+    # These run with synthetic callbacks, samples and timestamps. No screen or microphone access.
+    'OMSRecordingTests.CaptionPausesTests', 'OMSCaptureTests.ScreenshotRequestTests',
 )
 
 

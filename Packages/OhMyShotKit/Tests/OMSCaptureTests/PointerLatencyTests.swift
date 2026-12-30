@@ -109,8 +109,13 @@ struct PointerLatencyTests {
             config.ignoreGlobalClipSingleWindow = true
             config.width = Int(display.pixelSize.width)
             config.height = Int(display.pixelSize.height)
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            return CapturedFrame(image: image, hdrImage: nil, displayID: display.id, frame: display.frame)
+            do {
+                let image = try await ScreenshotRequest.capture(filter, config)
+                return CapturedFrame(image: image, hdrImage: nil, displayID: display.id, frame: display.frame)
+            } catch {
+                if !Task.isCancelled { Issue.record(error, "ScreenCaptureKit did not return the test window") }
+                throw error
+            }
         }
         controller.prepare()
         for _ in 0..<5 {

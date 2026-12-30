@@ -21,7 +21,8 @@ class SwiftSuiteChecks(unittest.TestCase):
         counts = ci.verify(self.report(ci.SUITES))
         self.assertEqual(len(counts), len(ci.SUITES))
         for required in ('ActiveResourcesTests', 'DisplayLayoutTests', 'CardCloseScheduleTests',
-                         'CaptionSettingsTests', 'CaptureLoupeSizeSettingTests', 'OMSRecordingTests.CaptionPausesTests'):
+                         'CaptionSettingsTests', 'CaptureLoupeSizeSettingTests', 'OMSRecordingTests.CaptionPausesTests',
+                         'OMSCaptureTests.ScreenshotRequestTests'):
             self.assertGreater(counts[required], 0)
 
     def test_live_checks_require_the_live_module_and_every_selected_suite(self):

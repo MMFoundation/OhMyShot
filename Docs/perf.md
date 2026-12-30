@@ -41,6 +41,9 @@ The picker starts receiving 120 moves per second once its first frame arrives, i
 waits for the second. The test records both frame arrival times, the duration of each update through
 the Core Animation flush, and how late the main actor started each scheduled move. It checks each
 window's color in memory. It leaves the physical cursor in place and writes no screen images.
+Run the two versions in sequence. When two Swift test processes took these pictures at the same time,
+ReplayKit interrupted their connections and dropped the screenshot completions. Those runs timed out
+before the first frame. Neither run measures pointer movement after the picker becomes ready.
 
 ```sh
 OMS_POINTER_WINDOW_BENCHMARK=1 swift test --package-path Packages/OhMyShotKit -c release -Xswiftc -DDEBUG --no-parallel --filter pointerWhileCapturingTwoOwnWindows
@@ -50,6 +53,21 @@ On the same M3 Max, the first frame in three fresh processes took 249–295 ms. 
 the median was 36.7 ms for the first frame and 68.8 ms for both. Of 1,800 scheduled moves, one
 started more than 8.33 ms late (8.62 ms) and the longest update took 3.77 ms. A scheduled move
 does not measure hardware event delivery or when the physical displays presented the new pixels.
+
+For a separate comparison with the version in the report, I ran the same test from `9242089e`
+against the sources of `v0.13.4` and `9242089e`, alternating builds for three processes each.
+The table shows medians of the 3 first openings, 12 later openings, and 15 per-opening movement
+statistics. The small differences do not establish a speedup. Both versions need a check on the
+reported dual-display Mac mini to verify the original symptom.
+
+| Measurement | `v0.13.4` | `9242089e` |
+| --- | ---: | ---: |
+| First frame, first opening | 249.7 ms | 262.5 ms |
+| First frame, subsequent openings | 37.6 ms | 36.8 ms |
+| Median time per move | 0.431 ms | 0.415 ms |
+| 95th percentile per move | 0.567 ms | 0.546 ms |
+| Updates over 8.33 ms, out of 1,800 | 0 | 0 |
+| Scheduled moves starting over 8.33 ms late | 0 | 2 |
 
 ## Live Production, launcher and history after 0.13.2
 

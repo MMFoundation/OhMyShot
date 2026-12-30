@@ -51,9 +51,7 @@ public final class ScreenCapturer {
                     configuration.width = Int(size.width)
                     configuration.height = Int(size.height)
                 }
-                let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
-                guard let image = output.sdrImage else { throw CaptureError.emptyResult }
-                return image
+                return try await ScreenshotRequest.capture(filter, configuration).sdrImage
             }
             let configuration = SCStreamConfiguration()
             configuration.captureDynamicRange = .SDR
@@ -63,7 +61,7 @@ public final class ScreenCapturer {
                 content: filter.contentRect, pixelsPerPoint: CGFloat(filter.pointPixelScale)
             )
             if excludesChildren { configuration.includeChildWindows = false }
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            let image = try await ScreenshotRequest.capture(filter, configuration)
             guard sourceRect == nil, size == nil else { return image }
             guard !shadow else { return await WindowPicture.trimmed(image) }
             let scale = CGFloat(filter.pointPixelScale)
@@ -677,7 +675,7 @@ public final class ScreenCapturer {
                 configuration.dynamicRange = .sdr
                 configuration.width = Int(display.pixelSize.width)
                 configuration.height = Int(display.pixelSize.height)
-                let output = try? await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
+                let output = try? await ScreenshotRequest.capture(filter, configuration)
                 if let image = output?.sdrImage { pictures[display.id] = image }
             } else {
                 let configuration = SCStreamConfiguration()
@@ -685,7 +683,7 @@ public final class ScreenCapturer {
                 configuration.captureDynamicRange = .SDR
                 configuration.width = Int(display.pixelSize.width)
                 configuration.height = Int(display.pixelSize.height)
-                if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) {
+                if let image = try? await ScreenshotRequest.capture(filter, configuration) {
                     pictures[display.id] = image
                 }
             }
@@ -954,9 +952,8 @@ public final class ScreenCapturer {
                 width: width, height: height, showsCursor: showsCursor, dynamicRange: dynamicRange
             )
             if excludesChildren { configuration.includeChildWindows = false }
-            let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
-            guard let image = output.sdrImage else { throw CaptureError.emptyResult }
-            return CapturedFrame(image: image, hdrImage: output.hdrImage, displayID: display.id, frame: captured)
+            let output = try await ScreenshotRequest.capture(filter, configuration)
+            return CapturedFrame(image: output.sdrImage, hdrImage: output.hdrImage, displayID: display.id, frame: captured)
         } else {
             let configuration = SCStreamConfiguration()
             configuration.showsCursor = showsCursor
@@ -967,7 +964,7 @@ public final class ScreenCapturer {
             }
             configuration.width = width
             configuration.height = height
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            let image = try await ScreenshotRequest.capture(filter, configuration)
             return CapturedFrame(image: image, hdrImage: nil, displayID: display.id, frame: captured)
         }
     }
