@@ -50,6 +50,28 @@ struct QuickAccessCardButtonsTests {
         card.actions.arrangedSubviews.compactMap { $0 as? CardButton }.filter { !$0.isHidden }.map(\.title)
     }
 
+    @Test(arguments: ["mp4", "mov", "gif", "m4a", "png"])
+    func onlyMovieThumbnailsOfferContinuation(suffix: String) throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString).appendingPathExtension(suffix)
+        try Data("first version".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let capture = QuickAccessItem(id: UUID(), kind: suffix == "png" ? .screenshot : .recording,
+                                      fileURL: url, thumbnail: try item().thumbnail,
+                                      pixelWidth: 320, pixelHeight: 180, displayID: 0)
+        let card = CaptureCardView(item: capture, size: .medium)
+        let menu = try #require(card.menu(for: try rightClick()))
+        let resume = menu.items.first { $0.title == "Continue Recording…" }
+        #expect((resume != nil) == (capture.media == .movie))
+        guard let resume, let action = resume.action else { return }
+        var calls = 0
+        card.onCommand = { _ in calls += 1 }
+        #expect(NSApplication.shared.sendAction(action, to: resume.target, from: resume))
+        #expect(calls == 1)
+        try Data("replacement".utf8).write(to: url, options: .atomic)
+        #expect(NSApplication.shared.sendAction(action, to: resume.target, from: resume))
+        #expect(calls == 1, "A menu opened on the original must not continue a replacement")
+    }
+
     @Test func untouchedACardShowsTheButtonsItAlwaysHad() throws {
         let card = try card(ItemLayout())
         #expect(capsules(of: card) == ["Copy", "Save"])

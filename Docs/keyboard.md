@@ -279,6 +279,17 @@ By default a click stops the recording or opens the controls while paused. In Se
 While recording, turn on **Click the timer to open the OhMyShot menu** to use a single click for the launcher.
 Stop Recording remains in the controls and the launcher.
 
+### Continue a recording
+
+Right-click an MP4 or MOV thumbnail in Quick Access and choose **Continue Recording…**. Choose the next area,
+display or window, check the audio sources and press Return. Stop as usual. OhMyShot creates a new MP4 with
+both parts in order. It keeps the first movie unchanged and fits the new take inside the first frame. A segment
+without audio stays silent. GIF and audio-only thumbnails do not offer this action.
+
+The combined video stays local even when automatic upload is enabled. Choose Upload on the new card to share it.
+If the first movie changes or combining fails, the next take is kept separately. Canceling the picker or countdown
+leaves the first movie untouched. Continue uses Video for this take without changing the default recording format.
+
 ## Instant Replay
 
 On macOS 15 or later, enable Instant Replay in Settings › Recording & Replay. **Buffer length** and **Quick save length**

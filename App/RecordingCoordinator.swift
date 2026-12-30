@@ -120,6 +120,7 @@ final class RecordingCoordinator {
         let appName: String?
         let showsCursor: Bool
         var uploadPermit: RecordingUploadPermit?
+        var continuation: MovieSource?
         var inputInterrupted = false
         #if DEBUG
         var demoWindow: DebugRecordingDemo.FlowWindow?
@@ -129,7 +130,7 @@ final class RecordingCoordinator {
             #if DEBUG
             if demoWindow != nil { return .quiet }
             #endif
-            return inputInterrupted ? .local : .ordinary
+            return inputInterrupted || continuation != nil ? .local : .ordinary
         }
 
         /// Silent samples still count. Missing buffers on a requested track
@@ -357,7 +358,10 @@ final class RecordingCoordinator {
     /// Record Screen: choose what to record; while recording, stop; while counting down, cancel.
     /// - Parameter area: chosen already, in global points (the URL API's `record-screen` with an area): framed with
     ///   the recording bar at once.
-    func recordScreen(area: CGRect? = nil) {
+    func recordScreen(area: CGRect? = nil, continuing continuation: MovieSource? = nil) {
+        if let continuation {
+            guard case .idle = phase, sourceIsCurrent(continuation) else { return }
+        }
         switch phase {
         case .starting, .recording: return stop()
         case .countingDown: return cancelCountdown()
@@ -368,12 +372,20 @@ final class RecordingCoordinator {
         overlay.freezesScreen = false
         overlay.lastArea = overlay.lastArea ?? settings.allInOneArea?.area(in: displays.layout)
         configureOverlayForRecording()
+        if continuation != nil { overlay.recordingChoices.continueMovie() }
         overlay.begin(mode: .area, purpose: .record, choosing: area) { [weak self] outcome in
             guard case .record(let target, let display, let choices) = outcome else {
                 self?.camera.hide()
                 return
             }
-            self?.record(target, on: display, choices: choices, appName: app)
+            guard let self else { return }
+            if let continuation, !sourceIsCurrent(continuation) {
+                camera.hide()
+                notice.show(String(localized: "The original recording changed. Choose it again to continue."),
+                            near: NSEvent.mouseLocation)
+                return
+            }
+            record(target, on: display, choices: choices, appName: app, continuing: continuation)
         }
     }
 
@@ -448,7 +460,7 @@ final class RecordingCoordinator {
         overlay.onRecordingSetupChange = { [weak self] target, display, choices in
             guard let self else { return }
             showCamera(for: Plan(target: target, display: display, choices: choices, appName: nil, showsCursor: settings.recordingShowsCursor))
-            settings.recordingOutput = choices.output
+            if !choices.continuesMovie { settings.recordingOutput = choices.output }
             settings.recordingSystemAudio = choices.systemAudio
             // Keep the microphone switch and device together in the picker.
             // The next Record Audio must never see a half-applied selection.
@@ -475,9 +487,13 @@ final class RecordingCoordinator {
     }
 
     /// Records `target` on `display` without the overlay: for scripted checks, and for Restart.
-    func record(_ target: RecordingTarget, on display: DisplayInfo, choices: RecordingChoices, appName: String?) {
+    func record(
+        _ target: RecordingTarget, on display: DisplayInfo, choices: RecordingChoices, appName: String?, continuing source: MovieSource? = nil
+    ) {
         guard case .idle = phase else { return }
-        prepare(Plan(target: target, display: display, choices: choices, appName: appName, showsCursor: settings.recordingShowsCursor))
+        var plan = Plan(target: target, display: display, choices: choices, appName: appName, showsCursor: settings.recordingShowsCursor)
+        plan.continuation = source
+        prepare(plan)
     }
 
     /// Asks for the microphone if it is wanted, then counts down (or not) and starts.

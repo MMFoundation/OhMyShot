@@ -1549,6 +1549,8 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         case .save:
             guard !displaysSavedCopy else { return false }
         case .saveAs: break
+        case .continueRecording:
+            guard item.media == .movie, request.primary != nil else { return false }
         default: return false
         }
         onCommand?(request.command)
@@ -1589,6 +1591,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSMenuDelegate, NSSharing
         menu.addItem(.separator())
         // A picture is marked up, a movie trimmed and made smaller (or filmed again in Studio); a GIF only plays (`CaptureMedia.openMenuTitle`).
         add(item.openMenuTitle, item.openSymbolName, #selector(annotateClicked), .annotate)
+        if item.media == .movie {
+            addFileAction(String(localized: "Continue Recording…", bundle: .module), "record.circle", .continueRecording, key: nil)
+                .isEnabled = primary != nil
+        }
         add(String(localized: "Open", bundle: .module), "arrow.up.forward.app", #selector(openClicked), .open)
         add(String(localized: "Quick Look", bundle: .module), "eye", #selector(quickLookClicked), .quickLook)
         if item.kind == .screenshot {

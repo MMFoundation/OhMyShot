@@ -16,6 +16,14 @@ public enum RecordingTarget: Equatable, Sendable {
 public struct RecordingChoices: Equatable, Sendable {
     /// A movie or a GIF (or sound alone, for Record Audio).
     public var output: RecordingOutput
+    /// A single continuation produces another video without changing the user's normal format.
+    public private(set) var continuesMovie = false
+
+    public mutating func continueMovie() {
+        continuesMovie = true
+        output = .video
+    }
+
     /// What the Mac plays; never in a GIF.
     public var systemAudio: Bool
     /// The microphone; never in a GIF.
@@ -113,7 +121,8 @@ extension RecordingChoices {
 
     mutating func apply(_ change: Change) {
         switch change {
-        case .output(let output): self.output = output
+        case .output(let output):
+            if !continuesMovie { self.output = output }
         case .toggle(let toggle):
             switch toggle {
             case .systemAudio: systemAudio.toggle()

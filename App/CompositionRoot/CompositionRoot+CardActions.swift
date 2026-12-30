@@ -259,6 +259,20 @@ extension CompositionRoot {
 
     // MARK: Card and History actions
 
+    private func continueRecording(from item: QuickAccessItem) {
+        // Do not route a card through the Record Screen toggle: a second click must never stop an unrelated take.
+        guard !recordings.isRecording, !recordings.isCountingDown, !overlay.isActive,
+              captures.preparingRequestID == nil, !scrolling.isCapturing, !captures.isSelfTimerRunning else {
+            failureNotice.show(String(localized: "Finish the current capture before continuing this recording."), near: NSEvent.mouseLocation)
+            return
+        }
+        guard let source = recordings.continuationSource(for: item) else { return }
+        permissions.refresh([.screenRecording])
+        guard permissions.status(of: .screenRecording) == .granted else { return showOnboarding() }
+        statusItem?.dismissLauncher()
+        recordings.recordScreen(continuing: source)
+    }
+
     func makeQuickAccessActions() -> QuickAccessController.Actions {
         func removeCard(immediately: Bool) -> (QuickAccessItem) throws -> Void {
             { [weak self] item in
@@ -338,6 +352,7 @@ extension CompositionRoot {
             try trashQuickAccessCard(item, immediately: immediately, expectedPrimary: primary)
         }
         actions.canPreview = { [weak self] item in self?.mayDeliver(item) ?? false }
+        actions.continueRecording = { [weak self] item in self?.continueRecording(from: item) }
         configureQuickAccessExports(&actions)
         actions.preferences = { [weak self] in self?.settings.quickAccessPreferences ?? QuickAccessPreferences() }
         actions.keepsHistory = { [weak self] in (self?.settings.historyRetention ?? .never) != .never }

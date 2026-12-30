@@ -225,6 +225,64 @@ enum RecordingCoordinatorChecks {
         try await replayChecks(recorder, capturer: capturer, defaults: defaults, board: board, root: root)
         try await checkVoiceAndInterruptedDelivery(makeRecorder(), board: board)
         try await checkUploadOnlyDelivery(makeRecorder(), root: root, board: board)
+        try await checkMovieContinuation(makeRecorder(), root: root, board: board)
+    }
+
+    private static func checkMovieContinuation(_ recorder: RecordingCoordinator, root: URL, board: NSPasteboard) async throws {
+        let settings = recorder.settings, history = recorder.history
+        settings.historyRetention = .oneWeek
+        settings.saveAfterRecording = false
+        settings.copyAfterRecording = true
+        settings.uploadAfterRecording = true
+        settings.showRecordingQuickAccess = true
+        let url = root.appending(path: "first.mov")
+        try await makeMovie(at: url)
+        let original = try history.add(movingFileAt: url, name: "First", kind: .recording, pixelWidth: 320, pixelHeight: 180,
+                                       appName: "Test", duration: 0.5, pixelsPerPoint: 1)
+        let file = history.fileURL(for: original), stamp = RegularFileStamp(file)
+        let item = QuickAccessItem(original, fileURL: file, thumbnail: RecordingCoordinator.blankThumbnail, displayID: display.id)
+        var cards: [QuickAccessItem] = []
+        recorder.onRecorded = { cards.append($0) }
+        recorder.uploadKept = { _, _, _ in preconditionFailure("A continuation cannot authorize an upload of the first recording") }
+        var leases = 0
+        recorder.acquireDeliveryLease = { _ in
+            leases += 1
+            return { leases -= 1 }
+        }
+        func finish(_ changed: Bool) async throws {
+            let source = recorder.continuationSource(for: item)!
+            precondition(leases == 1 && recorder.sourceIsCurrent(source))
+            var choices = RecordingChoices(output: .studio)
+            choices.continueMovie()
+            precondition(choices.output == .video && choices.continuesMovie)
+            var plan = RecordingCoordinator.Plan(target: .display, display: display, choices: choices, appName: "Tail", showsCursor: false)
+            plan.continuation = source
+            plan.beginTake()
+            precondition(plan.delivery == .local && plan.continuation === source)
+            let next = try recorder.drafts.create(.init(startedAt: .now, appName: "Tail", output: .video))
+            try await makeMovie(at: next.movieURL)
+            if changed {
+                try Data("changed".utf8).write(to: file, options: .atomic)
+                precondition(!recorder.sourceIsCurrent(source))
+            }
+            let clipboard = board.changeCount
+            board.clearContents()
+            precondition(board.setString("owned by another app", forType: .string))
+            let before = cards.count
+            let kept = await recorder.keep(next, plan: plan, displayID: display.id, writer: nil, clipboard: clipboard)
+            precondition(kept == .plain && cards.count == before + 1)
+            let card = cards.last!
+            precondition(card.id != item.id && card.fileURL != file && board.string(forType: .string) == "owned by another app")
+            let length = try await AVURLAsset(url: card.fileURL).load(.duration).seconds
+            precondition(abs(length - (changed ? 0.5 : 1)) < 0.06)
+            precondition(!FileManager.default.fileExists(atPath: next.movieURL.path))
+            precondition(recorder.derivativeDelivery(of: history.item(id: card.id)!) == .local)
+        }
+        try await finish(false)
+        precondition(RegularFileStamp(file) == stamp && leases == 0)
+        try await finish(true)
+        precondition(leases == 0)
+        print("Continue Recording preserved the original, joined two halves and kept a stale-source take separately.")
     }
 
     private static func checkPlainMovieDelivery(

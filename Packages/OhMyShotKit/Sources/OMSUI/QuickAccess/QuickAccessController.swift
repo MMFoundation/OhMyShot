@@ -23,6 +23,7 @@ public final class QuickAccessController {
         /// Asks where to save a copy, and says how it went.
         public var saveAs: (QuickAccessItem) async -> SaveOutcome
         public var open: (QuickAccessItem) -> Void
+        public var continueRecording: ((QuickAccessItem) -> Void)?
         /// Opens the capture in the annotation editor.
         public var annotate: (QuickAccessItem) -> Void
         public var reveal: (QuickAccessItem) -> Void
@@ -2241,6 +2242,10 @@ public final class QuickAccessController {
         case .annotate:
             if keyed { endKeyboard() }
             actions.annotate(item)
+        case .continueRecording:
+            guard item.media == .movie, isCurrent(item), self.item(item.id)?.contentRevision == item.contentRevision else { return }
+            if keyed { endKeyboard() }
+            actions.continueRecording?(item)
         case .open:
             if keyed { endKeyboard() }
             actions.open(item)

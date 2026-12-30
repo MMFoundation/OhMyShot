@@ -4619,6 +4619,40 @@
         }
       }
     },
+    "Couldn’t combine the videos. The new recording will be kept separately." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron combinar los vídeos. La nueva grabación se conservará por separado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de réunir les vidéos. Le nouvel enregistrement sera conservé séparément."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動画を結合できませんでした。新しい録画は別に保存します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法合并视频。新录制的片段会单独保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法合併影片。新錄製的片段將分開保留。"
+          }
+        }
+      }
+    },
     "Couldn’t copy the picture. The clipboard is unchanged." : {
       "localizations" : {
         "es" : {
@@ -7591,6 +7625,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先完成編輯，再上傳目前的版本。"
+          }
+        }
+      }
+    },
+    "Finish the current capture before continuing this recording." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finaliza la captura actual antes de continuar esta grabación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez la capture en cours avant de poursuivre cet enregistrement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進行中のキャプチャを終了してから録画を続けてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先结束当前截取或录制，再继续录制这段视频。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先結束目前的擷取或錄製，再繼續錄製這段影片。"
           }
         }
       }
@@ -20809,6 +20877,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "麥克風已停止傳送聲音，可能已中斷連接。"
+          }
+        }
+      }
+    },
+    "The original recording changed. Choose it again to continue." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La grabación original ha cambiado. Vuelve a seleccionarla para continuar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’enregistrement d’origine a changé. Sélectionnez-le à nouveau pour continuer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元の録画が変更されました。もう一度選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原录制文件已更改，请重新选择后继续。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始錄製檔案已更改，請重新選取後繼續。"
           }
         }
       }

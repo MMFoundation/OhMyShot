@@ -11,6 +11,7 @@ public enum CardCommand: Equatable, Sendable {
     case save
     case saveAs
     case annotate
+    case continueRecording
     case open
     /// Shows the saved copy, or the capture, in Finder.
     case reveal

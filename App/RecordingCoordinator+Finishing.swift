@@ -313,6 +313,13 @@ extension RecordingCoordinator {
                 return .plain
             }
             let sizeReport = RecordingSizeReport.measuring(file.url, targetBytes: targetBytes)
+            if let source = plan?.continuation, output == .video, !salvaged, complete, interruption == nil,
+               await deliverContinuation(source, appending: file.url, displayID: displayID, clipboard: clipboard) {
+                drafts.remove(draft)
+                try? FileManager.default.removeItem(at: file.url)
+                probe.end()
+                return .plain
+            }
             let entry = try await deliver(
                 file, startedAt: draft.info?.startedAt ?? .now, appName: draft.info?.appName ?? plan?.appName,
                 pixelsPerPoint: draft.info?.pixelsPerPoint, displayID: displayID, countsAsRecording: plan != nil,
@@ -499,6 +506,17 @@ extension RecordingCoordinator {
             Log.recording.error("Cursor-camera video render failed; keeping raw recording with Studio project: \(Log.kind(of: error), privacy: .public), \(error.localizedDescription, privacy: .private)")
         }
 
+        // Join the rendered take, never a raw fallback or a movie edited during the render.
+        if let source = plan?.continuation, fallbackOriginal == nil, soundsKept, interruption == nil,
+           await deliverContinuation(source, appending: history.fileURL(for: entry), displayID: displayID, clipboard: clipboard, validTail: {
+               self.history.item(id: entry.id)?.effectiveContentRevision == entry.effectiveContentRevision
+                   && self.canDeliverRecording(id: entry.id, at: self.history.fileURL(for: entry), notify: false)
+           }) {
+            pendingRecoveries[entry.id] = keptDraft
+            recoveryFinished(entry.id)
+            probe.end()
+            return
+        }
         // Only now do we know which file survived: the rendered MP4 or the original after a failed render.
         let sizeReport = RecordingSizeReport.measuring(history.fileURL(for: entry), targetBytes: targetBytes)
         guard await present(

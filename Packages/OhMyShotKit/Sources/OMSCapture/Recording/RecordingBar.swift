@@ -70,6 +70,7 @@ final class RecordingBar: NSView {
     private var outputs: [RecordingOutput: BarButton] = [:]
     private var toggles: [Toggle: BarButton] = [:]
     private let recordButton: BarButton
+    private let continuesMovie: Bool
     private let cancelButton: BarButton
     private var output: RecordingOutput = .video
     private var states: [Toggle: Bool] = [:]
@@ -119,6 +120,7 @@ final class RecordingBar: NSView {
         sourcePixelSize: CGSize = .zero, compact: Bool = false,
         deviceName: @escaping (Toggle, String) -> String? = RecordingBar.lookUpDevice
     ) {
+        self.continuesMovie = choices.continuesMovie
         self.recordsWindow = recordsWindow
         self.showsResolutionChip = showsResolution
         self.sourcePixelSize = sourcePixelSize
@@ -137,7 +139,9 @@ final class RecordingBar: NSView {
         // Built with room, so no chip's size breaks before the bar is first placed (`rearrange`).
         stack.makeRoom()
         if !compact {
-            for output in RecordingOutput.barChoices { stack.addArrangedSubview(makeOutput(output)) }
+            for output in RecordingOutput.barChoices where !continuesMovie || output == .video {
+                stack.addArrangedSubview(makeOutput(output))
+            }
             CapsuleBar.addDivider(to: stack)
         }
         for toggle in Toggle.allCases {
@@ -514,13 +518,17 @@ final class RecordingBar: NSView {
         configureChip(recordButton)
         recordButton.imagePosition = .imageLeading
         recordButton.imageHugsTitle = true
-        recordButton.attributedTitle = NSAttributedString(string: String(localized: "Record", bundle: .module), attributes: [
+        let label = continuesMovie ? String(localized: "Continue", bundle: .module) : String(localized: "Record", bundle: .module)
+        let help = continuesMovie
+            ? String(localized: "Record the next part and save both parts as a new movie (Return)", bundle: .module)
+            : String(localized: "Start recording (Return)", bundle: .module)
+        recordButton.attributedTitle = NSAttributedString(string: label, attributes: [
             .font: Theme.Typeface.label(size: 12, weight: .semibold),
             .foregroundColor: NSColor.labelColor,
         ])
-        recordButton.toolTip = String(localized: "Start recording (Return)", bundle: .module)
-        recordButton.setAccessibilityLabel(String(localized: "Record", bundle: .module))
-        recordButton.setAccessibilityHelp(String(localized: "Start recording (Return)", bundle: .module))
+        recordButton.toolTip = help
+        recordButton.setAccessibilityLabel(label)
+        recordButton.setAccessibilityHelp(help)
         recordButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 92).isActive = true
     }
 
@@ -548,7 +556,7 @@ final class RecordingBar: NSView {
     @objc private func showOptions(_ sender: NSButton) {
         let menu = NSMenu()
         menu.addItem(.sectionHeader(title: String(localized: "Format", bundle: .module)))
-        for (index, output) in RecordingOutput.barChoices.enumerated() {
+        for (index, output) in RecordingOutput.barChoices.enumerated() where !continuesMovie || output == .video {
             let title = switch output {
             case .video, .audio: String(localized: "Video", bundle: .module)
             case .gif: String(localized: "GIF", bundle: .module)
