@@ -420,6 +420,7 @@ final class CompositionRoot {
         let statusItem = makeStatusItem()
         statusItem.tileLayout = { [weak self] in self?.settings.launcherTiles ?? LauncherTileLayout() }
         statusItem.sectionLayout = { [weak self] in self?.settings.menuBarSections ?? ItemLayout() }
+        statusItem.recordingTimerOpensMenu = { [weak self] in self?.settings.recordingTimerOpensMenu == true }
         statusItem.menuBarStyle = { [weak self] in self?.settings.menuBarStyle ?? .cards }
         statusItem.onToggleStyle = { [weak self] in
             guard let self else { return }

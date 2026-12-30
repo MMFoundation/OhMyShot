@@ -219,6 +219,7 @@ extension SettingsTab {
                 SettingsSearchRow(String(localized: "Countdown", bundle: .module), keywords: String(localized: "SEARCH_KEYWORDS_COUNTDOWN", defaultValue: "delay, timer, wait", bundle: .module)),
                 SettingsSearchRow(String(localized: "While recording", bundle: .module), terms: [
                     String(localized: "Show controls", bundle: .module),
+                    String(localized: "Click the timer to open the OhMyShot menu", bundle: .module),
                     String(localized: "Show the pointer", bundle: .module),
                 ], keywords: String(localized: "SEARCH_KEYWORDS_WHILE_RECORDING", defaultValue: "cursor, mouse, toolbar, stop button", bundle: .module)),
                 SettingsSearchRow(String(localized: "Hide", bundle: .module), terms: [

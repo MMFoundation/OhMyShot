@@ -104,7 +104,7 @@ struct LauncherLayoutValidationTests {
         controller.streamControl = stop
         let actions = StatusItemController.RecordingActions(stop: { movieStops += 1 })
         func commands() -> [NSMenuItem] {
-            controller.makeRecordingMenu(actions: actions, paused: false).items.filter { !$0.isSeparatorItem }
+            controller.makeRecordingMenu(actions: actions, paused: false).items.filter { !$0.isSeparatorItem && $0.submenu == nil }
         }
         let before = commands()
         try #require(before.count == 3)

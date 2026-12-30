@@ -84,11 +84,11 @@ struct RecordingSettingsView: View {
         SettingsPane {
             SettingsHeading(title: SettingsSections.recordingControls, first: true)
             SettingsRow(String(localized: "Countdown", bundle: .module), help: [
-                HelpTopic(String(localized: "Show controls", bundle: .module), Text("The control bar shows the time and recording controls and stays out of the video. Click the time in the menu bar to stop while recording or open the controls while paused.", bundle: .module)),
+                HelpTopic(String(localized: "Show controls", bundle: .module), Text("The control bar stays out of the video. Right-click the timer for recording controls. Option-click it to open the OhMyShot menu without stopping.", bundle: .module)),
                 HelpTopic(String(localized: "Hide", bundle: .module), Text("Recordings of an area or a display leave out the menu bar or the Dock, with the wallpaper in their place. They stay on your screen, and a window’s recording never has them.", bundle: .module)),
                 HelpTopic(String(localized: "Recorded area", bundle: .module), Text("How an area you record shows on screen, from the countdown to the end: a white outline, the rest of the display dimmed, or a red frame just outside it. None of it is in the recording. A window or a whole display is not marked.", bundle: .module)),
                 HelpTopic(String(localized: "Audio", bundle: .module), Text("Video or GIF, computer audio, the microphone, clicks, and keystrokes are chosen on the bar under what you are about to record.", bundle: .module)),
-                HelpTopic(String(localized: "Record Audio", bundle: .module), Text("Record Audio saves an M4A using the sources selected on the recording bar. If both are off, choose a source for this recording. Press its shortcut again or click the time in the menu bar to stop.", bundle: .module)),
+                HelpTopic(String(localized: "Record Audio", bundle: .module), Text("Record Audio saves an M4A using the sources selected on the recording bar. If both are off, choose a source for this recording. Press its shortcut again to stop.", bundle: .module)),
                 HelpTopic(String(localized: "Voice Isolation", bundle: .module), Text("When a recording stops, Apple’s voice isolation keeps your voice in the microphone and takes out the sounds around it, such as a fan, typing, or a room’s hum. It can change how your voice sounds. The computer audio is left as it was. Finishing a long recording takes a little longer.", bundle: .module)),
             ]) {
                 Picker(selection: $settings.recordingCountdown) {
@@ -109,6 +109,9 @@ struct RecordingSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(isOn: $settings.recordingShowsControls) {
                         Text("Show controls", bundle: .module)
+                    }
+                    Toggle(isOn: $settings.recordingTimerOpensMenu) {
+                        Text("Click the timer to open the OhMyShot menu", bundle: .module)
                     }
                     Toggle(isOn: replayBinding(\.recordingShowsCursor, change: ReplaySettingsChange.cursor)) {
                         Text("Show the pointer", bundle: .module)

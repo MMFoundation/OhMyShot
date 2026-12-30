@@ -11435,6 +11435,40 @@
         }
       }
     },
+    "Click for the OhMyShot menu or right-click for recording controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic para abrir el menú de OhMyShot o haz clic derecho para ver los controles de grabación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez pour ouvrir le menu OhMyShot ou faites un clic droit pour accéder aux commandes d’enregistrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックでOhMyShotメニューを開き、右クリックで録画コントロールを表示します"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按打开 OhMyShot 菜单，右键点按查看录制控制项"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下打開 OhMyShot 選單，按右鍵顯示錄製控制項"
+          }
+        }
+      }
+    },
     "Click on Picture" : {
       "localizations" : {
         "es" : {
@@ -11465,6 +11499,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按一下圖片"
+          }
+        }
+      }
+    },
+    "Click the timer to open the OhMyShot menu" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir el menú de OhMyShot al hacer clic en el contador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir le menu OhMyShot en cliquant sur le compteur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タイマーをクリックしてOhMyShotメニューを開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按计时器打开 OhMyShot 菜单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下計時器打開 OhMyShot 選單"
           }
         }
       }
@@ -35746,6 +35814,74 @@
         }
       }
     },
+    "OhMyShot menu, recording %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menú de OhMyShot, grabando %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu OhMyShot, enregistrement %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotメニュー、録画中 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 菜单，正在录制 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 選單，正在錄製 %@"
+          }
+        }
+      }
+    },
+    "OhMyShot menu, recording paused at %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menú de OhMyShot, grabación en pausa en %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu OhMyShot, enregistrement en pause à %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShotメニュー、%@で録画を一時停止中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 菜单，录制已暂停，时长 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OhMyShot 選單，錄製已暫停，長度 %@"
+          }
+        }
+      }
+    },
     "OhMyShot needs it to capture your screen." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -41865,36 +42001,36 @@
         }
       }
     },
-    "Record Audio saves an M4A using the sources selected on the recording bar. If both are off, choose a source for this recording. Press its shortcut again or click the time in the menu bar to stop." : {
+    "Record Audio saves an M4A using the sources selected on the recording bar. If both are off, choose a source for this recording. Press its shortcut again to stop." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grabar audio guarda un M4A con las fuentes seleccionadas en la barra de grabación. Si ambas están desactivadas, puedes elegir una fuente para esta grabación. Para detenerla, vuelve a pulsar el atajo o haz clic en el tiempo de la barra de menús."
+            "value" : "Grabar audio guarda un M4A con las fuentes seleccionadas en la barra de grabación. Si ambas están desactivadas, elige una para esta grabación. Vuelve a pulsar el atajo para detenerla."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enregistrer l’audio crée un fichier M4A avec les sources choisies dans la barre d’enregistrement. Si les deux sont désactivées, choisissez une source pour cet enregistrement. Pour arrêter, utilisez à nouveau son raccourci ou cliquez sur la durée dans la barre des menus."
+            "value" : "Enregistrer l’audio crée un fichier M4A avec les sources choisies dans la barre d’enregistrement. Si les deux sont désactivées, choisissez une source pour cet enregistrement. Appuyez à nouveau sur le raccourci pour arrêter."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「オーディオを収録」は、収録バーで選択した音声をM4Aで保存します。両方がオフの場合は、今回の収録に使う音声を選べます。停止するには、もう一度ショートカットを押すか、メニューバーの収録時間をクリックします。"
+            "value" : "「オーディオを録音」では録画バーで選択した音源をM4Aに保存します。どちらもオフの場合は、今回使う音源を選択します。もう一度ショートカットを押すと停止します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“录制音频”将录制栏选中的音源存为 M4A 文件。两个音源都关闭时，可以单独为本次录制选择音源。再次按下快捷键或点按菜单栏上的录制时长即可停止。"
+            "value" : "“录制音频”会将录制栏所选的音源保存为 M4A。如果两个音源都已关闭，请为这次录制选择音源。再次按下快捷键即可停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「錄製音訊」會將錄製列選取的音源存為 M4A 檔案。兩個音源都關閉時，可以單獨為這次錄製選擇音源。再次按下快速鍵或按一下選單列上的錄製時間即可停止。"
+            "value" : "「錄製音訊」會將錄製列所選的音源儲存為 M4A。若兩個音源皆已關閉，請為這次錄製選擇音源。再按一次快速鍵即可停止。"
           }
         }
       }
@@ -57437,36 +57573,36 @@
         }
       }
     },
-    "The control bar shows the time and recording controls and stays out of the video. Click the time in the menu bar to stop while recording or open the controls while paused." : {
+    "The control bar stays out of the video. Right-click the timer for recording controls. Option-click it to open the OhMyShot menu without stopping." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La barra muestra el tiempo y los controles de grabación sin aparecer en el vídeo. Haz clic en el tiempo de la barra de menús para detener la grabación o, si está en pausa, abrir los controles."
+            "value" : "La barra de controles no aparece en el vídeo. Haz clic derecho en el contador para ver los controles de grabación. Pulsa Opción y haz clic para abrir el menú de OhMyShot sin detener la grabación."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La barre affiche la durée et les commandes sans apparaître dans la vidéo. Cliquez sur la durée dans la barre des menus pour arrêter l’enregistrement ou, en pause, afficher les commandes."
+            "value" : "La barre de commandes reste invisible dans la vidéo. Faites un clic droit sur le compteur pour accéder aux commandes d’enregistrement. Faites un clic avec Option pour ouvrir le menu OhMyShot sans arrêter l’enregistrement."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コントロールバーには時間と収録操作が表示され、ビデオには映りません。メニューバーの時間をクリックすると、収録中は停止し、一時停止中は操作メニューが開きます。"
+            "value" : "コントロールバーは録画に映りません。タイマーを右クリックして録画コントロールを表示します。Optionキーを押しながらクリックすると、録画を止めずにOhMyShotメニューを開けます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控制栏显示录制时间和操作按钮，不会出现在视频中。录制时点按菜单栏中的时间可停止录制，暂停时点按则打开操作菜单。"
+            "value" : "控制栏不会出现在视频里。右键点按计时器可查看录制控制项。按住 Option 点按，可在不中断录制的情况下打开 OhMyShot 菜单。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控制列顯示錄製時間和操作按鈕，不會出現在影片中。錄製時按一下選單列中的時間可停止錄製，暫停時按一下則會開啟操作選單。"
+            "value" : "控制列不會出現在影片中。用滑鼠右鍵按一下計時器可顯示錄製控制項。按住 Option 並按一下，即可在不中斷錄製的情況下打開 OhMyShot 選單。"
           }
         }
       }

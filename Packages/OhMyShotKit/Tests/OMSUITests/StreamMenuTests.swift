@@ -50,7 +50,7 @@ struct StreamMenuTests {
         controller.showRecording(elapsed: "00:06", paused: true, actions: actions)
         let paused = controller.makeRecordingMenu(actions: actions, paused: true)
         #expect(paused.items.first?.title == "End broadcast")
-        #expect(paused.items.filter { !$0.isSeparatorItem }.count == 3)
+        #expect(paused.items.filter { !$0.isSeparatorItem }.count == 4)
         #expect(button.accessibilityLabel()?.contains("Live") == true)
         #expect(button.accessibilityLabel()?.contains("00:06") == true)
         controller.setVisible(false)

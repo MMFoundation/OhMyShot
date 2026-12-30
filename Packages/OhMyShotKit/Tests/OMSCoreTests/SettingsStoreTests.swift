@@ -5,6 +5,11 @@ import Testing
 
 @MainActor
 struct SettingsStoreTests {
+    @Test func openingTheMenuFromTheRecordingTimerIsOptIn() throws {
+        try expectSettingPersists(\.recordingTimerOpensMenu, defaultValue: false)
+        try expectSettingResets(\.recordingTimerOpensMenu, defaultValue: false)
+    }
+
     @Test func recordingZoomChoicesIncludeDefaultsAndSavedIntermediateScales() throws {
         let (settings, defaults, cleanUp) = try makeSettings()
         defer { cleanUp() }

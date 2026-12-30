@@ -178,6 +178,46 @@ struct LauncherCommandRegressionTests {
         #expect(layout.rows.last?.entries.first?.keyEquivalent == "q")
     }
 
+    @Test(arguments: [false, true])
+    func recordingMenuLetsYouUseAppCommandsWithoutStopping(paused: Bool) throws {
+        _ = NSApplication.shared
+        var captures = 0
+        var stops = 0
+        let entry = Entry(title: "Fixture area", shortcut: .captureArea, immediate: true) { captures += 1 }
+        let controller = StatusItemController(captureEntries: [entry], openSettings: {}, editShortcut: { _ in }, quit: {})
+        let controls = controller.makeRecordingMenu(actions: .init(stop: { stops += 1 }), paused: paused)
+        let menu = try #require(controls.items.compactMap(\.submenu).first)
+        let command = try #require(menu.items.first { $0.title == entry.title })
+        let action = try #require(command.action)
+        #expect(NSApplication.shared.sendAction(action, to: command.target, from: command))
+        #expect(captures == 1 && stops == 0)
+        #expect(menu.items.contains { $0.keyEquivalent == "," })
+    }
+
+    @Test func timerClickHonorsThePreferenceAndKeepsControlsReachable() throws {
+        _ = NSApplication.shared
+        let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
+        defer { controller.endRecording(); controller.setVisible(false) }
+        var opens = false
+        controller.recordingTimerOpensMenu = { opens }
+        for paused in [false, true] {
+            for enabled in [false, true] {
+                opens = enabled
+                controller.showRecording(elapsed: "0:12", paused: paused, stop: { Issue.record("Unexpected Stop") })
+                #expect(controller.recordingClick(right: true, modifiers: []) == .controls)
+                #expect(controller.recordingClick(right: false, modifiers: .control) == .controls)
+                #expect(controller.recordingClick(right: false, modifiers: .option) == .launcher)
+                let expected: StatusItemController.RecordingClick = enabled ? .launcher : (paused ? .controls : .stop)
+                #expect(controller.recordingClick(right: false, modifiers: []) == expected)
+                if enabled {
+                    let button = try #require(controller.statusBarButton)
+                    #expect(button.accessibilityLabel()?.contains("OhMyShot") == true)
+                    #expect(button.accessibilityLabel()?.contains("0:12") == true)
+                }
+            }
+        }
+    }
+
     @Test func recordingWithHiddenControlsCanReportTheActualAudioSource() throws {
         let controller = StatusItemController(captureEntries: [], openSettings: {}, editShortcut: { _ in }, quit: {})
         let menu = controller.makeRecordingMenu(actions: .init(audioStatus: "Computer audio only", stop: {}), paused: false)
@@ -191,12 +231,12 @@ struct LauncherCommandRegressionTests {
         func separators(_ actions: StatusItemController.RecordingActions) -> [Bool] {
             controller.makeRecordingMenu(actions: actions, paused: false).items.map(\.isSeparatorItem)
         }
-        #expect(separators(.init(stop: {})) == [false])
-        #expect(separators(.init(togglePause: {}, stop: {})) == [false, true, false])
+        #expect(separators(.init(stop: {})) == [false, true, false])
+        #expect(separators(.init(togglePause: {}, stop: {})) == [false, true, false, true, false])
         let all = StatusItemController.RecordingActions(
             togglePause: {}, toggleMicrophone: {}, drawOnScreen: {}, toggleCameraFill: {}, stop: {}, delete: {}
         )
-        #expect(separators(all) == [false, false, false, false, true, false, true, false])
+        #expect(separators(all) == [false, false, false, false, true, false, true, false, true, false])
     }
 
     @Test func nativeMenuKeepsExactlyOneDebugSettingsAndQuitWithOrWithoutApp() {

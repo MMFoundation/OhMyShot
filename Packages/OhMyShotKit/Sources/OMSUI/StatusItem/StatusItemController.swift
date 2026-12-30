@@ -235,6 +235,7 @@ public final class StatusItemController {
     private var wantsVisible = false
     /// Actions while recording; nil when idle.
     private var recordingActions: RecordingActions?
+    public var recordingTimerOpensMenu: () -> Bool = { false }
     private var recordingPaused = false
     private var recordingElapsed = ""
     private var exportProgress: Progress?
@@ -245,7 +246,7 @@ public final class StatusItemController {
     private var replayActive = false
     /// Compact duration label shown in VoiceOver accessibility descriptions while Instant Replay is active (e.g. "30s", "2m").
     private var replayDurationLabel: String?
-    /// While recording or making a GIF, the item shows that in place of the icon and its menu.
+    /// Keep the timer visible while recording or making a GIF, even if the user normally hides the icon.
     private var showsActivity = false
     /// The symbol a progress shows, so a change of what is being made changes it.
     private var shownSymbol: String?
@@ -520,10 +521,10 @@ public final class StatusItemController {
         showRecording(elapsed: elapsed, paused: paused, actions: RecordingActions(stop: stop))
     }
 
-    /// While recording: shows elapsed time and paused state, with a compact control menu on right-click or
-    /// when clicked while paused.
+    /// Show elapsed time and paused state. Right-click always opens controls, including the application menu.
     public func showRecording(elapsed: String, paused: Bool, actions: RecordingActions) {
-        dismissLauncher()
+        // The elapsed timer ticks every second. Only entering recording mode closes an existing launcher.
+        if recordingActions == nil { dismissLauncher() }
         recordingActions = actions
         recordingElapsed = elapsed
         recordingPaused = paused
@@ -535,7 +536,8 @@ public final class StatusItemController {
         item.length = NSStatusItem.variableLength
         guard let button = item.button else { return }
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        let symbol = paused ? "pause.circle" : "stop.circle"
+        let opensMenu = recordingTimerOpensMenu()
+        let symbol = paused ? "pause.circle" : (opensMenu ? "record.circle" : "stop.circle")
         if button.action != #selector(StatusItemMenuTarget.stopClicked(_:)) || shownSymbol != symbol {
             shownSymbol = symbol
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -547,6 +549,14 @@ public final class StatusItemController {
         }
         let title = paused ? String(localized: "Paused \(elapsed)", bundle: .module) : elapsed
         setActivityTitle(includingStream(title), on: button)
+        if opensMenu {
+            button.setAccessibilityHelp(String(localized: "Click for the OhMyShot menu or right-click for recording controls", bundle: .module))
+            let label = paused
+                ? String(localized: "OhMyShot menu, recording paused at \(elapsed)", bundle: .module)
+                : String(localized: "OhMyShot menu, recording \(elapsed)", bundle: .module)
+            button.setAccessibilityLabel(includingStream(label))
+            return
+        }
         button.setAccessibilityHelp(paused
             ? String(localized: "Recording paused — click for options", bundle: .module)
             : String(localized: "Click to stop recording, or right-click for options", bundle: .module))
@@ -564,14 +574,26 @@ public final class StatusItemController {
         if button.toolTip != nil { button.toolTip = nil }
     }
 
+    enum RecordingClick { case controls, launcher, stop }
+
+    func recordingClick(right: Bool, modifiers: NSEvent.ModifierFlags) -> RecordingClick {
+        if right || modifiers.contains(.control) { return .controls }
+        if modifiers.contains(.option) || recordingTimerOpensMenu() { return .launcher }
+        return recordingPaused ? .controls : .stop
+    }
+
     private func handleRecordingClick() {
-        guard let actions = recordingActions else { return }
-        let isRightClick = NSApp.currentEvent?.type == .rightMouseUp
-        if (isRightClick || recordingPaused), let button = statusItem?.button {
+        guard let actions = recordingActions, let button = statusItem?.button else { return }
+        let event = NSApp.currentEvent
+        switch recordingClick(right: event?.type == .rightMouseUp, modifiers: event?.modifierFlags ?? []) {
+        case .controls:
+            dismissLauncher()
             let menu = makeRecordingMenu(actions: actions, paused: recordingPaused)
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
-        } else {
-            actions.stop()
+        case .launcher:
+            toggleLauncher(native: menuBarStyle() == .nativeMenu)
+        case .stop:
+            if launcher.isShown { dismissLauncher() } else { actions.stop() }
         }
     }
 
@@ -583,8 +605,7 @@ public final class StatusItemController {
             menu.addItem(item)
         }
 
-        // This menu replaces the whole launcher while the ordinary recorder owns the icon. Keep
-        // a way back to the active production desk without stopping either output.
+        // Keep the desk and broadcast controls one click away even when both outputs are running.
         if let studio = captureEntries.first(where: { $0.id == "liveProduction" }),
            studio.isActiveStatus?() == true, studio.isHidden?() != true {
             menu.addItem(activeItem(for: studio))
@@ -623,6 +644,11 @@ public final class StatusItemController {
                 symbol: "web.camera", action: toggleCameraFill)
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+        let application = NSMenuItem(title: appName, action: nil, keyEquivalent: "")
+        application.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
+        application.submenu = makeMenu()
+        menu.addItem(application)
+        menu.addItem(.separator())
         add(String(localized: "Stop Recording", bundle: .module), symbol: "stop.circle", action: actions.stop)
         if let delete = actions.delete {
             menu.addItem(.separator())
@@ -664,6 +690,7 @@ public final class StatusItemController {
     /// the menu still there; the card comes when it is done. Shown even when Settings hides the icon, as while
     /// recording, since it says the recording isn't kept yet.
     public func showProgress(_ progress: Progress) {
+        if recordingActions != nil { dismissLauncher() }
         exportProgress = progress
         recordingActions = nil
         recordingPaused = false
@@ -690,6 +717,7 @@ public final class StatusItemController {
     /// Settings hides it.
     public func endRecording() {
         guard showsActivity else { return }
+        if recordingActions != nil { dismissLauncher() }
         showsActivity = false
         shownSymbol = nil
         exportProgress = nil
@@ -732,15 +760,18 @@ public final class StatusItemController {
         menuTarget.launcher = { [weak self] in
             guard let self else { return }
             let isRightClick = NSApp.currentEvent?.type == .rightMouseUp
-            if (isRightClick || menuBarStyle() == .nativeMenu), let button = statusItem?.button {
-                dismissLauncher()
-                let menu = makeMenu()
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
-            } else if launcher.isShown {
-                dismissLauncher()
-            } else {
-                showLauncher()
-            }
+            toggleLauncher(native: isRightClick || menuBarStyle() == .nativeMenu)
+        }
+    }
+
+    private func toggleLauncher(native: Bool) {
+        if native, let button = statusItem?.button {
+            dismissLauncher()
+            makeMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+        } else if launcher.isShown {
+            dismissLauncher()
+        } else {
+            showLauncher()
         }
     }
 

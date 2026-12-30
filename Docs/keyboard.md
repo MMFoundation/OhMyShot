@@ -273,8 +273,11 @@ the area is framed, Return (or a double-click inside) records and Escape ends an
 For window and full-screen recordings, choose a resolution cap (Original, 4K, 1440p, 1080p, or 720p) or a target
 file size on the recording bar. During the countdown, click inside the countdown circle to skip the remaining
 seconds and start immediately, or click the `×` badge or press Escape to cancel. Either the Record Screen
-or Record Audio shortcut cancels a countdown or stops an active recording. Click the time in the menu bar
-to stop, or right-click for recording controls. While paused, either click opens the controls.
+or Record Audio shortcut cancels a countdown or stops an active recording. Right-click the timer for recording
+controls and the full **OhMyShot** submenu. Option-click the timer to open your usual launcher without stopping.
+By default a click stops the recording or opens the controls while paused. In Settings › Recording & Replay ›
+While recording, turn on **Click the timer to open the OhMyShot menu** to use a single click for the launcher.
+Stop Recording remains in the controls and the launcher.
 
 ## Instant Replay
 

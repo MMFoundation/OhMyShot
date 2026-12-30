@@ -380,7 +380,7 @@ struct CaptureLauncherTests {
             paused: false
         )
         let activeTitles = active.items.filter { !$0.isSeparatorItem }.map(\.title)
-        #expect(activeTitles.count == 5)
+        #expect(activeTitles.count == 6)
         #expect(activeTitles.contains(String(localized: "Pause", bundle: .module)))
         #expect(activeTitles.contains(String(localized: "Mute Microphone", bundle: .module)))
         #expect(activeTitles.contains(String(localized: "Draw on Screen", bundle: .module)))
@@ -392,7 +392,7 @@ struct CaptureLauncherTests {
             paused: true
         )
         let pausedTitles = paused.items.filter { !$0.isSeparatorItem }.map(\.title)
-        #expect(pausedTitles.count == 3)
+        #expect(pausedTitles.count == 4)
         #expect(pausedTitles.contains(String(localized: "Resume", bundle: .module)))
         #expect(pausedTitles.contains(String(localized: "Unmute Microphone", bundle: .module)))
     }
@@ -405,9 +405,10 @@ struct CaptureLauncherTests {
                 actions: .init(toggleCameraFill: { toggles += 1 }, cameraFills: fills, stop: {}), paused: false
             ).items.filter { !$0.isSeparatorItem }.map(\.title)
         }
-        #expect(titles(true) == [String(localized: "Show Camera in a Bubble", bundle: .module), String(localized: "Stop Recording", bundle: .module)])
+        #expect(titles(true) == [String(localized: "Show Camera in a Bubble", bundle: .module), AppIdentity.displayName,
+                                 String(localized: "Stop Recording", bundle: .module)])
         #expect(titles(false).first == String(localized: "Fill the Recording with the Camera", bundle: .module))
-        #expect(controller.makeRecordingMenu(actions: .init(stop: {}), paused: false).items.count == 1)
+        #expect(controller.makeRecordingMenu(actions: .init(stop: {}), paused: false).items.count == 3)
     }
 
     /// The launcher watches for a click in another app while it is open, once however often it is shown, and such a

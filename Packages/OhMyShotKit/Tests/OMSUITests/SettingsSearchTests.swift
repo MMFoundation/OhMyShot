@@ -106,10 +106,12 @@ struct SettingsSearchTests {
     /// lands, and a pane with one comes before a pane found only by a hidden word.
     @Test func whatAPaneShowsComesFirst() {
         #expect(SettingsTab.screenshots.matches("clipboard")?.first == "Clipboard")
-        // Capture and Shortcuts show Self-Timer; Recording only knows its Countdown by "timer".
+        // The visible timer preference outranks the Countdown row, which only lists it as a keyword.
         let timer = SettingsTab.found("timer").map(\.tab)
         #expect(timer.first == .capture)
-        #expect(timer.last == .recording, "\(timer)")
+        #expect(timer.contains(.shortcuts) && timer.contains(.recording))
+        #expect(SettingsTab.recording.row(matching: "timer") == "While recording")
+        #expect(SettingsTab.recording.matches("timer")?.first == "Click the timer to open the OhMyShot menu")
         let accessibility = SettingsTab.found("Accessibility").map(\.tab)
         #expect(accessibility.contains(.text) && accessibility.contains(.permissions))
     }

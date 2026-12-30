@@ -589,6 +589,11 @@ public final class SettingsStore {
         didSet { defaults.set(recordingShowsControls, forKey: Key.recordingShowsControls) }
     }
 
+    /// A primary click on the recording timer opens the normal menu instead of stopping the recording.
+    public var recordingTimerOpensMenu: Bool {
+        didSet { defaults.set(recordingTimerOpensMenu, forKey: Key.recordingTimerOpensMenu) }
+    }
+
     /// Whether recordings show the keys pressed. Toggled on the recording bar.
     public var recordingShowsKeystrokes: Bool {
         didSet { defaults.set(recordingShowsKeystrokes, forKey: Key.recordingShowsKeystrokes) }
@@ -1099,6 +1104,7 @@ public final class SettingsStore {
             .recordingMicrophoneID: Default.recordingMicrophoneID,
             .recordingIsolatesVoice: false,
             .recordingShowsControls: true,
+            .recordingTimerOpensMenu: false,
             .recordingCamera: false,
             .recordingCameraID: Default.recordingCameraID,
             .recordingCameraShape: Default.recordingCameraStyle.shape.rawValue,
@@ -1205,6 +1211,7 @@ public final class SettingsStore {
         recordingMicrophoneID = defaults.string(forKey: Key.recordingMicrophoneID) ?? Default.recordingMicrophoneID
         recordingIsolatesVoice = defaults.bool(forKey: Key.recordingIsolatesVoice)
         recordingShowsControls = defaults.bool(forKey: Key.recordingShowsControls)
+        recordingTimerOpensMenu = defaults.bool(forKey: Key.recordingTimerOpensMenu)
         recordingCamera = defaults.bool(forKey: Key.recordingCamera)
         recordingCameraID = defaults.string(forKey: Key.recordingCameraID) ?? Default.recordingCameraID
         recordingCameraStyle = CameraStyle(
@@ -1427,6 +1434,7 @@ public final class SettingsStore {
         recordingMicrophoneID = fresh.recordingMicrophoneID
         recordingIsolatesVoice = fresh.recordingIsolatesVoice
         recordingShowsControls = fresh.recordingShowsControls
+        recordingTimerOpensMenu = fresh.recordingTimerOpensMenu
         recordingShowsKeystrokes = fresh.recordingShowsKeystrokes
         recordingKeystrokeMode = fresh.recordingKeystrokeMode
         recordingKeepsKeysForStudio = fresh.recordingKeepsKeysForStudio
@@ -1628,6 +1636,7 @@ public final class SettingsStore {
         case recordingMicrophoneID
         case recordingIsolatesVoice
         case recordingShowsControls
+        case recordingTimerOpensMenu
         case recordingCamera
         case recordingCameraID
         case recordingCameraShape
