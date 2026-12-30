@@ -17,6 +17,9 @@ public struct ReleaseNotesPreview: View {
                 Text(headline).font(.system(size: 17, weight: .bold)).accessibilityAddTraits(.isHeader)
             }
             ReleaseChanges(blocks: content.blocks, compact: true)
+                // The scroll view limits the height. Keep every wrapped line when AppKit
+                // applies the measured frame to the hosting view.
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18).padding(.vertical, 16)

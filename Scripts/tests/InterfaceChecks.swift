@@ -352,6 +352,33 @@ enum InterfaceChecks {
         let ready = try await inspect(window, "update-ready")
         precondition(ready.named.count == 2 && !window.isKeyWindow)
         precondition(window.frame.width == size.width, "Update width changed from \(size.width) to \(window.frame.width) in \(language)")
+        if language == "en" && !dark {
+            try await checkWrappedNotes(panel, window: window, disclosure: toggle)
+        }
+    }
+
+    /// At the standard offer width each of these paragraphs needs two lines. The scroll bar
+    /// can still show the full document height when individual paragraphs are truncated.
+    private static func checkWrappedNotes(_ panel: UpdateWindow, window: NSWindow, disclosure: NSButton) async throws {
+        let body = "Choose how to display the captions on your screen and whether to include them when you save your recording."
+        let features = (1...7).map { "- **Recording option \($0).** \(body)" }.joined(separator: "\n")
+        let notes = """
+        ### Recording controls
+
+        \(features)
+
+        Additional information about the available recording tools and their respective keyboard shortcuts can be found in Settings.
+
+        More information
+        """
+        panel.show(title: "Update", detail: "Recording controls", notes: notes,
+                   buttons: UpdateWindow.offerButtons(downloaded: false), close: .later, focus: false) { _ in preconditionFailure() }
+        precondition(disclosure.sendAction(disclosure.action, to: disclosure.target))
+        let report = try await inspect(window, "update-wrapped")
+        let paragraphs = report.tree.filter { $0.role == "AXStaticText" && $0.path.contains("AXScrollArea") }
+        guard let singleLine = paragraphs.last?.frame.last else { throw CocoaError(.fileReadUnknown) }
+        precondition(paragraphs.count == 9 && paragraphs.prefix(7).allSatisfy { $0.frame[3] >= 2 * singleLine },
+                     "Expanded update notes truncated a paragraph")
     }
 
     private static func checkProjectContext() async throws {

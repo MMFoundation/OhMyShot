@@ -13,15 +13,16 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ### Live captions and recording controls
 
-- **Read along as you record.** Turn on Live Captions in Settings › Recording & Replay. Choose microphone or computer audio and the spoken language. With the language packs installed, your Mac can translate as you speak.
-- **Choose what viewers see.** Drag or resize the captions and adjust the font, size, background and opacity. Keep them on your screen, include them in the video or save a separate SRT file.
-- **Continue a recording.** Right-click a MOV or MP4 thumbnail in Quick Access and choose “Continue Recording…” to start the next take. OhMyShot joins both takes in a new MP4, keeps the original and skips automatic upload for the combined video.
-- **Open the menu without stopping.** Option-click the recording timer for the OhMyShot menu. Right-click for recording controls. You can also set a regular click to open the menu.
-- **Zoom in on an edge.** Hold Z while selecting an area for a screenshot. Release it on either display to return to your usual view. Customize the magnifier and guide lines in Capture Setup.
-- **Switch to a window with Space.** In Capture Area, press Space before dragging to choose a window. Hold Shift-Space to move a highlighted area with the pointer.
-- **Keep the crosshair in sight.** When the magnifier sits beside the pointer, macOS moves the crosshair as the screenshot loads. If you hide desktop icons during capture, OhMyShot can reuse the prepared wallpaper for the next shot.
+- **Turn on Live Captions in Recording & Replay.** Transcribe recorded audio and translate it on your Mac.
+- **Move, resize and style captions.** Show them on screen, add them to the video or save an SRT file.
+- **Continue a recording from Quick Access.** Right-click a video to add a take. The original stays intact.
+- **Open the menu without stopping.** Option-click the timer. Right-click for recording controls.
+- **Zoom in while selecting a screenshot area.** Hold Z to magnify an edge. Adjust guide lines in Capture Setup.
+- **Press Space to select a window in Capture Area.** Hold Shift-Space to move a highlighted area with the pointer.
+- **Keep the crosshair in view.** macOS moves it when the magnifier sits beside the pointer.
+- **Hide desktop icons for consecutive screenshots.** OhMyShot can reuse the prepared wallpaper for the next shot.
 
-Thanks to [@akaready] for the capture improvements ([#184], [#185], [#186]) and [@LISMSDXMT] for suggesting the recording features ([#181], [#182], [#183]).
+Thanks to [@akaready] for the capture tools ([#184], [#185], [#186]) and [@LISMSDXMT] for the recording ideas ([#181], [#182], [#183]).
 
 [Changes in this release][0.15.0 changes]
 

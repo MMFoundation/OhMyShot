@@ -12,7 +12,8 @@
 - **Abre el menú sin detener la grabación.** Mantén pulsada Opción y haz clic en el temporizador para abrir el menú de OhMyShot. El botón derecho muestra los controles de grabación. También puedes configurar el menú para abrirlo con un clic normal.
 - **Amplía los bordes con Z.** Mantén pulsada la tecla Z al seleccionar el área de una captura. Al soltarla, incluso en otra pantalla, vuelves a la vista habitual. Puedes ajustar la lupa y las líneas de guía en «Cómo capturar».
 - **Selecciona una ventana con la barra espaciadora.** En «Capturar área», pulsa la barra espaciadora antes de arrastrar para elegir una ventana. Mantén pulsadas Mayúsculas y la barra espaciadora para mover el área resaltada con el puntero.
-- **Mantén la cruz a la vista.** Si la lupa está junto al puntero, macOS mueve la cruz mientras se carga la captura. Si ocultas los iconos del escritorio, OhMyShot puede reutilizar el fondo preparado en la siguiente captura.
+- **Mantén la cruz a la vista.** Si la lupa está junto al puntero, macOS mueve la cruz mientras se carga la captura.
+- **Oculta los iconos del escritorio en capturas sucesivas.** OhMyShot puede reutilizar el fondo preparado para la siguiente captura.
 
 ## [0.14.1] - 2026-12-30
 

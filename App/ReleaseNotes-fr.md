@@ -12,7 +12,8 @@
 - **Ouvrez le menu sans interrompre l’enregistrement.** Cliquez sur le minuteur en maintenant la touche Option enfoncée pour ouvrir le menu OhMyShot. Un clic droit affiche les commandes d’enregistrement. Vous pouvez aussi choisir d’ouvrir le menu d’un simple clic.
 - **Agrandissez un bord avec la touche Z.** Maintenez Z enfoncée pendant la sélection d’une zone à capturer. Relâchez la touche, même sur un autre écran, pour revenir à la vue habituelle. Réglez la loupe et les lignes de repère dans « Mode de capture ».
 - **Sélectionnez une fenêtre avec la barre d’espace.** Dans « Capturer une zone », appuyez sur Espace avant de faire glisser le pointeur pour choisir une fenêtre. Maintenez Maj et Espace enfoncées pour déplacer la zone en surbrillance avec le pointeur.
-- **Gardez le réticule en vue.** Lorsque la loupe est à côté du pointeur, macOS déplace le réticule pendant le chargement de la capture. Si vous masquez les icônes du bureau, OhMyShot peut réutiliser le fond d’écran déjà préparé pour la capture suivante.
+- **Gardez le réticule en vue.** Lorsque la loupe est à côté du pointeur, macOS déplace le réticule pendant le chargement de la capture.
+- **Masquez les icônes du bureau pour plusieurs captures.** OhMyShot peut réutiliser le fond d’écran déjà préparé pour la capture suivante.
 
 ## [0.14.1] - 2026-12-30
 
