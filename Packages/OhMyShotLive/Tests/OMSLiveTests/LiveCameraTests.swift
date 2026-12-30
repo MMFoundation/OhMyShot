@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import CoreMediaIO
 import CoreVideo
@@ -53,6 +54,19 @@ struct LiveCameraTests {
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         #expect(Int(dimensions.width) == CameraMedia.width && Int(dimensions.height) == CameraMedia.height)
         #expect(CMFormatDescriptionGetMediaSubType(format) == CameraMedia.pixelFormat)
+
+        // Check the other side of the device through the API used by a camera client.
+        // Never fall back to a default camera, request access, or create a capture session.
+        let source = try #require(AVCaptureDevice(uniqueID: host.deviceUID))
+        #expect(source.uniqueID == host.deviceUID && source.isConnected && source.hasMediaType(.video))
+        let compatible = source.formats.contains { format in
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let fps = Double(CameraMedia.fps)
+            return Int(size.width) == CameraMedia.width && Int(size.height) == CameraMedia.height
+                && CMFormatDescriptionGetMediaSubType(format.formatDescription) == CameraMedia.pixelFormat
+                && format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= fps && $0.maxFrameRate >= fps }
+        }
+        #expect(compatible)
     }
 
     @Test func dedicatedSurfacesPreserveAspectRatioAndClearEveryBar() throws {
