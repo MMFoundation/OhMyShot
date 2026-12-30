@@ -232,7 +232,8 @@ extension OverlayView {
                 }
             }
         }
-        let candidate = hoveredWindow.flatMap { selectedWindows.contains($0) ? nil : $0 }
+        // Return confirms the locked set, never an additional window under the pointer.
+        let candidate = awaitsAnnotation ? nil : hoveredWindow.flatMap { selectedWindows.contains($0) ? nil : $0 }
         let hoveredRect = candidate.flatMap(visiblePart).map(local)
         let hoveredPath = candidate.flatMap { Self.windowPath($0.frame, on: display) }
         cutOutWindows(lockedOnDisplay.map(\.path) + [hoveredPath].compactMap { $0 })

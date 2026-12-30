@@ -107,6 +107,18 @@ struct AllInOneWindowHoverTests {
         #expect(view.windowTint.path == nil && view.border.path != nil)
     }
 
+    @Test func waitingForLockedWindowsDoesNotTintTheUnselectedCandidate() {
+        let view = OverlayView(display: Self.left)
+        defer { view.clear() }
+        view.reset(pointer: CGPoint(x: 150, y: 150), mode: .window, windows: Self.windows, showsToolbar: false, purpose: .annotate)
+        view.setSelectedWindows([Self.across])
+        #expect(view.windowTint.path != nil)
+        view.awaitAnnotation()
+        #expect(view.windowTint.path == nil)
+        #expect(view.lockedBorder.path != nil)
+        #expect(view.room.path?.contains(CGPoint(x: 150, y: 150), using: .evenOdd) == true)
+    }
+
     /// A press keeps the window under it while it stays within the drag threshold (under 4 pixels either way), and lets
     /// it go for good once it is a drag, even when the drag comes back to where it began.
     @Test func aPressIsAClickUntilItIsDragged() throws {

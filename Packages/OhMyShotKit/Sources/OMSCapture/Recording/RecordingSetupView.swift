@@ -177,22 +177,24 @@ final class RecordingSetupView: AreaSetupView<RecordingBar> {
         "\(Int(pixelSize.width)) × \(Int(pixelSize.height))"
     }
 
+    private var selectedWindow: WindowTarget? {
+        guard case .window(let window) = target else { return nil }
+        return window
+    }
+
     private func update() {
-        let isWindow: Bool = if case .window = target { true } else { false }
+        let window = selectedWindow
         let showsResolution = Self.showsResolution(for: target, display: display)
         let native = Self.nativePixelSize(for: target, display: display)
-        bar.update(choices, recordsWindow: isWindow, showsResolution: showsResolution, sourcePixelSize: native)
+        bar.update(choices, recordsWindow: window != nil, showsResolution: showsResolution, sourcePixelSize: native)
         chrome.selection = frameRect
-        chrome.selectionPath = if case .window(let window) = target {
-            OverlayView.windowPath(window.frame, on: display, flipped: true)
-        } else {
-            nil
-        }
+        chrome.selectionPath = window.flatMap { OverlayView.windowPath($0.frame, on: display, flipped: true) }
         chrome.showsHandles = adjustableArea != nil
-        chrome.reading = {
-            if case .window(let window) = target, !window.ownerName.isEmpty { return "\(window.ownerName)  ·  \(pixelReading)" }
-            return pixelReading
-        }()
+        if let window, !window.ownerName.isEmpty {
+            chrome.reading = "\(window.ownerName)  ·  \(pixelReading)"
+        } else {
+            chrome.reading = pixelReading
+        }
         if !sizeCapsule.isHidden { sizeCapsule.sizeFields.show(pixelSize) }
         placeBar()
         setAccessibilityValue(pixelReading)

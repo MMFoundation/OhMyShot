@@ -405,7 +405,7 @@ public final class OverlayController {
     private static let modifierKeys: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
     private static let adjustmentKeys: NSEvent.ModifierFlags = [.shift, .option, .command]
     private var adjustment: HighlightAdjustment?
-    /// The hand that carries it: Space is held, and the mouse button with it.
+    /// Shift-Space picks up a highlight. Holding the mouse button keeps carrying it after Space is released.
     private var hand = (space: false, button: false)
     private var cursorIsHand = false
     private var isCarrying: Bool { hand.space || hand.button }
@@ -502,6 +502,8 @@ public final class OverlayController {
     /// The pointer in global space, and whether the arrow keys moved the crosshair since the mouse last
     /// did: then a color is taken at the crosshair, not under the hidden pointer.
     var pointer: CGPoint?
+    /// Before the first pointer event, Tab must use the same coordinate space as overlay startup.
+    var mouseLocation: () -> CGPoint = { NSEvent.mouseLocation }
     private var nudged = false
     #if DEBUG
     /// Frames to show instead of capturing the screen, for scripted checks of the overlay that must never
@@ -653,7 +655,7 @@ public final class OverlayController {
         updateActiveTimerDelay()
 
         let layout = currentLayout
-        let pointer = NSEvent.mouseLocation
+        let pointer = mouseLocation()
         let pointerDisplay = layout.display(at: pointer) ?? layout.primary
         if usesDemoFrames {
             windowCaptureScene = WindowCatalog.CaptureScene(targets: [], unobscured: [])
@@ -1016,7 +1018,7 @@ public final class OverlayController {
     private func takeInput(pointerDisplay: DisplayInfo?, suppressingInput: Bool = false) {
         guard isActive, !hasInput else { return }
         hasInput = true
-        let pointer = NSEvent.mouseLocation
+        let pointer = mouseLocation()
         preparePanelsForInput(pointer: pointer, pointerDisplay: pointerDisplay, suppressingInput: suppressingInput)
         giveKeyboard(to: pointerDisplay)
         configureCursorForInput(pointer: pointer, pointerDisplay: pointerDisplay)
@@ -4051,14 +4053,20 @@ extension OverlayController: OverlayViewDelegate {
         return (AreaFrame.framed(dragged, on: display, keeping: ratio), ratio)
     }
 
+    /// Only Shift-Space picks up a highlight. Other modifiers can still be down from the capture shortcut.
+    private func shouldCarryHighlight() -> Bool {
+        if hand.button { return true }
+        guard heldModifiers == .shift else { return false }
+        return adjustment != nil || holdHighlight(at: pointer ?? NSEvent.mouseLocation)
+    }
+
     func overlayView(_ view: OverlayView, didPressSpace isRepeat: Bool) {
         if drag != nil {
             drag?.spaceHeld = true
             return
         }
         guard !isRepeat else { return }
-        // Shift alone: the keys of the shortcut that opened the overlay can still be down.
-        if hand.button || (heldModifiers == .shift && (adjustment != nil || holdHighlight(at: pointer ?? NSEvent.mouseLocation))) {
+        if shouldCarryHighlight() {
             setHand(space: true, button: hand.button)
         } else if isAllInOne, view.mode == .area {
             setAllInOneSelection(areaOnly: !allInOneAreaOnly, purpose: allInOneMode, from: view)

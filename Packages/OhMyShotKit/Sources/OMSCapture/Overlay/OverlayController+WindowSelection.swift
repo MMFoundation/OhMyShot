@@ -174,7 +174,7 @@ extension OverlayController {
 
     func overlayView(_ view: OverlayView, cycleAutomaticWindowBackward backward: Bool) -> Bool {
         guard canSelectAutomaticWindow else { return false }
-        let point = pointer ?? NSEvent.mouseLocation
+        let point = pointer ?? mouseLocation()
         let candidates = hoverWindows.filter { AreaFrame.fitted($0.frame, in: view.display.frame) != nil }
         guard let target = WindowCatalog.cycledTarget(
             from: hovered?.window, at: point, in: candidates, backward: backward, hits: pointerHitsWindow

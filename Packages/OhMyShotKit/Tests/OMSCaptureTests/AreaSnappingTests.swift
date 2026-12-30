@@ -385,12 +385,15 @@ struct AreaSnappingTests: OverlayControllerTestSupport {
         session.view.movePointer(to: onButton)
         #expect(session.view.hoveredWindow?.id == window.id && session.view.pickedElement == nil)
         #expect(session.view.confirmWindowSelection(target: session.view.hoveredWindow, element: nil, modifiers: []))
-        if purpose == .record {
-            guard case .window(let target) = session.controller.recordingSetup?.target else { return #expect(Bool(false)) }
-            #expect(target.id == window.id)
-        } else {
-            guard case .window(let target, _) = session.outcome else { return #expect(Bool(false)) }
-            #expect(target.id == window.id)
+        #expect(chosenWindow(in: session, purpose: purpose)?.id == window.id)
+    }
+
+    private func chosenWindow(in session: Session, purpose: OverlayController.Purpose) -> WindowTarget? {
+        switch (purpose, session.controller.recordingSetup?.target, session.outcome) {
+        case (.record, .window(let target), _): target
+        case (.record, _, _): nil
+        case (_, _, .window(let target, _)): target
+        default: nil
         }
     }
 
