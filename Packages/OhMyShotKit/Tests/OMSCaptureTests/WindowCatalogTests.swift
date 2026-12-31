@@ -54,9 +54,9 @@ struct WindowCatalogTests {
         let layout = DisplayLayout(displays: [primary, other])
         let frame = CGRect(x: 100, y: 100, width: 640, height: 480)
         let list = [
-            windowInfo(id: 1, pid: 22, layer: 0, frame: frame),
-            windowInfo(id: 2, pid: 22, layer: 0, frame: frame.offsetBy(dx: 1920, dy: 0)),
-            windowInfo(id: 3, pid: 33, layer: 0, frame: frame.offsetBy(dx: 4000, dy: 0)),
+            windowInfo(id: 1, pid: 22, layer: 0, ownerName: "App", frame: frame),
+            windowInfo(id: 2, pid: 22, layer: 0, ownerName: "App", frame: frame.offsetBy(dx: 1920, dy: 0)),
+            windowInfo(id: 3, pid: 33, layer: 0, ownerName: "App", frame: frame.offsetBy(dx: 4000, dy: 0)),
         ]
         var lookups: [pid_t] = []
         for _ in 0..<2 {
