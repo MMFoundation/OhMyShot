@@ -53,17 +53,7 @@ struct ScreenshotFilesChecks {
         let successful = await files.saveCaptureAs(recording) { true }
         let published = try Data(contentsOf: movieOutput)
         precondition(successful.url == movieOutput && published == bytes)
-        files.chooseRecordingDestination = { _, _, _ in
-            store.delete(recording)
-            _ = try! store.add(data: existing, name: "Movie", fileExtension: "mov", kind: .recording,
-                               pixelWidth: 100, pixelHeight: 60, appName: nil)
-            return movieOutput
-        }
-        let replaced = await files.saveCaptureAs(recording) { true }
-        let afterReplacement = try Data(contentsOf: movieOutput)
-        precondition(replaced.failure != nil && afterReplacement == bytes)
-        let staleMovie = await files.saveCapture(recording, asks: false)
-        precondition(staleMovie.failure != nil)
+        try await checkReplacedRecording(files, recording: recording, store: store, destination: movieOutput, saved: bytes)
         let handoffs = root.appending(path: "Handoffs", directoryHint: .isDirectory)
         func handOver(_ entry: HistoryItem) -> URL? {
             try? files.fileToHandOver(store.fileURL(for: entry), output: .standard, expected: entry, in: handoffs).get()
@@ -165,7 +155,7 @@ struct ScreenshotFilesChecks {
         precondition(editedBytes == png)
         let saved = await files.saveScreenshot(fileAt: file, entry: edited, asks: false, output: .standard)
         precondition(saved.url?.pathExtension == "png")
-        try await checkFinderLocations(files, store: store, stale: [recording, selected, entry], current: edited,
+        try await checkFinderLocations(files, store: store, stale: [selected, entry], current: edited,
                                        export: saved.url, external: movieOutput)
         let shortcut = try await files.shortcutFile(for: edited)
         precondition(shortcut.type == .png && shortcut.name.hasSuffix(".png") && shortcut.data == png)

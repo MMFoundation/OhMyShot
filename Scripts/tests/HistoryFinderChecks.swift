@@ -3,6 +3,23 @@ import OMSCore
 @testable import OhMyShot
 
 extension ScreenshotFilesChecks {
+    static func checkReplacedRecording(
+        _ files: ScreenshotFiles, recording: HistoryItem, store: HistoryStore, destination: URL, saved: Data
+    ) async throws {
+        files.chooseRecordingDestination = { _, _, _ in
+            store.delete(recording)
+            _ = try! store.add(data: Data([9]), name: "Movie", fileExtension: "mov", kind: .recording,
+                               pixelWidth: 100, pixelHeight: 60, appName: nil)
+            return destination
+        }
+        let replaced = await files.saveCaptureAs(recording) { true }
+        let afterReplacement = try Data(contentsOf: destination)
+        precondition(replaced.failure != nil && afterReplacement == saved)
+        let staleMovie = await files.saveCapture(recording, asks: false)
+        precondition(staleMovie.failure != nil)
+        precondition(files.finderURL(for: recording) == nil)
+    }
+
     static func checkFinderLocations(
         _ files: ScreenshotFiles, store: HistoryStore, stale: [HistoryItem], current: HistoryItem, export: URL?, external: URL
     ) async throws {
