@@ -1147,7 +1147,7 @@ public final class HistoryStore: Sendable {
         var current = try currentItem(matching: item)
         guard current.effectiveContentRevision == item.effectiveContentRevision else { throw HistoryImageBatch.Failure.changed }
         current.savedCopy = copy
-        current.savedRevision = item.effectiveContentRevision
+        current.savedRevision = copy == nil ? nil : item.effectiveContentRevision
         try writeRecord(current)
     }
 

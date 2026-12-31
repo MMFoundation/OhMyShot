@@ -491,9 +491,8 @@ extension CompositionRoot {
 
     /// Shows the copy that was saved, where there is one, rather than Capture History's own file.
     private func showInFinder(_ entry: HistoryItem) {
-        guard mayDeliver(entry) else { return }
-        let saved = history.item(id: entry.id)?.currentSavedURL(in: settings.exportDirectory)
-        NSWorkspace.shared.activateFileViewerSelecting([saved ?? history.fileURL(for: entry)])
+        guard mayDeliver(entry), let file = files.finderURL(for: entry) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     func makeHistoryWindow() -> HistoryWindowController {

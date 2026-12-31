@@ -22,6 +22,8 @@ final class ScreenshotFiles {
     var recordingCopied: ((UUID) -> Void)?
     /// A picture could not be made for the clipboard, which stays as it was: said by the pointer, where a beep said nothing.
     var copyFailed: (() -> Void)?
+    /// The file was published, but History cannot point to it on the next Show in Finder.
+    var savedLocationFailed: ((URL) -> Void)?
     lazy var recovery = ScreenshotRecovery(files: self)
     var willUploadCapture: ((UUID, Bool) -> Void)?
     var hasLocalResult: ((UUID) -> Bool)?
@@ -197,9 +199,21 @@ final class ScreenshotFiles {
         }
     }
 
+    private func currentVersion(of entry: HistoryItem) -> HistoryItem? {
+        guard let current = history.item(forFileAt: history.fileURL(for: entry)),
+              current.id == entry.id, current.kind == entry.kind,
+              current.effectiveContentRevision == entry.effectiveContentRevision else { return nil }
+        return current
+    }
+
     private func isCurrent(_ entry: HistoryItem) -> Bool {
-        guard let current = history.item(forFileAt: history.fileURL(for: entry)) else { return false }
-        return current.id == entry.id && current.kind == entry.kind && current.effectiveContentRevision == entry.effectiveContentRevision
+        currentVersion(of: entry) != nil
+    }
+
+    /// A card may predate the export, or a different capture may now have the same name.
+    func finderURL(for entry: HistoryItem) -> URL? {
+        guard let current = currentVersion(of: entry) else { return nil }
+        return current.currentSavedURL(in: settings.exportDirectory) ?? history.fileURL(for: current)
     }
 
     /// Keep the original identity through conversion. The same name may be used again after deletion.
@@ -350,9 +364,6 @@ final class ScreenshotFiles {
         if entry.kind == .screenshot, ExportedFiles.isPicture(url) {
             return await saveScreenshot(fileAt: url, entry: entry, asks: asks, output: overrideOutput)
         }
-        guard isCurrent(entry) else {
-            return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: settings.exportDirectory)), "Saving")
-        }
         return saveRecording(fileAt: url, of: entry)
     }
 
@@ -360,12 +371,26 @@ final class ScreenshotFiles {
     /// name and kind.
     func saveRecording(fileAt url: URL, of entry: HistoryItem? = nil) -> SaveOutcome {
         let directory = settings.exportDirectory
+        // Studio and the recording window supply just the URL. External players have no History entry.
+        let source = history.item(forFileAt: url)
+        if let entry, source?.id != entry.id || source?.kind != entry.kind ||
+            source?.effectiveContentRevision != entry.effectiveContentRevision {
+            return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: directory)), "Saving")
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let stamp = RegularFileStamp(url)
+            let staging = directory.appending(path: ".ohmyshot-save-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try FileManager.default.copyItem(at: url, to: staging)
             let name = url.deletingPathExtension().lastPathComponent
             let destination = ImageExporter.availableURL(in: directory, name: name, fileExtension: url.pathExtension)
-            try FileManager.default.copyItem(at: url, to: destination)
-            remember(HistoryItem.SavedCopy(destination: destination, stagedAt: destination), of: entry)
+            let receipt = HistoryItem.SavedCopy(destination: destination, stagedAt: staging)
+            if let source {
+                guard let stamp, RegularFileStamp(url) == stamp, isCurrent(source) else { throw CocoaError(.fileReadUnknown) }
+            }
+            try FileManager.default.moveItem(at: staging, to: destination)
+            remember(receipt, of: source, at: destination)
             return Self.logged(.saved(destination), "Saving")
         } catch {
             return Self.logged(.failed(.saving(error, into: directory)), "Saving")
@@ -547,7 +572,7 @@ final class ScreenshotFiles {
                 try AtomicFileCopy.refuseSaving(over: request.source.fileURL, at: file)
                 try AtomicFileCopy.refuseSaving(over: history.fileURL(for: entry), at: file)
             }) {
-                remember(next, of: entry)
+                remember(next, of: entry, at: file)
                 return .saved(file)
             }
         } catch is CancellationError { return .cancelled }
@@ -578,7 +603,7 @@ final class ScreenshotFiles {
         }
         let outcome = await SaveOutcome.saving(into: directory) {
             let result = try Self.writeScreenshot(request, data: encodedData, directory: directory, name: name)
-            remember(result.receipt, of: entry)
+            remember(result.receipt, of: entry, at: result.url)
             return result.url
         }
         prepared?.used = outcome.url != nil && name == offered.text
@@ -596,13 +621,15 @@ final class ScreenshotFiles {
     }
 
     /// Keeps where a capture's copy went, for a later Save to write over. Without it that Save makes a new copy.
-    private func remember(_ receipt: HistoryItem.SavedCopy?, of entry: HistoryItem?) {
+    private func remember(_ receipt: HistoryItem.SavedCopy?, of entry: HistoryItem?, at url: URL) {
         guard let entry else { return }
         do {
             try history.setSavedCopy(receipt, of: entry)
+            if receipt != nil { return }
         } catch {
             Log.capture.error("Keeping where a copy was saved failed: \(Log.kind(of: error), privacy: .public)")
         }
+        if settings.historyRetention != .never { savedLocationFailed?(url) }
     }
 
     private func saveName(offering name: String, asks: Bool, fileExtension: String, directory: URL) async -> String? {

@@ -778,6 +778,11 @@ final class CompositionRoot {
         files.copyFailed = { [weak self] in
             self?.failureNotice.show(String(localized: "Couldn’t copy the picture. The clipboard is unchanged."), near: NSEvent.mouseLocation)
         }
+        files.savedLocationFailed = { [weak self] url in
+            let folder = FileManager.default.displayName(atPath: url.deletingLastPathComponent().path(percentEncoded: false))
+            let message = String(localized: "Saved to \(folder), but History couldn’t remember the location.")
+            self?.failureNotice.show(message, near: NSEvent.mouseLocation)
+        }
         // A recording's window holds the recording while it is open, and lets go of it when it closes.
         recordings.windowOpened = { [weak self] id in self?.quickAccess.setEditing(true, for: id) }
         recordings.windowClosed = { [weak self] id in
