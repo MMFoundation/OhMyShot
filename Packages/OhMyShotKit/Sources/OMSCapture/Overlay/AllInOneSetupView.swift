@@ -89,6 +89,8 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     /// offered): the shortcut panel names them, as the bar no longer does.
     private let waysLeftOut: [AllInOneToolbarItem]
     private var windowFrames: [CGRect]
+    /// The corners of `windowFrames`, in the same order.
+    private(set) var windowRadii: [CGFloat]
     private var windowPixelSize: CGSize?
     private var windowSnapshotStatus: String?
     private var confirmedWindows: [WindowSnapshot] = []
@@ -109,6 +111,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
         }
         guard let first = visibleFrames.first else { return false }
         windowFrames = frames
+        if !snapshots.isEmpty { windowRadii = snapshots.map(\.target.cornerRadius) }
         windowPixelSize = outputPixelSize
         confirmedWindows = snapshots
         selectedArea = visibleFrames.dropFirst().reduce(first) { $0.union($1) }
@@ -144,7 +147,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
     /// order (Customize Toolbar…); a chip left out keeps its key.
     init(
         display: DisplayInfo, area: CGRect, offersUpload: Bool, showsCopy: Bool = true, kind: Kind = .allInOne,
-        ratio: AspectRatio? = nil, windowFrames: [CGRect] = [], annotates: Bool = false, defaultSelfTimerDelay: Int = 5,
+        ratio: AspectRatio? = nil, windowFrames: [CGRect] = [], windowRadii: [CGFloat] = [], annotates: Bool = false, defaultSelfTimerDelay: Int = 5,
         toolbar: ItemLayout = ItemLayout()
     ) {
         self.offersUpload = offersUpload
@@ -154,6 +157,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
             item != .capture && (item != .upload || offersUpload) && !toolbar.shows(item.rawValue, hiddenByDefault: item.isHiddenByDefault)
         } : []
         self.windowFrames = windowFrames
+        self.windowRadii = windowRadii
         selectedArea = area
         self.ratio = ratio
         super.init(display: display, bar: AllInOneActionBar(
@@ -305,7 +309,7 @@ final class AllInOneSetupView: AreaSetupView<AllInOneActionBar> {
 
     private func update() {
         chrome.selection = frameRect
-        let windowPaths = OverlayView.windowPaths(displayedWindowFrames, on: display, flipped: true)
+        let windowPaths = OverlayView.windowPaths(displayedWindowFrames, radii: windowRadii, on: display, flipped: true)
         chrome.selectionPath = windowPaths.isEmpty ? nil : OverlayView.combinedPath(windowPaths)
         chrome.selectionMaskPath = SelectionChromeView.unionPath(windowPaths)
         chrome.showsHandles = windowPaths.isEmpty
