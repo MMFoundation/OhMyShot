@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.15.1] - 2027-01-01
+
+### Copies enregistrées et sélection des fenêtres
+
+- **Retrouvez la copie enregistrée.** Dans « Historique des captures », « Afficher dans le Finder » sélectionne l’image ou la vidéo exportée si elle est toujours dans le dossier de destination et correspond à la version actuelle. Sinon, le Finder affiche le fichier de l’historique.
+- **Repérez le dossier de destination.** Si le fichier est enregistré mais que l’historique ne peut pas mémoriser son emplacement, OhMyShot vous indique dans quel dossier le trouver.
+- **Sélectionnez les fenêtres avec précision.** Sous macOS 27, la surbrillance et le contour épousent les angles droits ou arrondis des fenêtres lorsque le système fournit cette information.
+- **Moins de requêtes au début d’une capture.** OhMyShot interroge chaque app une seule fois par liste de fenêtres, même si ses fenêtres sont réparties sur plusieurs écrans.
+
 ## [0.15.0] - 2026-12-31
 
 ### Sous-titres en direct et commandes d’enregistrement

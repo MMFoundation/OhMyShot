@@ -9,6 +9,19 @@ Each entry links its implementation commits or merged pull request and credits v
 
 ## [Unreleased]
 
+## [0.15.1] - 2027-01-01
+
+### Saved copies and window selection
+
+- **Find your saved copy.** In Capture History, Show in Finder selects the current export when available. Otherwise it shows the History file.
+- **See where a file was saved.** If History can’t remember a saved copy’s location, OhMyShot tells you which folder to open.
+- **Follow window corners.** On macOS 27, highlights and outlines match square or rounded windows when the system reports their shape.
+- **Start capture with fewer lookups.** OhMyShot now checks each app once per window list, even across displays.
+
+Thanks to [@akaready] for both improvements ([#187], [#188]).
+
+[Changes in this release][0.15.1 changes]
+
 ## [0.15.0] - 2026-12-31
 
 ### Live captions and recording controls
@@ -904,7 +917,9 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 - Outlined Text in the annotation editor has a black outline around white and colored text (white only around black and very dark text) and shows the outline while the text is typed. ([6647d69]; by [@fzlzjerry])
 - Windows opened from the menu bar icon come to the front instead of opening behind the active app. ([ec080f7]; by [@bobbyhuang-dev])
 
-[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/MMFoundation/OhMyShot/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.15.1
+[0.15.1 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.15.0
 [0.15.0 changes]: https://github.com/MMFoundation/OhMyShot/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/MMFoundation/OhMyShot/releases/tag/v0.14.1
@@ -946,6 +961,8 @@ This release’s downloads are for Apple silicon. An [experimental Intel source 
 [#184]: https://github.com/MMFoundation/OhMyShot/pull/184
 [#185]: https://github.com/MMFoundation/OhMyShot/pull/185
 [#186]: https://github.com/MMFoundation/OhMyShot/pull/186
+[#187]: https://github.com/MMFoundation/OhMyShot/pull/187
+[#188]: https://github.com/MMFoundation/OhMyShot/pull/188
 [@LISMSDXMT]: https://github.com/LISMSDXMT
 [@akaready]: https://github.com/akaready
 [#162]: https://github.com/MMFoundation/OhMyShot/issues/162

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.15.1] - 2027-01-01
+
+### Copias guardadas y selección de ventanas
+
+- **Encuentra la copia guardada.** En «Historial de capturas», «Mostrar en Finder» selecciona la imagen o grabación exportada si sigue en la carpeta de destino y corresponde a la versión actual. En caso contrario, muestra el archivo del historial.
+- **Localiza la carpeta de destino.** Si el archivo se guarda pero el historial no puede registrar su ubicación, OhMyShot te indica en qué carpeta buscarlo.
+- **Selecciona ventanas con más precisión.** En macOS 27, el resaltado y el borde de selección se adaptan a las esquinas rectas o redondeadas cuando el sistema proporciona esa información.
+- **Menos consultas al iniciar una captura.** Al crear la lista de ventanas, OhMyShot consulta cada app una sola vez, aunque tenga ventanas en varias pantallas.
+
 ## [0.15.0] - 2026-12-31
 
 ### Subtítulos en directo y controles de grabación
