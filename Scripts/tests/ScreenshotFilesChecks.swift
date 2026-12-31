@@ -31,40 +31,8 @@ struct ScreenshotFilesChecks {
         let movieOutput = root.appending(path: "Existing.mov")
         let existing = Data([9])
         try existing.write(to: movieOutput)
-        var deliverable = true
-        files.chooseRecordingDestination = { _, _, _ in
-            await Task.yield()
-            deliverable = false
-            return movieOutput
-        }
-        let denied = await files.saveCaptureAs(recording) { deliverable }
-        precondition(denied == .cancelled)
-        let afterPanel = try Data(contentsOf: movieOutput)
-        precondition(afterPanel == existing)
-        files.chooseRecordingDestination = { _, _, _ in movieOutput }
-        var checks = 0
-        let changedDuringCopy = await files.saveCaptureAs(recording) {
-            checks += 1
-            return checks < 3
-        }
-        precondition(changedDuringCopy == .cancelled && checks == 3)
-        let afterStaging = try Data(contentsOf: movieOutput)
-        precondition(afterStaging == existing)
-        let successful = await files.saveCaptureAs(recording) { true }
-        let published = try Data(contentsOf: movieOutput)
-        precondition(successful.url == movieOutput && published == bytes)
-        files.chooseRecordingDestination = { _, _, _ in
-            store.delete(recording)
-            _ = try! store.add(data: existing, name: "Movie", fileExtension: "mov", kind: .recording,
-                               pixelWidth: 100, pixelHeight: 60, appName: nil)
-            return movieOutput
-        }
-        let replaced = await files.saveCaptureAs(recording) { true }
-        let afterReplacement = try Data(contentsOf: movieOutput)
-        precondition(replaced.failure != nil && afterReplacement == bytes)
-        let staleMovie = await files.saveCapture(recording, asks: false)
-        precondition(staleMovie.failure != nil)
-        precondition(files.finderURL(for: recording) == nil)
+        try await checkRecordingPanel(files, recording, movieOutput, existing: existing, bytes: bytes)
+        try await checkReplacedRecording(files, recording, movieOutput, store: store, bytes: bytes)
         let handoffs = root.appending(path: "Handoffs", directoryHint: .isDirectory)
         func handOver(_ entry: HistoryItem) -> URL? {
             try? files.fileToHandOver(store.fileURL(for: entry), output: .standard, expected: entry, in: handoffs).get()
@@ -167,7 +135,8 @@ struct ScreenshotFilesChecks {
         precondition(editedBytes == png)
         let saved = await files.saveScreenshot(fileAt: file, entry: edited, asks: false, output: .standard)
         precondition(saved.url?.pathExtension == "png")
-        precondition(files.finderURL(for: entry) == nil && files.finderURL(for: edited) == saved.url)
+        precondition(files.finderURL(for: entry) == nil)
+        precondition(files.finderURL(for: edited) == saved.url)
         let shortcut = try await files.shortcutFile(for: edited)
         precondition(shortcut.type == .png && shortcut.name.hasSuffix(".png") && shortcut.data == png)
 
@@ -204,6 +173,50 @@ struct ScreenshotFilesChecks {
         print("Verified file type, revision-aware Save and Save As, counter rollback and private clipboard delivery.")
     }
 
+    private static func checkRecordingPanel(
+        _ files: ScreenshotFiles, _ recording: HistoryItem, _ movieOutput: URL, existing: Data, bytes: Data
+    ) async throws {
+        var deliverable = true
+        files.chooseRecordingDestination = { _, _, _ in
+            await Task.yield()
+            deliverable = false
+            return movieOutput
+        }
+        let denied = await files.saveCaptureAs(recording) { deliverable }
+        precondition(denied == .cancelled)
+        let afterPanel = try Data(contentsOf: movieOutput)
+        precondition(afterPanel == existing)
+        files.chooseRecordingDestination = { _, _, _ in movieOutput }
+        var checks = 0
+        let changedDuringCopy = await files.saveCaptureAs(recording) {
+            checks += 1
+            return checks < 3
+        }
+        precondition(changedDuringCopy == .cancelled && checks == 3)
+        let afterStaging = try Data(contentsOf: movieOutput)
+        precondition(afterStaging == existing)
+        let successful = await files.saveCaptureAs(recording) { true }
+        let published = try Data(contentsOf: movieOutput)
+        precondition(successful.url == movieOutput && published == bytes)
+    }
+
+    private static func checkReplacedRecording(
+        _ files: ScreenshotFiles, _ recording: HistoryItem, _ movieOutput: URL, store: HistoryStore, bytes: Data
+    ) async throws {
+        files.chooseRecordingDestination = { _, _, _ in
+            store.delete(recording)
+            _ = try! store.add(data: Data([9]), name: "Movie", fileExtension: "mov", kind: .recording,
+                               pixelWidth: 100, pixelHeight: 60, appName: nil)
+            return movieOutput
+        }
+        let replaced = await files.saveCaptureAs(recording) { true }
+        let afterReplacement = try Data(contentsOf: movieOutput)
+        precondition(replaced.failure != nil && afterReplacement == bytes)
+        let staleMovie = await files.saveCapture(recording, asks: false)
+        precondition(staleMovie.failure != nil)
+        precondition(files.finderURL(for: recording) == nil)
+    }
+
     private static func checkRecordingLocations(
         _ files: ScreenshotFiles, store: HistoryStore, external: URL
     ) async throws {
@@ -214,15 +227,24 @@ struct ScreenshotFilesChecks {
         // The playback window and Studio save by URL. History saves by item.
         guard let first = files.saveRecording(fileAt: source).url else { throw CocoaError(.fileWriteUnknown) }
         precondition(files.finderURL(for: movie) == first)
-        let outside = files.saveRecording(fileAt: external)
-        precondition(outside.url != nil && files.finderURL(for: movie) == first)
-        precondition(files.saveRecording(fileAt: external, of: movie).failure != nil)
+        checkExternalRecording(files, external: external, movie: movie, saved: first)
         guard let second = await files.saveCapture(movie, asks: false).url else { throw CocoaError(.fileWriteUnknown) }
         precondition(first != second && files.finderURL(for: movie) == second)
         try Data([3]).write(to: second, options: .atomic)
         precondition(files.finderURL(for: movie) == source)
 
-        // Deny only the sidecar write. A successful export remains a success.
+        try checkReadOnlyHistory(files, store: store, movie: movie)
+    }
+
+    private static func checkExternalRecording(_ files: ScreenshotFiles, external: URL, movie: HistoryItem, saved: URL) {
+        let outside = files.saveRecording(fileAt: external)
+        precondition(outside.url != nil && files.finderURL(for: movie) == saved)
+        precondition(files.saveRecording(fileAt: external, of: movie).failure != nil)
+    }
+
+    // Deny only the sidecar write. A successful export remains a success.
+    private static func checkReadOnlyHistory(_ files: ScreenshotFiles, store: HistoryStore, movie: HistoryItem) throws {
+        let source = store.fileURL(for: movie)
         var notice: URL?
         files.savedLocationFailed = { notice = $0 }
         defer { files.savedLocationFailed = nil }

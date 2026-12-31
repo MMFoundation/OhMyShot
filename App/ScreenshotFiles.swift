@@ -199,8 +199,8 @@ final class ScreenshotFiles {
         }
     }
 
-    private func currentVersion(of entry: HistoryItem) -> HistoryItem? {
-        guard let current = history.item(forFileAt: history.fileURL(for: entry)),
+    private func currentVersion(of entry: HistoryItem, at url: URL? = nil) -> HistoryItem? {
+        guard let current = history.item(forFileAt: url ?? history.fileURL(for: entry)),
               current.id == entry.id, current.kind == entry.kind,
               current.effectiveContentRevision == entry.effectiveContentRevision else { return nil }
         return current
@@ -372,10 +372,14 @@ final class ScreenshotFiles {
     func saveRecording(fileAt url: URL, of entry: HistoryItem? = nil) -> SaveOutcome {
         let directory = settings.exportDirectory
         // Studio and the recording window supply just the URL. External players have no History entry.
-        let source = history.item(forFileAt: url)
-        if let entry, source?.id != entry.id || source?.kind != entry.kind ||
-            source?.effectiveContentRevision != entry.effectiveContentRevision {
-            return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: directory)), "Saving")
+        let source: HistoryItem?
+        if let entry {
+            guard let current = currentVersion(of: entry, at: url) else {
+                return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: directory)), "Saving")
+            }
+            source = current
+        } else {
+            source = history.item(forFileAt: url)
         }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
