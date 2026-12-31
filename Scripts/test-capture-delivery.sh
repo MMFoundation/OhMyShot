@@ -51,7 +51,7 @@ for framework in "$embedded"/OMS*.framework; do
 done
 sources=("$check")
 if [[ "$check" == Scripts/tests/ScreenshotFilesChecks.swift ]]; then
-    sources+=(Scripts/tests/EditorSaveChecks.swift)
+    sources+=(Scripts/tests/EditorSaveChecks.swift Scripts/tests/HistoryFinderChecks.swift)
 fi
 xcrun swiftc -parse-as-library -target "$architecture-apple-macos15.0" -I "$products" -F "$products" \
     -F "$products/PackageFrameworks" "${libraries[@]}" -Xlinker -rpath -Xlinker "$embedded" \

@@ -113,7 +113,7 @@ extension RecordingCoordinator {
                     NSWorkspace.shared.activateFileViewerSelecting([saved])
                     return true
                 }
-                let result = files.saveRecording(fileAt: url)
+                let result = files.saveRecording(fileAt: url, of: current)
                 if let failure = result.failure { saveFailed?(failure, current.id) }
                 guard let savedURL = result.url else { return false }
                 onSaved?(current.id, savedURL, true)

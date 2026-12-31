@@ -29,6 +29,35 @@ struct HistorySavedCopyTests {
         #expect(kept.unchangedURL(in: directory) == nil)
     }
 
+    /// Show in Finder opens the copy only while it is of the picture as it is now.
+    @Test func theCurrentCopyIsOfThePictureAsItIs() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(directory: directory.appending(path: "History"))
+        let item = try store.add(data: Data([1]), fileExtension: "png", kind: .screenshot, pixelWidth: 1, pixelHeight: 1, appName: nil)
+        let copy = directory.appending(path: "copy.png")
+        try Data([1]).write(to: copy)
+        try store.setSavedCopy(HistoryItem.SavedCopy(destination: copy, stagedAt: copy), of: item)
+        try store.setFavorite(true, of: item)
+        let saved = try #require(store.item(id: item.id))
+        #expect(saved.currentSavedURL(in: directory)?.lastPathComponent == "copy.png")
+        #expect(saved.currentSavedURL(in: store.directory) == nil)
+        // A record from before the revision was kept still loads, but cannot vouch for this export.
+        var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        fields.removeValue(forKey: "savedRevision")
+        let legacy = try JSONDecoder().decode(HistoryItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(legacy.savedCopy != nil && legacy.currentSavedURL(in: directory) == nil)
+
+        let edited = try store.replaceImage(of: item, with: Data([2]), pixelWidth: 1, pixelHeight: 1, annotations: Data([3]))
+        #expect(edited.savedCopy != nil && edited.currentSavedURL(in: directory) == nil)
+        try Data([2]).write(to: copy)
+        try store.setSavedCopy(HistoryItem.SavedCopy(destination: copy, stagedAt: copy), of: edited)
+        let refreshed = try #require(store.item(id: item.id))
+        #expect(refreshed.currentSavedURL(in: directory) == copy)
+        try store.setSavedCopy(nil, of: refreshed)
+        #expect(store.item(id: item.id)?.currentSavedURL(in: directory) == nil)
+    }
+
     @Test(arguments: [false, true])
     func restoringSizeAndTimeDoesNotAuthorizeAnExternalEdit(replaced: Bool) throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)

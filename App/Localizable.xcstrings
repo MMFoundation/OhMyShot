@@ -17523,6 +17523,40 @@
         }
       }
     },
+    "Saved to %@, but History couldn’t remember the location." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guardó en %@, pero el historial no pudo guardar la ubicación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistrement dans %@ effectué, mais l’historique n’a pas pu mémoriser l’emplacement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に保存しましたが、履歴に保存場所を記録できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存到“%@”，但历史记录未能记住保存位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存到「%@」，但歷史記錄無法記住儲存位置。"
+          }
+        }
+      }
+    },
     "Saving was canceled. You can still copy or save this screenshot." : {
       "localizations" : {
         "es" : {
