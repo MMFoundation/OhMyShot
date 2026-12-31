@@ -45,6 +45,31 @@ struct WindowCatalogTests {
         }
     }
 
+    @Test func eachVisibleOwnerIsResolvedOncePerSceneEvenWithoutABundleIdentifier() {
+        let primary = mainDisplay(width: 1920, height: 1080)
+        let other = DisplayInfo(
+            id: 2, name: "Right", frame: primary.frame.offsetBy(dx: 1920, dy: 0), pixelSize: primary.pixelSize,
+            backingScale: 2, maximumPotentialEDR: 1
+        )
+        let layout = DisplayLayout(displays: [primary, other])
+        let frame = CGRect(x: 100, y: 100, width: 640, height: 480)
+        let list = [
+            windowInfo(id: 1, pid: 22, layer: 0, frame: frame),
+            windowInfo(id: 2, pid: 22, layer: 0, frame: frame.offsetBy(dx: 1920, dy: 0)),
+            windowInfo(id: 3, pid: 33, layer: 0, frame: frame.offsetBy(dx: 4000, dy: 0)),
+        ]
+        var lookups: [pid_t] = []
+        for _ in 0..<2 {
+            let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7) { pid in
+                lookups.append(pid)
+                return (nil, .regular)
+            }
+            #expect(scene.targets.map(\.id) == [1, 2])
+            #expect(scene.unobscured.map(\.id) == [1, 2])
+        }
+        #expect(lookups == [22, 22])
+    }
+
     @Test func acceptsVisibleHelperDialogsAndApplicationPanels() {
         #expect(WindowCatalog.isSelectableWindow(
             layer: 0, isOnScreen: true, isRegularApplication: false, ownerName: "Open and Save Panel Service"
@@ -102,7 +127,7 @@ struct WindowCatalogTests {
             windowInfo(id: 1, pid: 9, layer: status, ownerName: "App", frame: CGRect(x: 200, y: 0, width: 30, height: 24)),
             windowInfo(id: 6, pid: 9, layer: 0, ownerName: "App", frame: frame),
         ]
-        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7) { _ in .regular }
+        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7) { _ in (nil, .regular) }
         #expect(scene.targets.map(\.id) == [5, 3, 2, 6])
         #expect(scene.targets.first?.frame == layout.flipped(frame))
         #expect(scene.targets.map(\.isPopupMenu) == [true, true, true, false])
@@ -134,7 +159,7 @@ struct WindowCatalogTests {
             windowInfo(id: 8, pid: 15, layer: 0, ownerName: "Pixelmator", frame: CGRect(x: 100, y: 300, width: 1200, height: 700)),
             windowInfo(id: 9, pid: 12, layer: 0, ownerName: "Timer", frame: CGRect(x: 300, y: 200, width: 500, height: 400)),
         ]
-        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 1) { $0 == 15 ? .regular : .accessory }
+        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 1) { (nil, $0 == 15 ? .regular : .accessory) }
         #expect(scene.targets.map(\.id) == [1, 2, 3, 4, 5, 6, 7, 8, 9])
         #expect(scene.targets.map(\.isElevatedHelperSurface) == [true, true, true, false, false, false, false, false, false])
         #expect(scene.targets.map(\.waitsForPixels) == [true, true, true, false, true, false, false, false, false])
@@ -160,12 +185,12 @@ struct WindowCatalogTests {
             windowInfo(id: 3, pid: 9, layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerName: "Accessory", frame: accessory),
             windowInfo(id: 4, pid: 8, layer: 0, ownerName: "Regular", frame: split),
         ]
-        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7) { $0 == 9 ? .accessory : .regular }
+        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7) { (nil, $0 == 9 ? .accessory : .regular) }
         #expect(scene.targets.map(\.id) == [2, 3, 4])
         #expect(scene.targets.map(\.isFocusSensitive) == [false, true, false])
         #expect(scene.unobscured.map(\.id) == [3])
         let filtered = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 7, excludingOccluders: [1]) {
-            $0 == 9 ? .accessory : .regular
+            (nil, $0 == 9 ? .accessory : .regular)
         }
         #expect(filtered.unobscured.map(\.id) == [2, 3])
     }
@@ -377,7 +402,7 @@ struct WindowCatalogTests {
         ]
         let scene = WindowCatalog.captureScene(
             in: list, layout: layout, ownPID: 1,
-            bundleIdentifier: { owner($0).bundleIdentifier }, activationPolicy: { owner($0).activationPolicy }
+            owner: owner
         )
         #expect(scene.targets.map(\.id) == [12])
         #expect(scene.unobscured.map(\.id) == [12])
@@ -414,7 +439,7 @@ struct WindowCatalogTests {
             windowInfo(id: 2, pid: 201, layer: 0, ownerName: "TextEdit", frame: partial),
             windowInfo(id: 3, pid: 202, layer: 0, ownerName: "Finder", frame: visible),
         ]
-        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 1) { _ in .regular }
+        let scene = WindowCatalog.captureScene(in: list, layout: layout, ownPID: 1) { _ in (nil, .regular) }
         #expect(scene.targets.map(\.id) == [2, 3])
     }
 }

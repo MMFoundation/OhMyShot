@@ -254,6 +254,13 @@ public enum WindowCatalog {
         }
     }
 
+    typealias Owner = (bundleIdentifier: String?, activationPolicy: NSApplication.ActivationPolicy?)
+
+    nonisolated private static func applicationInfo(_ pid: pid_t) -> Owner {
+        let app = NSRunningApplication(processIdentifier: pid)
+        return (app?.bundleIdentifier, app?.activationPolicy)
+    }
+
     nonisolated private struct SceneBuilder {
         let layout: DisplayLayout
         let ownPID: pid_t
@@ -264,8 +271,8 @@ public enum WindowCatalog {
         var unobscured: [WindowTarget] = []
         private var foreground: [CGRect] = []
         private var seen: Set<CGWindowID> = []
-        private var policies: [pid_t: NSApplication.ActivationPolicy] = [:]
-        private var bundleIdentifiers: [pid_t: String] = [:]
+        // Resolve each process once per list, even if the application has no bundle identifier.
+        private var owners: [pid_t: Owner] = [:]
 
         init(
             layout: DisplayLayout, ownPID: pid_t, excludingPID: pid_t?,
@@ -278,23 +285,18 @@ public enum WindowCatalog {
             self.collectsFallback = collectsFallback
         }
 
-        mutating func append(
-            _ info: [String: Any],
-            activationPolicy: (pid_t) -> NSApplication.ActivationPolicy?,
-            bundleIdentifier: (pid_t) -> String?
-        ) {
+        mutating func append(_ info: [String: Any], owner: (pid_t) -> Owner) {
             guard let window = SceneWindow(info: info, layout: layout), seen.insert(window.id).inserted,
                   window.alpha > 0 else { return }
-            let policy = policies[window.pid] ?? activationPolicy(window.pid) ?? .prohibited
-            policies[window.pid] = policy
-            let bundleID = bundleIdentifiers[window.pid] ?? bundleIdentifier(window.pid)
-            if let bundleID { bundleIdentifiers[window.pid] = bundleID }
-            guard !WindowCatalog.isWindowManagerOwner(
-                bundleIdentifier: bundleID, ownerName: window.ownerName, isRegularApplication: policy == .regular
-            ) else { return }
             if !layout.displays.isEmpty, !layout.displays.contains(where: { $0.frame.intersects(window.frame) }) {
                 return
             }
+            let application = owners[window.pid] ?? owner(window.pid)
+            owners[window.pid] = application
+            let policy = application.activationPolicy ?? .prohibited
+            guard !WindowCatalog.isWindowManagerOwner(
+                bundleIdentifier: application.bundleIdentifier, ownerName: window.ownerName, isRegularApplication: policy == .regular
+            ) else { return }
             appendTarget(from: window, policy: policy)
             appendOccluder(from: window)
         }
@@ -411,24 +413,21 @@ public enum WindowCatalog {
     ) -> CaptureScene {
         captureScene(
             in: onScreenWindowInfo(), layout: layout, ownPID: getpid(), excludingPID: excludingPID,
-            excludingOccluders: excludingOccluders, collectsFallback: collectsFallback,
-            bundleIdentifier: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
-            activationPolicy: { NSRunningApplication(processIdentifier: $0)?.activationPolicy }
+            excludingOccluders: excludingOccluders, collectsFallback: collectsFallback, owner: applicationInfo
         )
     }
 
     nonisolated static func captureScene(
         in list: [[String: Any]], layout: DisplayLayout, ownPID: pid_t, excludingPID: pid_t? = nil,
         excludingOccluders: Set<CGWindowID> = [], collectsFallback: Bool = true,
-        bundleIdentifier: (pid_t) -> String? = { _ in nil },
-        activationPolicy: (pid_t) -> NSApplication.ActivationPolicy?
+        owner: (pid_t) -> Owner
     ) -> CaptureScene {
         var scene = SceneBuilder(
             layout: layout, ownPID: ownPID, excludingPID: excludingPID,
             excludingOccluders: excludingOccluders, collectsFallback: collectsFallback
         )
         for info in list {
-            scene.append(info, activationPolicy: activationPolicy, bundleIdentifier: bundleIdentifier)
+            scene.append(info, owner: owner)
         }
         return scene.finish()
     }
@@ -483,10 +482,7 @@ public enum WindowCatalog {
     nonisolated static func cornerDetectionTargets(
         from list: [[String: Any]], layout: DisplayLayout, excludingPID: pid_t? = nil,
         area: CGRect? = nil, displayBounds: CGRect? = nil, windowID: CGWindowID? = nil, ownPID: pid_t = getpid(),
-        owner: (pid_t) -> (bundleIdentifier: String?, activationPolicy: NSApplication.ActivationPolicy?) = { pid in
-            let app = NSRunningApplication(processIdentifier: pid)
-            return (app?.bundleIdentifier, app?.activationPolicy)
-        }
+        owner: (pid_t) -> Owner = applicationInfo
     ) -> [WindowTarget] {
         list.compactMap { info in
             guard
