@@ -37,6 +37,13 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         return url
     }
 
+    // A manual save reserves a write before returning. Wait through the completion handler
+    // before checking the card, retrying the save or deleting the temporary export.
+    private func waitForSave(_ controller: QuickAccessController) async throws {
+        try #require(controller.hasPendingWrites)
+        try await requireEventually { !controller.hasPendingWrites }
+    }
+
     private func actions(succeeds: Bool) -> QuickAccessController.Actions {
         var actions = QuickAccessController.Actions(
             copy: { _ in succeeds }, save: { _, _ in succeeds ? .saved(URL(filePath: "/tmp/saved.png")) : .cancelled },
@@ -62,7 +69,11 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
             let (controller, capture) = try present(actions)
             defer { controller.dismissAll() }
             controller.perform(command, on: capture, keyed: false)
-            for _ in 0..<20 { await Task.yield() }
+            if command == .save || command == .saveAs {
+                try await waitForSave(controller)
+            } else {
+                for _ in 0..<20 { await Task.yield() }
+            }
             if succeeds, command == .copy {
                 #expect(controller.item(capture.id) != nil)
                 #expect(closed.isEmpty)
@@ -313,7 +324,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
         controller.perform(command, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try await waitForSave(controller)
         let card = try card(in: controller)
         #expect(card.failure == Self.diskFull)
         #expect(card.accessibilityValue() as? String == Self.diskFull.summary)
@@ -326,7 +337,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         outcome = .saved(try Self.writeExport(in: folder, named: "retried.png"))
         controller.perform(command, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try await waitForSave(controller)
         #expect(controller.isEmpty)
     }
 
@@ -336,7 +347,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
         controller.perform(.save, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try await waitForSave(controller)
         #expect(try card(in: controller).failure == nil)
         controller.closeDueCards(at: ProcessInfo.processInfo.systemUptime + 3600)
         #expect(controller.isEmpty)
@@ -557,7 +568,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         let (controller, capture) = try present(actions)
         defer { controller.dismissAll() }
         controller.perform(.save, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try await waitForSave(controller)
         controller.perform(.moveToTrash, on: capture, keyed: false)
         #expect(controller.undoTrash(capture.id))
         controller.closeDueCards(at: ProcessInfo.processInfo.systemUptime + 3600)
@@ -677,7 +688,7 @@ extension QuickAccessWindowTests.QuickAccessCompletionTests {
         #expect(card.copyButton.title == String(localized: "Copied", bundle: .module))
 
         controller.perform(.save, on: capture, keyed: false)
-        for _ in 0..<20 { await Task.yield() }
+        try await waitForSave(controller)
         #expect(controller.item(capture.id)?.savedURL != nil)
         #expect(card.saveButton.title == String(localized: "Saved", bundle: .module))
 
