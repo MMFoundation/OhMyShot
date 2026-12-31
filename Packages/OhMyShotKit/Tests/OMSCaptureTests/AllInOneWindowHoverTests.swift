@@ -72,6 +72,34 @@ struct AllInOneWindowHoverTests {
         #expect(OverlayController.toggledWindow(Self.back, in: both) == [Self.front])
     }
 
+    @Test func outlinesUseOnlyCompleteUniformCornerData() {
+        #expect(WindowCorners.uniformRadius([0, 0, 0, 0]) == 0)
+        #expect(WindowCorners.uniformRadius([16, 16, 16, 16]) == 16)
+        #expect(WindowCorners.uniformRadius([16, 16, 0, 0]) == nil)
+        #expect(WindowCorners.uniformRadius([16]) == nil)
+        for value in [NSNumber(value: Double.infinity), NSNumber(value: Double.nan), -1, NSNumber(value: true)] {
+            #expect(WindowCorners.uniformRadius(Array(repeating: value, count: 4)) == nil)
+        }
+        let targets = WindowCorners.applying(to: Self.windows) { ids in
+            #expect(ids == [10, 20, 30])
+            return [30: 16, 10: 0]
+        }
+        #expect(targets.map(\.cornerRadius) == [0, 12, 16])
+        #expect(targets == Self.windows) // Corner metadata must not alter selection identity.
+        #expect(targets[2].with(frame: Self.front.frame).cornerRadius == 16)
+        let fallback = WindowCorners.applying(to: Self.windows) { _ in [:] }
+        #expect(fallback.allSatisfy { $0.cornerRadius == 12 })
+    }
+
+    @Test func clippingAnOffscreenWindowDoesNotShiftTheNextRadius() throws {
+        let frames = [Self.front.frame, Self.across.frame]
+        let paths = OverlayView.windowPaths(frames, radii: [16, 0], on: Self.right, flipped: true)
+        try #require(paths.count == 1)
+        #expect(paths[0].contains(CGPoint(x: 199.5, y: 20.5)))
+        let fallback = OverlayView.windowPaths(frames, radii: [16], on: Self.right, flipped: true)
+        #expect(fallback.first?.contains(CGPoint(x: 199.5, y: 20.5)) == false)
+    }
+
     @Test func windowHoverOutlineUsesContinuousRoundedCorners() throws {
         let rect = CGRect(x: 20, y: 30, width: 200, height: 140)
         let path = try #require(OverlayView.windowPath(rect, on: Self.left))

@@ -1266,15 +1266,12 @@ public final class OverlayController {
         // The session scene has already excluded our controls. Dropping our entire
         // process here would highlight the changing window behind Settings.
         let sceneTargets = windowCaptureScene?.targets
+        let readsCorners = presentsPanels
         Task { [weak self] in
-            let windows: [WindowTarget]
-            if let sceneTargets {
-                windows = sceneTargets
-            } else {
-                windows = await Task.detached(priority: .userInitiated) {
-                    snapshot(layout, getpid())
-                }.value
-            }
+            let windows = await Task.detached(priority: .userInitiated) {
+                let targets = sceneTargets ?? snapshot(layout, getpid())
+                return readsCorners ? WindowCorners.applying(to: targets) : targets
+            }.value
             probe.end()
             guard let self, isActive, session == self.session, hoverCatalogRequestID == requestID, windowPicker == nil else { return }
             hoverWindows = windows.map { resolvedWindowTarget($0) }
@@ -1532,12 +1529,13 @@ public final class OverlayController {
     }
     #endif
 
-    private func windowSelectionTargets(in layout: DisplayLayout) -> [WindowTarget] {
+    private func windowSelectionTargets(in layout: DisplayLayout, outlining: Bool = true) -> [WindowTarget] {
         let targets = windowCaptureScene?.targets ?? windowSnapshot(layout, windowsExcluded)
         let manual = manualScreenshotWindowIDs
-        return Self.filterWindowSelectionTargets(targets, purpose: purpose, allInOneMode: allInOneMode)
+        let selectable = Self.filterWindowSelectionTargets(targets, purpose: purpose, allInOneMode: allInOneMode)
             .filter { $0.pid != getpid() || manual.contains($0.id) || !WindowCatalog.isPrivateMonitor($0.id) }
             .map { resolvedWindowTarget($0) }
+        return outlining && presentsPanels ? WindowCorners.applying(to: selectable) : selectable
     }
 
     static func filterWindowSelectionTargets(
@@ -2899,7 +2897,7 @@ extension OverlayController {
     /// Drawing order for the selected windows. The selection itself keeps the user's order for attribution.
     public func orderedForComposition(_ targets: [WindowTarget]) -> [WindowTarget] {
         let catalog = hoverWindows.isEmpty ? windows : hoverWindows
-        let order = (catalog.isEmpty ? windowSelectionTargets(in: currentLayout) : catalog).map(\.id)
+        let order = (catalog.isEmpty ? windowSelectionTargets(in: currentLayout, outlining: false) : catalog).map(\.id)
         return targets.sorted {
             (order.firstIndex(of: $0.id) ?? Int.max) > (order.firstIndex(of: $1.id) ?? Int.max)
         }

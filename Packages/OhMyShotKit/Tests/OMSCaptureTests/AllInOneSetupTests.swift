@@ -576,6 +576,11 @@ struct AreaSetupSharedBehaviorTests {
         #expect(windowSetup.bar.recordsWindow)
         // Its frame has the window's own corners.
         #expect(windowSetup.chrome.selectionPath?.contains(windowSetup.frameRect.origin) == false)
+        var square = winTarget
+        square.cornerRadius = 0
+        let squareSetup = RecordingSetupView(display: Self.display, target: .window(square), choices: RecordingChoices())
+        let corner = CGPoint(x: squareSetup.frameRect.minX + 0.5, y: squareSetup.frameRect.minY + 0.5)
+        #expect(squareSetup.chrome.selectionPath?.contains(corner) == true)
         let displaySetup = RecordingSetupView(display: Self.display, target: .display, choices: RecordingChoices())
         let fixedHelp = try #require(displaySetup.accessibilityHelp())
         #expect(fixedHelp == windowSetup.accessibilityHelp())
