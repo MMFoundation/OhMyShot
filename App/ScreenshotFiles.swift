@@ -367,21 +367,19 @@ final class ScreenshotFiles {
         return saveRecording(fileAt: url, of: entry)
     }
 
+    /// Studio and the recording window supply just the URL. External players have no History entry.
+    private func recordingSource(at url: URL, matching entry: HistoryItem?) throws -> HistoryItem? {
+        guard let entry else { return history.item(forFileAt: url) }
+        guard let current = currentVersion(of: entry, at: url) else { throw CocoaError(.fileReadUnknown) }
+        return current
+    }
+
     /// Saves a copy of a recording's file, or any file that is no screenshot, to the export folder, under the file's
     /// name and kind.
     func saveRecording(fileAt url: URL, of entry: HistoryItem? = nil) -> SaveOutcome {
         let directory = settings.exportDirectory
-        // Studio and the recording window supply just the URL. External players have no History entry.
-        let source: HistoryItem?
-        if let entry {
-            guard let current = currentVersion(of: entry, at: url) else {
-                return Self.logged(.failed(.saving(CocoaError(.fileReadUnknown), into: directory)), "Saving")
-            }
-            source = current
-        } else {
-            source = history.item(forFileAt: url)
-        }
         do {
+            let source = try recordingSource(at: url, matching: entry)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let stamp = RegularFileStamp(url)
             let staging = directory.appending(path: ".ohmyshot-save-\(UUID().uuidString)")
