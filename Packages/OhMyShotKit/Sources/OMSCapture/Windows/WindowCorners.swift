@@ -72,7 +72,9 @@ nonisolated enum WindowCorners {
         var radii: [CGWindowID: CGFloat] = [:]
         for _ in ids {
             guard calls.advance(windows) else { break }
-            guard let corners = calls.radii(windows)?.takeUnretainedValue() as? [NSNumber],
+            // Despite the Get name, macOS 27 returns an owned array per window. A borrowed read
+            // kept every array alive after both the iterator and the autorelease pool were gone.
+            guard let corners = calls.radii(windows)?.takeRetainedValue() as? [NSNumber],
                   let radius = uniformRadius(corners) else { continue }
             radii[calls.id(windows)] = radius
         }
